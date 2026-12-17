@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <!--
+    If you are serving your web app in a path other than the root, change the
+    href value below to reflect the base path you are serving from.
+
+    The path provided below has to start and end with a slash "/" in order for
+    it to work correctly.
+
+    For more details:
+    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base
+
+    This is a placeholder for base href that will be replaced by the value of
+    the `--base-href` argument provided to `flutter build`.
+  -->
+  <base href="$FLUTTER_BASE_HREF">
+
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#4A7C0F">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#11180E">
+  <meta name="application-name" content="ISPilo">
+  <meta name="author" content="ISPilo Kenya">
+
+  <title>ISPilo — Find &amp; Compare Internet Providers &amp; Technicians in Kenya</title>
+  <meta name="description" content="Find verified ISPs and field technicians across all 47 Kenyan counties. Compare fiber &amp; Wi-Fi plans, book installations, and explore ISPilo Stack.">
+  <meta name="keywords" content="ISPilo, Kenya ISP, internet providers Kenya, fiber internet Nairobi, WiFi installation Kenya, fiber technicians Kenya, home internet packages, business internet Kenya, ISPilo Stack">
+  <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large">
+  <link rel="canonical" href="https://ispilo.co.ke/">
+
+  <!-- Open Graph / WhatsApp / Facebook / LinkedIn Link Preview -->
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="en_KE">
+  <meta property="og:url" content="https://ispilo.co.ke/">
+  <meta property="og:site_name" content="ISPilo">
+  <meta property="og:title" content="ISPilo — Find &amp; Compare Internet Providers &amp; Technicians in Kenya">
+  <meta property="og:description" content="Find verified ISPs and field technicians across all 47 Kenyan counties. Compare fiber &amp; Wi-Fi plans, book installations, and explore ISPilo Stack.">
+  <meta property="og:image" content="https://ispilo.co.ke/icons/Icon-512.png">
+  <meta property="og:image:secure_url" content="https://ispilo.co.ke/icons/Icon-512.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="512">
+  <meta property="og:image:height" content="512">
+  <meta property="og:image:alt" content="ISPilo Kenya — Verified Internet Providers &amp; Technicians">
+
+  <!-- Twitter / X Preview -->
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="ISPilo — Find &amp; Compare Internet Providers &amp; Technicians in Kenya">
+  <meta name="twitter:description" content="Find verified ISPs and field technicians across all 47 Kenyan counties. Compare fiber &amp; Wi-Fi plans, book installations, and explore ISPilo Stack.">
+  <meta name="twitter:image" content="https://ispilo.co.ke/icons/Icon-512.png">
+  <meta name="twitter:image:alt" content="ISPilo Kenya — Verified Internet Providers &amp; Technicians">
+
+  <!-- Structured Data for Google Search Rich Snippets -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Organization",
+        "name": "ISPilo",
+        "url": "https://ispilo.co.ke",
+        "logo": {
+          "@type": "ImageObject",
+          "url": "https://ispilo.co.ke/icons/Icon-512.png",
+          "width": 512,
+          "height": 512
+        },
+        "description": "Kenya's platform for discovering verified Internet Service Providers (ISPs), fiber & Wi-Fi plans, field technicians, and networking knowledge.",
+        "areaServed": {
+          "@type": "Country",
+          "name": "Kenya"
+        }
+      },
+      {
+        "@type": "WebSite",
+        "name": "ISPilo Kenya",
+        "url": "https://ispilo.co.ke",
+        "potentialAction": {
+          "@type": "SearchAction",
+          "target": "https://ispilo.co.ke/marketplace?q={search_term_string}",
+          "query-input": "required name=search_term_string"
+        }
+      },
+      {
+        "@type": "SoftwareApplication",
+        "name": "ISPilo",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": "Android, iOS, Web",
+        "url": "https://ispilo.co.ke",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "KES"
+        }
+      }
+    ]
+  }
+  </script>
+
+  <!-- Immediate route-aware canonical & meta preview updates before Flutter boots -->
+  <script>
+    try {
+      (function () {
+        var path = window.location.pathname || '/';
+        if (path.length > 1 && path.charAt(path.length - 1) === '/') {
+          path = path.slice(0, -1);
+        }
+        var canonicalUrl = 'https://ispilo.co.ke' + path;
+        var canonicalEl = document.querySelector('link[rel="canonical"]');
+        if (canonicalEl) canonicalEl.setAttribute('href', canonicalUrl);
+        var ogUrlEl = document.querySelector('meta[property="og:url"]');
+        if (ogUrlEl) ogUrlEl.setAttribute('content', canonicalUrl);
+
+        var title = '';
+        var desc = '';
+        var isPrivate = false;
+
+        function hasPrefix(p) {
+          return path === p || path.indexOf(p + '/') === 0;
+        }
+
+        if (hasPrefix('/admin') || hasPrefix('/chat') || hasPrefix('/profile') ||
+            hasPrefix('/jobs') || hasPrefix('/verify-otp') ||
+            hasPrefix('/reset-password') || hasPrefix('/forgot-password')) {
+          isPrivate = true;
+        } else if (hasPrefix('/marketplace')) {
+          title = 'Browse Verified ISPs & Field Technicians in Kenya — ISPilo';
+          desc = 'Search verified ISPs, fiber & Wi-Fi packages, and field technicians across all 47 Kenyan counties on ISPilo.';
+        } else if (hasPrefix('/stack')) {
+          title = 'ISPilo Stack — Kenya Networking, Fiber & MikroTik Q&A';
+          desc = 'Explore Kenya ISP engineering guides, PPPoE, fiber splicing, MikroTik & billing Q&A on ISPilo Stack.';
+        } else if (hasPrefix('/briefings')) {
+          title = 'Kenya ISP Briefings — Telecom Regulation, Releases & Notices | ISPilo';
+          desc = 'Read weekly Kenya ISP Briefings covering Communications Authority notices, RouterOS releases, and broadband updates.';
+        } else if (hasPrefix('/register')) {
+          title = 'Create Your ISPilo Account — Customer, Technician or ISP | ISPilo';
+          desc = 'Create your ISPilo Kenya account as a customer, technician, or ISP to compare Wi-Fi plans and manage installations.';
+        } else if (hasPrefix('/sign-in')) {
+          title = 'Sign In to ISPilo — Verified Internet Providers & Technicians';
+          desc = 'Sign in to ISPilo to manage installation requests, chat with verified providers, download quotes, and join ISPilo Stack.';
+        } else if (path.indexOf('/places/') === 0 && path.length > 8) {
+          var slug = decodeURIComponent(path.slice(8).split('/')[0]).replace(/-/g, ' ');
+          var county = slug.replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+          title = 'Internet Providers & Technicians in ' + county + ', Kenya — ISPilo';
+          desc = 'Compare verified ISPs, home & business fiber or Wi-Fi plans, and local technicians in ' + county + ', Kenya on ISPilo.';
+        } else if (path.indexOf('/quotation/') === 0 && path.length > 11) {
+          var code = path.slice(11).split('/')[0].toUpperCase();
+          title = 'Installation Quotation #' + code + ' — ISPilo Kenya';
+          desc = 'View and download official branded ISPilo installation quotation #' + code + ' for verified internet services in Kenya.';
+        }
+
+        if (isPrivate) {
+          var robotsEl = document.querySelector('meta[name="robots"]');
+          if (robotsEl) robotsEl.setAttribute('content', 'noindex, nofollow');
+        }
+
+        if (title) {
+          document.title = title;
+          var tOg = document.querySelector('meta[property="og:title"]');
+          var tTw = document.querySelector('meta[name="twitter:title"]');
+          if (tOg) tOg.setAttribute('content', title);
+          if (tTw) tTw.setAttribute('content', title);
+        }
+        if (desc) {
+          var dMeta = document.querySelector('meta[name="description"]');
+          var dOg = document.querySelector('meta[property="og:description"]');
+          var dTw = document.querySelector('meta[name="twitter:description"]');
+          if (dMeta) dMeta.setAttribute('content', desc);
+          if (dOg) dOg.setAttribute('content', desc);
+          if (dTw) dTw.setAttribute('content', desc);
+        }
+      })();
+    } catch (_) {}
+  </script>
+
+  <!-- iOS meta tags & icons -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="ISPilo">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+
+  <!-- Favicons (includes 192x192 & 512x512 for Google Search) -->
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/Icon-192.png">
+  <link rel="icon" type="image/png" sizes="512x512" href="icons/Icon-512.png">
+  <link rel="icon" type="image/png" href="favicon.png">
+
+  <link rel="manifest" href="manifest.json">
+
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      min-height: 100%;
+      background-color: #F7FAF4;
+      color: #1F2D18;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    #ispilo-seo-shell {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      background-color: #F7FAF4;
+      overflow-y: auto;
+      display: flex;
+      justify-content: center;
+      padding: 64px 24px 48px;
+      box-sizing: border-box;
+    }
+    .ispilo-shell-inner {
+      width: 100%;
+      max-width: 680px;
+    }
+    .ispilo-logo-wrap {
+      width: 56px;
+      height: 56px;
+      border-radius: 14px;
+      background-color: #FFFFFF;
+      box-shadow: 0 8px 24px rgba(20, 32, 15, 0.08), 0 1px 3px rgba(20, 32, 15, 0.06);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 24px;
+    }
+    .ispilo-logo-wrap img {
+      width: 36px;
+      height: 36px;
+      border-radius: 8px;
+      display: block;
+    }
+    #ispilo-seo-shell h1 {
+      margin: 0 0 16px;
+      font-size: clamp(24px, 3.2vw, 30px);
+      line-height: 1.3;
+      font-weight: 800;
+      color: #2B4F08;
+      letter-spacing: -0.02em;
+    }
+    #ispilo-seo-shell p.ispilo-lead {
+      margin: 0 0 22px;
+      font-size: 16px;
+      line-height: 1.65;
+      color: #364530;
+    }
+    .ispilo-links {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 10px;
+      margin: 0 0 24px;
+      font-size: 15px;
+      line-height: 1.6;
+    }
+    .ispilo-links a {
+      color: #33690A;
+      font-weight: 600;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+    .ispilo-links a:hover {
+      color: #1F4504;
+    }
+    .ispilo-links span.ispilo-dot {
+      color: #829678;
+      user-select: none;
+    }
+    .ispilo-loading-note {
+      margin: 0;
+      font-size: 14px;
+      color: #5A6B53;
+    }
+    @media (prefers-color-scheme: dark) {
+      html, body, #ispilo-seo-shell {
+        background-color: #11180E;
+        color: #E4EDE0;
+      }
+      .ispilo-logo-wrap {
+        background-color: #1B2616;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+      }
+      #ispilo-seo-shell h1 {
+        color: #B6EB7E;
+      }
+      #ispilo-seo-shell p.ispilo-lead {
+        color: #C7D4C1;
+      }
+      .ispilo-links a {
+        color: #9EE05C;
+      }
+      .ispilo-links a:hover {
+        color: #C8F59A;
+      }
+      .ispilo-links span.ispilo-dot {
+        color: #6B7D64;
+      }
+      .ispilo-loading-note {
+        color: #8EA187;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- Visible pre-hydration SEO landing & quick-links shell (removed on first Flutter frame) -->
+  <main id="ispilo-seo-shell" aria-label="ISPilo Kenya">
+    <div class="ispilo-shell-inner">
+      <div class="ispilo-logo-wrap">
+        <img src="icons/Icon-192.png" alt="ISPilo">
+      </div>
+      <h1>ISPilo Kenya — Verified Internet Providers, Technicians &amp; Fiber Plans</h1>
+      <p class="ispilo-lead">
+        Create your ISPilo account as a customer, field technician, or Internet Service Provider — or browse without signing in. Compare fiber and wireless Wi-Fi packages across all 47 Kenyan counties, book vetted technicians with live GPS tracking, receive branded quotations, and explore ISPilo Stack.
+      </p>
+      <nav class="ispilo-links" aria-label="Public ISPilo directory">
+        <a href="/register">Create Account</a>
+        <span class="ispilo-dot" aria-hidden="true">·</span>
+        <a href="/sign-in">Sign In</a>
+        <span class="ispilo-dot" aria-hidden="true">·</span>
+        <a href="/marketplace">Browse ISPs &amp; Technicians</a>
+        <span class="ispilo-dot" aria-hidden="true">·</span>
+        <a href="/stack">ISPilo Stack Q&amp;A</a>
+        <span class="ispilo-dot" aria-hidden="true">·</span>
+        <a href="/briefings">Kenya ISP Briefings</a>
+        <span class="ispilo-dot" aria-hidden="true">·</span>
+        <a href="/places/nairobi">Nairobi</a>
+        <span class="ispilo-dot" aria-hidden="true">·</span>
+        <a href="/places/kiambu">Kiambu</a>
+        <span class="ispilo-dot" aria-hidden="true">·</span>
+        <a href="/places/mombasa">Mombasa</a>
+        <span class="ispilo-dot" aria-hidden="true">·</span>
+        <a href="/places/kisumu">Kisumu</a>
+        <span class="ispilo-dot" aria-hidden="true">·</span>
+        <a href="/places/nakuru">Nakuru</a>
+        <span class="ispilo-dot" aria-hidden="true">·</span>
+        <a href="/places/machakos">Machakos</a>
+      </nav>
+      <p class="ispilo-loading-note">Loading ISPilo interactive workspace...</p>
+    </div>
+  </main>
+
+  <noscript>
+    <h2>ISPilo Kenya — Internet Service Providers, Fiber &amp; Wi-Fi Plans</h2>
+    <p>Discover internet providers, compare fiber and wireless plans, request installation, and track every step with ISPilo across Kenya.</p>
+    <p>Explore public pages: <a href="https://ispilo.co.ke/places/nairobi">Nairobi ISPs</a>, <a href="https://ispilo.co.ke/stack">ISPilo Stack</a>, and <a href="https://ispilo.co.ke/sitemap.xml">Sitemap</a>.</p>
+  </noscript>
+
+  <script>
+    window.addEventListener('flutter-first-frame', function () {
+      var shell = document.getElementById('ispilo-seo-shell');
+      if (shell) {
+        shell.remove();
+      }
+    });
+  </script>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>API_KEY</key>
+	<string>AIzaSyDWeauA5FKmlu-k9d1Pmxu7KtR5iJ_9k6E</string>
+	<key>GCM_SENDER_ID</key>
+	<string>254317667863</string>
+	<key>PLIST_VERSION</key>
+	<string>1</string>
+	<key>BUNDLE_ID</key>
+	<string>ke.co.ispilo.lite</string>
+	<key>PROJECT_ID</key>
+	<string>ispilolite</string>
+	<key>STORAGE_BUCKET</key>
+	<string>ispilolite.firebasestorage.app</string>
+	<key>IS_ADS_ENABLED</key>
+	<false></false>
+	<key>IS_ANALYTICS_ENABLED</key>
+	<false></false>
+	<key>IS_APPINVITE_ENABLED</key>
+	<true></true>
+	<key>IS_GCM_ENABLED</key>
+	<true></true>
+	<key>IS_SIGNIN_ENABLED</key>
+	<true></true>
+	<key>GOOGLE_APP_ID</key>
+	<string>1:254317667863:ios:bdfe6c1449af0a20a2de52</string>
+</dict>
+</plist>

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "254317667863",
+    "project_id": "ispilolite",
+    "storage_bucket": "ispilolite.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:254317667863:android:0b09c6cd4bbde60fa2de52",
+        "android_client_info": {
+          "package_name": "ke.co.ispilo.lite"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDylHvG2jtDiPV0_bgfGU452HcbRRTsaL0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

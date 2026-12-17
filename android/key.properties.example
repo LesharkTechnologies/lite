@@ -1,0 +1,7 @@
+# Copy this file to android/key.properties and keep the same keystore for every
+# published build. If the signing key changes, Android cannot install an update
+# over the existing Ispilo app and the user would have to uninstall it.
+storePassword=REPLACE_WITH_STORE_PASSWORD
+keyPassword=REPLACE_WITH_KEY_PASSWORD
+keyAlias=ispilo-release
+storeFile=../ispilo-release.jks

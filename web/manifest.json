@@ -1,0 +1,42 @@
+{
+    "id": "/",
+    "name": "ISPilo — Internet Providers & Technicians in Kenya",
+    "short_name": "ISPilo",
+    "start_url": "/",
+    "lang": "en-KE",
+    "display": "standalone",
+    "background_color": "#F7FAF4",
+    "theme_color": "#4A7C0F",
+    "description": "Find verified internet providers (ISPs), compare home and business fiber/Wi-Fi plans, book technicians, and track installations across Kenya with ISPilo.",
+    "orientation": "portrait-primary",
+    "prefer_related_applications": false,
+    "categories": [
+        "utilities",
+        "business",
+        "lifestyle"
+    ],
+    "icons": [
+        {
+            "src": "icons/Icon-192.png",
+            "sizes": "192x192",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/Icon-512.png",
+            "sizes": "512x512",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/Icon-maskable-192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "maskable"
+        },
+        {
+            "src": "icons/Icon-maskable-512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "maskable"
+        }
+    ]
+}

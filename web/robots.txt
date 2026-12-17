@@ -1,0 +1,14 @@
+User-agent: *
+Allow: /
+
+Disallow: /admin
+Disallow: /dashboard
+Disallow: /account
+Disallow: /api/
+Disallow: /chat
+Disallow: /profile
+Disallow: /verify-otp
+Disallow: /reset-password
+Disallow: /forgot-password
+
+Sitemap: https://ispilo.co.ke/sitemap.xml
