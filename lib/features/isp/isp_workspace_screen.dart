@@ -22,15 +22,17 @@ import '../discovery/data/job_card.dart';
 import '../discovery/data/technician_card.dart';
 import '../discovery/marketplace_screen.dart';
 import '../discovery/providers.dart';
+import '../home/widgets/home_discovery_sections.dart';
 import '../home/widgets/home_feed.dart';
 import '../home/widgets/home_kit.dart';
+import '../mall/providers.dart';
 import '../notifications/providers.dart';
+import '../social/providers.dart';
 import '../operations/data/operations_repository.dart';
 import '../profile/profile_screen.dart';
 import '../profile/providers.dart';
 import '../quotations/data/quotation_repository.dart';
 import '../quotations/quotation_screens.dart';
-import '../social/providers.dart';
 import 'data/isp_providers.dart';
 import 'isp_coverage_sheet.dart';
 import 'isp_packages_view.dart';
@@ -398,6 +400,12 @@ class _IspHomeOverview extends ConsumerWidget {
         onTap: () => context.push('/briefings'),
       ),
       HomeQuickItem(
+        icon: Icons.storefront_outlined,
+        label: 'Mall',
+        tone: HomeTone.primary,
+        onTap: () => context.push('/mall'),
+      ),
+      HomeQuickItem(
         icon: Icons.forum_outlined,
         label: 'ISPilo Stack',
         onTap: () => context.push('/stack'),
@@ -435,14 +443,19 @@ class _IspHomeOverview extends ConsumerWidget {
         ),
     ];
 
+    final seed = ref.watch(homeRefreshSeedProvider);
     return RefreshIndicator(
       onRefresh: () async {
+        ref.read(homeRefreshSeedProvider.notifier).bump();
         ref.invalidate(myIspProfileProvider);
         ref.invalidate(myIspPackagesProvider);
         ref.invalidate(allPublicJobsProvider);
         ref.invalidate(allIspsProvider);
         ref.invalidate(allTechniciansProvider);
         ref.invalidate(ispWorkProvider);
+        ref.invalidate(mallDiscoveryProvider);
+        ref.invalidate(socialFeedProvider('for_you'));
+        ref.invalidate(homeStackQuestionsProvider);
       },
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -461,7 +474,9 @@ class _IspHomeOverview extends ConsumerWidget {
             avatarUrl: currentProfile?.avatarUrl,
             unreadCount: unreadCount,
           ),
-          const SizedBox(height: AppSpacing.lg),
+          const SizedBox(height: AppSpacing.md),
+          const HomeUniversalSearchBar(),
+          const SizedBox(height: AppSpacing.md),
           HomeStatStrip(
             stats: [
               HomeStat(
@@ -493,7 +508,8 @@ class _IspHomeOverview extends ConsumerWidget {
           ),
           const SizedBox(height: AppSpacing.lg),
           HomeQuickGrid(items: quickItems),
-          const SizedBox(height: AppSpacing.section),
+          HomeSponsoredStrip(seed: seed),
+          const SizedBox(height: AppSpacing.lg),
 
           // ── Open jobs ──────────────────────────────────────────────────
           jobsAsync.when(
@@ -531,20 +547,22 @@ class _IspHomeOverview extends ConsumerWidget {
 
           const SizedBox(height: AppSpacing.section),
           const IspBriefingCard(),
+          HomeMallProductsRail(seed: seed),
           const SizedBox(height: AppSpacing.section),
 
           // ── Internet providers (excludes yourself) ─────────────────────
           ispsAsync.when(
             loading: () => const HomeFeedSkeleton(count: 3),
-            error: (_, _) => HomeFeedError(
-              message: 'Providers could not load.',
-              onRetry: () => ref.invalidate(allIspsProvider(county)),
-            ),
+            error: (_, _) => const SizedBox.shrink(),
             data: (snapshot) {
               final selfId = currentProfile?.userId ?? '';
-              final others = snapshot.cards
-                  .where((c) => c.id != selfId)
-                  .toList(growable: false);
+              final others = shuffleHomeItems(
+                snapshot.cards
+                    .where((c) => c.id != selfId)
+                    .toList(growable: false),
+                seed ^ 17,
+              );
+              if (others.isEmpty) return const SizedBox.shrink();
               return HomeHorizontalSection<IspCard>(
                 title: 'Internet providers',
                 subtitle: county == null
@@ -574,27 +592,29 @@ class _IspHomeOverview extends ConsumerWidget {
           // ── Technicians (vertical) ─────────────────────────────────────
           techniciansAsync.when(
             loading: () => const HomeFeedSkeleton(count: 3),
-            error: (_, _) => HomeFeedError(
-              message: 'Technicians could not load.',
-              onRetry: () => ref.invalidate(allTechniciansProvider(county)),
-            ),
-            data: (technicians) => HomeFeedSection<TechnicianDirectoryCard>(
-              title: 'Technicians',
-              subtitle: county == null
-                  ? 'Verified field professionals'
-                  : 'Verified technicians in $county',
-              items: technicians,
-              initialCount: 10,
-              emptyMessage: 'No technicians listed for this area yet.',
-              itemBuilder: (context, technician, _) => TechnicianHomeCard(
-                technician: technician,
-                onTap: () => context.push(
-                  '/technicians/${Uri.encodeComponent(technician.id)}',
-                  extra: technician,
+            error: (_, _) => const SizedBox.shrink(),
+            data: (technicians) {
+              final randomized = shuffleHomeItems(technicians, seed ^ 31);
+              if (randomized.isEmpty) return const SizedBox.shrink();
+              return HomeFeedSection<TechnicianDirectoryCard>(
+                title: 'Technicians',
+                subtitle: county == null
+                    ? 'Verified field professionals'
+                    : 'Verified technicians in $county',
+                items: randomized,
+                initialCount: 10,
+                emptyMessage: '',
+                itemBuilder: (context, technician, _) => TechnicianHomeCard(
+                  technician: technician,
+                  onTap: () => context.push(
+                    '/technicians/${Uri.encodeComponent(technician.id)}',
+                    extra: technician,
+                  ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
+          HomeCommunityMixSection(seed: seed),
         ],
       ),
     );

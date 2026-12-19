@@ -10,17 +10,20 @@ import '../../core/utils/live_refresh_timer.dart';
 import '../../theme/app_tokens.dart';
 import '../../widgets/brand_mark.dart';
 import '../../widgets/county_picker_sheet.dart';
+import '../briefings/widgets/isp_briefing_card.dart';
 import '../discovery/data/isp_card.dart';
 import '../discovery/data/technician_card.dart';
 import '../discovery/marketplace_screen.dart';
 import '../discovery/providers.dart';
+import '../mall/providers.dart';
 import '../notifications/providers.dart';
 import '../profile/profile_screen.dart';
 import '../profile/providers.dart';
 import '../quotations/providers.dart';
 import '../requests/providers.dart';
 import '../requests/requests_tab.dart';
-import '../briefings/widgets/isp_briefing_card.dart';
+import '../social/providers.dart';
+import 'widgets/home_discovery_sections.dart';
 import 'widgets/home_feed.dart';
 import 'widgets/home_kit.dart';
 
@@ -233,12 +236,16 @@ class _CustomerOverview extends ConsumerWidget {
   }
 
   void _reload(WidgetRef ref) {
+    ref.read(homeRefreshSeedProvider.notifier).bump();
     ref.invalidate(allIspsProvider);
     ref.invalidate(featuredIspsProvider);
     ref.invalidate(allTechniciansProvider);
     ref.invalidate(technicianDirectoryProvider);
     ref.invalidate(searchIspsProvider);
     ref.invalidate(technicianSearchProvider);
+    ref.invalidate(mallDiscoveryProvider);
+    ref.invalidate(socialFeedProvider('for_you'));
+    ref.invalidate(homeStackQuestionsProvider);
   }
 
   void _openIsp(BuildContext context, IspCard card) {
@@ -252,11 +259,13 @@ class _CustomerOverview extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
+    final seed = ref.watch(homeRefreshSeedProvider);
     final county = ref.watch(selectedCountyProvider);
     final profile = ref.watch(currentProfileProvider).asData?.value;
     final name = profile?.name.trim() ?? '';
     final ispsAsync = ref.watch(allIspsProvider(county));
     final techniciansAsync = ref.watch(allTechniciansProvider(county));
+    final mallEnabled = ref.watch(mallEnabledProvider);
     final unreadCount =
         ref.watch(unreadNotificationCountProvider).asData?.value ?? 0;
     final requestsCount =
@@ -325,6 +334,12 @@ class _CustomerOverview extends ConsumerWidget {
         onTap: () => context.push('/briefings'),
       ),
       HomeQuickItem(
+        icon: Icons.storefront_outlined,
+        label: 'Mall',
+        tone: HomeTone.primary,
+        onTap: () => context.push('/mall'),
+      ),
+      HomeQuickItem(
         icon: Icons.forum_outlined,
         label: 'ISPilo Stack',
         tone: HomeTone.primary,
@@ -360,6 +375,16 @@ class _CustomerOverview extends ConsumerWidget {
           ref
               .refresh(quotationsProvider(null).future)
               .then((_) {}, onError: (_, _) {}),
+          if (mallEnabled)
+            ref
+                .refresh(mallDiscoveryProvider.future)
+                .then((_) {}, onError: (_, _) {}),
+          ref
+              .refresh(socialFeedProvider('for_you').future)
+              .then((_) {}, onError: (_, _) {}),
+          ref
+              .refresh(homeStackQuestionsProvider.future)
+              .then((_) {}, onError: (_, _) {}),
         ]);
       },
       child: ListView(
@@ -392,100 +417,99 @@ class _CustomerOverview extends ConsumerWidget {
 
           const SizedBox(height: AppSpacing.md),
 
-          // ── Search ────────────────────────────────────────────────────
-          TextField(
-            readOnly: true,
-            onTap: () => context.push('/search'),
-            decoration: InputDecoration(
-              hintText: ref.strings.universalSearch,
-              prefixIcon: const Icon(Icons.search_rounded),
-              filled: true,
-              fillColor: scheme.surfaceContainerLow,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppRadius.lg),
-                borderSide: BorderSide(color: scheme.outlineVariant),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppRadius.lg),
-                borderSide: BorderSide(color: scheme.outlineVariant),
-              ),
-              contentPadding: const EdgeInsets.symmetric(vertical: 12),
-            ),
-          ),
+          // ── 1. Universal Search ───────────────────────────────────────
+          const HomeUniversalSearchBar(),
 
-          const SizedBox(height: AppSpacing.md),
+          const SizedBox(height: AppSpacing.sm + 2),
 
           HomeStatStrip(stats: stats),
 
-          const SizedBox(height: AppSpacing.lg),
-
-          HomeSectionHeader(title: ref.strings.servicesAndTools),
           const SizedBox(height: AppSpacing.md),
+
+          // ── 2. Compact Quick Actions ──────────────────────────────────
+          HomeSectionHeader(title: ref.strings.servicesAndTools),
+          const SizedBox(height: AppSpacing.xs + 2),
           HomeQuickGrid(items: quickItems),
 
-          const SizedBox(height: AppSpacing.xl),
+          // ── 3. Sponsored Strip (skipped if empty) ─────────────────────
+          HomeSponsoredStrip(seed: seed),
 
+          const SizedBox(height: AppSpacing.lg),
+
+          // ── 4. ISP Briefings Noticeboard (NOT randomized) ─────────────
           const IspBriefingCard(),
 
-          const SizedBox(height: AppSpacing.xl),
+          // ── 5. Mall Products Horizontal Rail (skipped if empty) ───────
+          HomeMallProductsRail(seed: seed),
 
-          // ── Internet providers ────────────────────────────────────────
+          // ── 6. Internet providers (randomized; skipped if empty) ──────
           ispsAsync.when(
-            loading: () => const HomeFeedSkeleton(count: 3),
-            error: (_, _) => HomeFeedError(
-              message: 'Providers could not load.',
-              onRetry: () => ref.invalidate(allIspsProvider(county)),
+            loading: () => const Padding(
+              padding: EdgeInsets.only(top: AppSpacing.xl),
+              child: HomeFeedSkeleton(count: 3),
             ),
+            error: (_, _) => const SizedBox.shrink(),
             data: (snapshot) {
               final selfId =
                   ref.watch(currentProfileProvider).asData?.value.userId ?? '';
-              final others = snapshot.cards
-                  .where((c) => c.id != selfId)
-                  .toList(growable: false);
-              return HomeHorizontalSection<IspCard>(
-                title: 'Internet providers (${others.length})',
-                subtitle: areaLabel,
-                items: others,
-                maxItems: 20,
-                height: 156,
-                cardWidth: 148,
-                onSeeAll: () => context.push('/marketplace?kind=isp'),
-                seeAllLabel: 'See all ISPs',
-                emptyMessage: county == null
-                    ? 'No providers listed yet.'
-                    : 'No providers in $county.',
-                itemBuilder: (context, card, _) => IspHomeCard(
-                  card: card,
-                  compact: true,
-                  onTap: () => _openIsp(context, card),
+              final others = shuffleHomeItems(
+                snapshot.cards
+                    .where((c) => c.id != selfId)
+                    .toList(growable: false),
+                seed ^ 17,
+              );
+              if (others.isEmpty) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.xl),
+                child: HomeHorizontalSection<IspCard>(
+                  title: 'Internet providers (${others.length})',
+                  subtitle: areaLabel,
+                  items: others,
+                  maxItems: 20,
+                  height: 156,
+                  cardWidth: 148,
+                  onSeeAll: () => context.push('/marketplace?kind=isp'),
+                  seeAllLabel: 'See all ISPs',
+                  emptyMessage: '',
+                  itemBuilder: (context, card, _) => IspHomeCard(
+                    card: card,
+                    compact: true,
+                    onTap: () => _openIsp(context, card),
+                  ),
                 ),
               );
             },
           ),
 
-          const SizedBox(height: AppSpacing.xl),
-
-          // ── Technicians ───────────────────────────────────────────────
+          // ── 7. Technicians (randomized; skipped if empty) ─────────────
           techniciansAsync.when(
-            loading: () => const HomeFeedSkeleton(count: 3),
-            error: (_, _) => HomeFeedError(
-              message: 'Technicians could not load.',
-              onRetry: () => ref.invalidate(allTechniciansProvider(county)),
+            loading: () => const Padding(
+              padding: EdgeInsets.only(top: AppSpacing.xl),
+              child: HomeFeedSkeleton(count: 3),
             ),
-            data: (technicians) => HomeFeedSection<TechnicianDirectoryCard>(
-              title: 'Available technicians (${technicians.length})',
-              subtitle: areaLabel,
-              items: technicians,
-              initialCount: 10,
-              emptyMessage: county == null
-                  ? 'No technicians listed yet.'
-                  : 'No technicians in $county.',
-              itemBuilder: (context, technician, _) => TechnicianHomeCard(
-                technician: technician,
-                onTap: () => _openTechnician(context, technician),
-              ),
-            ),
+            error: (_, _) => const SizedBox.shrink(),
+            data: (technicians) {
+              final randomized = shuffleHomeItems(technicians, seed ^ 31);
+              if (randomized.isEmpty) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.xl),
+                child: HomeFeedSection<TechnicianDirectoryCard>(
+                  title: 'Available technicians (${randomized.length})',
+                  subtitle: areaLabel,
+                  items: randomized,
+                  initialCount: 10,
+                  emptyMessage: '',
+                  itemBuilder: (context, technician, _) => TechnicianHomeCard(
+                    technician: technician,
+                    onTap: () => _openTechnician(context, technician),
+                  ),
+                ),
+              );
+            },
           ),
+
+          // ── 8. Mixed 5 Social Posts + 5 Stack Questions ───────────────
+          HomeCommunityMixSection(seed: seed),
         ],
       ),
     );

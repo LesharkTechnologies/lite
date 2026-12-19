@@ -31,6 +31,30 @@ void main() {
         )?.access,
         MediaAccess.publicMedia,
       );
+      expect(
+        MediaUrlPolicy.parse(
+          url('ispilolite/mall/images/$uuid/2026/12/$name.jpg'),
+        )?.access,
+        MediaAccess.publicMedia,
+      );
+      expect(
+        MediaUrlPolicy.parse(
+          url('ispilolite/mall/videos/$uuid/2026/12/$name.mp4'),
+        )?.access,
+        MediaAccess.publicMedia,
+      );
+      expect(
+        MediaUrlPolicy.parse(
+          url('ispilolite/mall/logos/$uuid/2026/12/$name.png'),
+        )?.access,
+        MediaAccess.publicMedia,
+      );
+      expect(
+        MediaUrlPolicy.parse(
+          url('ispilolite/mall/videos/$uuid/2026/12/$name.jpg'),
+        ),
+        isNull,
+      );
       for (final category in [
         'profiles',
         'showcase-portfolio',

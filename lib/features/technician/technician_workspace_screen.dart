@@ -29,10 +29,13 @@ import '../discovery/data/job_card.dart';
 import '../discovery/data/technician_card.dart';
 import '../discovery/providers.dart';
 import '../briefings/widgets/isp_briefing_card.dart';
+import '../home/widgets/home_discovery_sections.dart';
 import '../home/widgets/home_feed.dart';
 import '../home/widgets/home_kit.dart';
+import '../mall/providers.dart';
 import '../notifications/providers.dart';
 import '../profile/providers.dart';
+import '../social/providers.dart';
 import '../requests/providers.dart';
 import '../requests/data/job_pairing_repository.dart';
 import '../requests/data/installation_proof_repository.dart';
@@ -359,6 +362,12 @@ class _TechHomeTab extends ConsumerWidget {
         onTap: () => context.push('/briefings'),
       ),
       HomeQuickItem(
+        icon: Icons.storefront_outlined,
+        label: 'Mall',
+        tone: HomeTone.primary,
+        onTap: () => context.push('/mall'),
+      ),
+      HomeQuickItem(
         icon: Icons.forum_outlined,
         label: 'ISPilo Stack',
         tone: HomeTone.primary,
@@ -391,12 +400,17 @@ class _TechHomeTab extends ConsumerWidget {
         ),
     ];
 
+    final seed = ref.watch(homeRefreshSeedProvider);
     return RefreshIndicator(
       onRefresh: () async {
+        ref.read(homeRefreshSeedProvider.notifier).bump();
         ref.invalidate(allPublicJobsProvider);
         ref.invalidate(allIspsProvider);
         ref.invalidate(allTechniciansProvider);
         ref.invalidate(technicianMyJobsProvider);
+        ref.invalidate(mallDiscoveryProvider);
+        ref.invalidate(socialFeedProvider('for_you'));
+        ref.invalidate(homeStackQuestionsProvider);
       },
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -416,6 +430,8 @@ class _TechHomeTab extends ConsumerWidget {
             avatarUrl: currentProfile?.avatarUrl,
           ),
 
+          const SizedBox(height: AppSpacing.md),
+          const HomeUniversalSearchBar(),
           const SizedBox(height: AppSpacing.md),
 
           // ── Availability Toggle & Today's Schedule ───────────────────
@@ -470,8 +486,9 @@ class _TechHomeTab extends ConsumerWidget {
           ),
           const SizedBox(height: AppSpacing.md),
           HomeQuickGrid(items: quickItems),
+          HomeSponsoredStrip(seed: seed),
 
-          const SizedBox(height: AppSpacing.xl),
+          const SizedBox(height: AppSpacing.lg),
 
           // ── Open jobs feed ───────────────────────────────────────────
           jobsAsync.when(
@@ -509,21 +526,23 @@ class _TechHomeTab extends ConsumerWidget {
 
           const SizedBox(height: AppSpacing.xl),
           const IspBriefingCard(),
+          HomeMallProductsRail(seed: seed),
           const SizedBox(height: AppSpacing.xl),
 
           // ── Providers feed ───────────────────────────────────────────
           ispsAsync.when(
             loading: () => const HomeFeedSkeleton(count: 3),
-            error: (_, _) => HomeFeedError(
-              message: 'Providers could not load.',
-              onRetry: () => ref.invalidate(allIspsProvider(county)),
-            ),
+            error: (_, _) => const SizedBox.shrink(),
             data: (snapshot) {
               final selfId =
                   ref.watch(currentProfileProvider).asData?.value.userId ?? '';
-              final others = snapshot.cards
-                  .where((c) => c.id != selfId)
-                  .toList(growable: false);
+              final others = shuffleHomeItems(
+                snapshot.cards
+                    .where((c) => c.id != selfId)
+                    .toList(growable: false),
+                seed ^ 17,
+              );
+              if (others.isEmpty) return const SizedBox.shrink();
               return HomeHorizontalSection<IspCard>(
                 title: 'Internet providers',
                 subtitle: county == null
@@ -553,27 +572,29 @@ class _TechHomeTab extends ConsumerWidget {
           // ── Technicians feed ─────────────────────────────────────────
           techniciansAsync.when(
             loading: () => const HomeFeedSkeleton(count: 3),
-            error: (_, _) => HomeFeedError(
-              message: 'Technicians could not load.',
-              onRetry: () => ref.invalidate(allTechniciansProvider(county)),
-            ),
-            data: (technicians) => HomeFeedSection<TechnicianDirectoryCard>(
-              title: 'Technicians',
-              subtitle: county == null
-                  ? 'Verified field professionals'
-                  : 'Verified technicians in $county',
-              items: technicians,
-              initialCount: 10,
-              emptyMessage: 'No technicians listed for this area yet.',
-              itemBuilder: (context, technician, _) => TechnicianHomeCard(
-                technician: technician,
-                onTap: () => context.push(
-                  '/technicians/${Uri.encodeComponent(technician.id)}',
-                  extra: technician,
+            error: (_, _) => const SizedBox.shrink(),
+            data: (technicians) {
+              final randomized = shuffleHomeItems(technicians, seed ^ 31);
+              if (randomized.isEmpty) return const SizedBox.shrink();
+              return HomeFeedSection<TechnicianDirectoryCard>(
+                title: 'Technicians',
+                subtitle: county == null
+                    ? 'Verified field professionals'
+                    : 'Verified technicians in $county',
+                items: randomized,
+                initialCount: 10,
+                emptyMessage: '',
+                itemBuilder: (context, technician, _) => TechnicianHomeCard(
+                  technician: technician,
+                  onTap: () => context.push(
+                    '/technicians/${Uri.encodeComponent(technician.id)}',
+                    extra: technician,
+                  ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
+          HomeCommunityMixSection(seed: seed),
         ],
       ),
     );
@@ -2706,10 +2727,20 @@ class _TechnicianAvailabilityAndScheduleCard extends ConsumerWidget {
               ),
             ],
             selected: {availability},
-            onSelectionChanged: (selection) {
-              ref
+            onSelectionChanged: (selection) async {
+              final next = selection.first;
+              final ok = await ref
                   .read(technicianAvailabilityProvider.notifier)
-                  .setStatus(selection.first);
+                  .setStatus(next);
+              if (!ok && context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Could not update availability status. Check your connection and try again.',
+                    ),
+                  ),
+                );
+              }
             },
           ),
         ],

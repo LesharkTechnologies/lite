@@ -134,33 +134,16 @@ class JobChatRepository {
   final Dio _dio;
   final ChatLocalStore _localStore;
 
-  /// Returns cached local messages immediately merged with only the latest
-  /// messages from the server ("retrieve from where he left") to avoid
-  /// re-downloading months of history.
+  /// Always fetches live messages from the server (only media assets are cached).
   Future<List<JobChatMessage>> list(String jobId) async {
-    final cached = await _localStore.readMessages(jobId);
-    final latestCachedAt = cached.isNotEmpty
-        ? cached
-              .map((m) => m.createdAt)
-              .whereType<DateTime>()
-              .fold<DateTime?>(
-                null,
-                (prev, dt) => prev == null || dt.isAfter(prev) ? dt : prev,
-              )
-        : null;
     try {
       final response = await _dio.get<Object?>(
         '/jobs/${Uri.encodeComponent(jobId)}/messages',
-        queryParameters: {
-          'limit': 50,
-          if (latestCachedAt != null)
-            'since': latestCachedAt.toUtc().toIso8601String(),
-        },
+        queryParameters: const {'limit': 100},
       );
       final envelope = response.data;
       final data = envelope is Map ? envelope['data'] : null;
       if (data is! List) {
-        if (cached.isNotEmpty) return cached;
         throw const JobChatUnavailable();
       }
       final incoming = data
@@ -170,9 +153,16 @@ class JobChatRepository {
           )
           .where((message) => message.id.isNotEmpty)
           .toList(growable: false);
-      return await _localStore.mergeMessages(jobId, incoming);
+      incoming.sort((a, b) {
+        final at = a.createdAt;
+        final bt = b.createdAt;
+        if (at == null && bt == null) return a.id.compareTo(b.id);
+        if (at == null) return -1;
+        if (bt == null) return 1;
+        return at.compareTo(bt);
+      });
+      return incoming;
     } on DioException {
-      if (cached.isNotEmpty) return cached;
       throw const JobChatUnavailable();
     }
   }
@@ -307,7 +297,7 @@ class JobChatRepository {
       final raw = response.data;
       final data = raw is Map ? raw['data'] : null;
       if (data is! List) throw const JobChatUnavailable();
-      final items = data
+      return data
           .whereType<Map>()
           .map(
             (item) =>
@@ -315,15 +305,7 @@ class JobChatRepository {
           )
           .where((item) => item.jobId.isNotEmpty)
           .toList(growable: false);
-      if (isUnfiltered) {
-        await _localStore.saveConversations(items);
-      }
-      return items;
     } on DioException {
-      if (isUnfiltered) {
-        final cached = await _localStore.readConversations();
-        if (cached.isNotEmpty) return cached;
-      }
       throw const JobChatUnavailable();
     }
   }

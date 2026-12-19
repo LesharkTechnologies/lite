@@ -9,16 +9,59 @@ import '../../core/i18n/app_strings.dart';
 import '../../theme/app_tokens.dart';
 import '../../widgets/app_back_button.dart';
 import '../../widgets/soft_surface.dart';
+import '../mall/data/mall_models.dart';
+import '../mall/mall_product_detail_screen.dart';
+import '../mall/providers.dart';
+import '../media/widgets/secure_media_image.dart';
 
 const _kKenyanCounties = <String>[
-  'Baringo', 'Bomet', 'Bungoma', 'Busia', 'Elgeyo-Marakwet', 'Embu',
-  'Garissa', 'Homa Bay', 'Isiolo', 'Kajiado', 'Kakamega', 'Kericho',
-  'Kiambu', 'Kilifi', 'Kirinyaga', 'Kisii', 'Kisumu', 'Kitui', 'Kwale',
-  'Laikipia', 'Lamu', 'Machakos', 'Makueni', 'Mandera', 'Marsabit',
-  'Meru', 'Migori', 'Mombasa', 'Murang\'a', 'Nairobi', 'Nakuru', 'Nandi',
-  'Narok', 'Nyamira', 'Nyandarua', 'Nyeri', 'Samburu', 'Siaya',
-  'Taita-Taveta', 'Tana River', 'Tharaka-Nithi', 'Trans Nzoia', 'Turkana',
-  'Uasin Gishu', 'Vihiga', 'Wajir', 'West Pokot',
+  'Baringo',
+  'Bomet',
+  'Bungoma',
+  'Busia',
+  'Elgeyo-Marakwet',
+  'Embu',
+  'Garissa',
+  'Homa Bay',
+  'Isiolo',
+  'Kajiado',
+  'Kakamega',
+  'Kericho',
+  'Kiambu',
+  'Kilifi',
+  'Kirinyaga',
+  'Kisii',
+  'Kisumu',
+  'Kitui',
+  'Kwale',
+  'Laikipia',
+  'Lamu',
+  'Machakos',
+  'Makueni',
+  'Mandera',
+  'Marsabit',
+  'Meru',
+  'Migori',
+  'Mombasa',
+  'Murang\'a',
+  'Nairobi',
+  'Nakuru',
+  'Nandi',
+  'Narok',
+  'Nyamira',
+  'Nyandarua',
+  'Nyeri',
+  'Samburu',
+  'Siaya',
+  'Taita-Taveta',
+  'Tana River',
+  'Tharaka-Nithi',
+  'Trans Nzoia',
+  'Turkana',
+  'Uasin Gishu',
+  'Vihiga',
+  'Wajir',
+  'West Pokot',
 ];
 
 const _kTrendingQueries = <String>[
@@ -30,7 +73,17 @@ const _kTrendingQueries = <String>[
   'Mombasa ISP',
 ];
 
-enum _SearchTab { all, isps, technicians, stack, briefings, counties }
+enum _SearchTab {
+  all,
+  isps,
+  technicians,
+  mall,
+  stack,
+  social,
+  jobs,
+  briefings,
+  counties,
+}
 
 class _SearchItem {
   const _SearchItem({
@@ -40,6 +93,8 @@ class _SearchItem {
     required this.subtitle,
     required this.route,
     this.badge,
+    this.imageUrl,
+    this.mallListing,
   });
 
   final _SearchTab kind;
@@ -48,6 +103,8 @@ class _SearchItem {
   final String subtitle;
   final String route;
   final String? badge;
+  final String? imageUrl;
+  final MallListingSummary? mallListing;
 }
 
 /// Universal Smart Search across ISPs, packages, technicians, Stack Q&A,
@@ -143,13 +200,19 @@ class _UniversalSearchScreenState extends ConsumerState<UniversalSearchScreen> {
         )
         .toList();
 
-    // 2. Parallel API queries across ISPs, Technicians, Stack, Briefings, Suggest
+    // 2. Parallel domain searches. Each backend endpoint applies its own
+    // publication, moderation, block, and role visibility rules.
+    final mallEnabled = ref.read(mallEnabledProvider);
     final futures = await Future.wait<Object?>([
       _safeGet(dio, '/search/isps', {'q': q, 'limit': 8}),
       _safeGet(dio, '/search/technicians', {'q': q, 'limit': 8}),
       _safeGet(dio, '/stack/questions', {'q': q, 'limit': 8}),
+      _safeGet(dio, '/social/posts/search', {'q': q, 'limit': 8}),
+      _safeGet(dio, '/available-jobs', {'q': q, 'limit': 8}),
       _safeGet(dio, '/briefings', {'q': q, 'limit': 6}),
       _safeGet(dio, '/search/suggest', {'q': q, 'limit': 6}),
+      _safeGet(dio, '/search/locations', {'q': q, 'limit': 6}),
+      mallEnabled ? _safeMallSearch(q) : Future<Object?>.value(null),
     ]);
 
     final items = <_SearchItem>[];
@@ -161,8 +224,8 @@ class _UniversalSearchScreenState extends ConsumerState<UniversalSearchScreen> {
       final name = '${map['company_name'] ?? map['name'] ?? ''}'.trim();
       if (id.isEmpty || name.isEmpty) continue;
       final county = '${map['county'] ?? map['town'] ?? ''}'.trim();
-      final pkgSummary = '${map['packages_summary'] ?? map['description'] ?? ''}'
-          .trim();
+      final pkgSummary =
+          '${map['packages_summary'] ?? map['description'] ?? ''}'.trim();
       items.add(
         _SearchItem(
           kind: _SearchTab.isps,
@@ -219,8 +282,56 @@ class _UniversalSearchScreenState extends ConsumerState<UniversalSearchScreen> {
       );
     }
 
-    // Parse Briefings
+    // Parse Social posts. The API has already removed blocked, hidden, deleted,
+    // and unauthorised content for the current user.
     for (final map in _extractList(futures[3])) {
+      final id = '${map['id'] ?? ''}'.trim();
+      final body = '${map['body'] ?? ''}'.trim();
+      if (id.isEmpty || body.isEmpty) continue;
+      final author = '${map['author_name'] ?? 'ISPilo member'}'.trim();
+      items.add(
+        _SearchItem(
+          kind: _SearchTab.social,
+          id: id,
+          title: body,
+          subtitle: author.isEmpty
+              ? 'ISPilo Social'
+              : '$author · ISPilo Social',
+          badge: 'Social',
+          route: '/social/posts/${Uri.encodeComponent(id)}',
+        ),
+      );
+    }
+
+    // Parse open broadcast jobs. This endpoint is role-authorized, so customers
+    // and guests simply receive no job results rather than leaked request data.
+    for (final map in _extractList(futures[4])) {
+      final id = '${map['id'] ?? ''}'.trim();
+      final service = '${map['service_type'] ?? map['request_type'] ?? ''}'
+          .trim();
+      if (id.isEmpty || service.isEmpty) continue;
+      final area = [
+        '${map['town'] ?? ''}'.trim(),
+        '${map['county'] ?? ''}'.trim(),
+      ].where((part) => part.isNotEmpty).join(', ');
+      final description = '${map['description'] ?? ''}'.trim();
+      items.add(
+        _SearchItem(
+          kind: _SearchTab.jobs,
+          id: id,
+          title: service,
+          subtitle: [
+            if (area.isNotEmpty) area,
+            if (description.isNotEmpty) description,
+          ].join(' · '),
+          badge: 'Open job',
+          route: '/jobs/${Uri.encodeComponent(id)}',
+        ),
+      );
+    }
+
+    // Parse Briefings
+    for (final map in _extractList(futures[5])) {
       final id = '${map['id'] ?? ''}'.trim();
       final title = '${map['title'] ?? ''}'.trim();
       if (id.isEmpty || title.isEmpty) continue;
@@ -238,10 +349,58 @@ class _UniversalSearchScreenState extends ConsumerState<UniversalSearchScreen> {
     }
 
     // Parse Suggestions
-    for (final map in _extractList(futures[4])) {
+    for (final map in _extractList(futures[6])) {
       final text = '${map['text'] ?? map['label'] ?? map['name'] ?? ''}'.trim();
       if (text.isNotEmpty && !suggestions.contains(text)) {
         suggestions.add(text);
+      }
+    }
+
+    // Parse remote ES/Postgres location hits (towns, estates, wards, counties)
+    final seenLocations = <String>{
+      for (final c in countyMatches) c.title.toLowerCase(),
+    };
+    for (final map in _extractList(futures[7])) {
+      final name = '${map['name'] ?? map['town'] ?? map['county'] ?? ''}'.trim();
+      final county = '${map['county'] ?? map['county_name'] ?? ''}'.trim();
+      if (name.isEmpty) continue;
+      final label = county.isNotEmpty && county.toLowerCase() != name.toLowerCase()
+          ? '$name, $county'
+          : name;
+      if (!seenLocations.add(label.toLowerCase())) continue;
+      final queryCounty = county.isNotEmpty ? county : name;
+      items.add(
+        _SearchItem(
+          kind: _SearchTab.counties,
+          id: '${map['id'] ?? label}',
+          title: label,
+          subtitle: 'Browse ISPs, packages & technicians in $label',
+          badge: 'Location',
+          route: '/marketplace?county=${Uri.encodeQueryComponent(queryCounty)}',
+        ),
+      );
+    }
+
+    // Parse Mall product listings (Elasticsearch fast path + Postgres fallback)
+    final mallResult = futures[8];
+    if (mallResult is MallSearchResult) {
+      for (final listing in mallResult.listings.take(8)) {
+        items.add(
+          _SearchItem(
+            kind: _SearchTab.mall,
+            id: listing.id,
+            title: listing.title,
+            subtitle: [
+              listing.formattedPrice,
+              if (listing.shopName.isNotEmpty) listing.shopName,
+              if (listing.countyName.isNotEmpty) listing.countyName,
+            ].join(' · '),
+            badge: 'Mall',
+            imageUrl: listing.primaryImageUrl,
+            mallListing: listing,
+            route: '/mall',
+          ),
+        );
       }
     }
 
@@ -253,6 +412,14 @@ class _UniversalSearchScreenState extends ConsumerState<UniversalSearchScreen> {
       _results = items;
       _suggestions = suggestions;
     });
+  }
+
+  Future<Object?> _safeMallSearch(String q) async {
+    try {
+      return await ref.read(mallRepositoryProvider).searchListings(query: q);
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<Object?> _safeGet(
@@ -289,6 +456,8 @@ class _UniversalSearchScreenState extends ConsumerState<UniversalSearchScreen> {
           'results',
           'questions',
           'briefings',
+          'posts',
+          'jobs',
           'suggestions',
           'isps',
           'technicians',
@@ -309,11 +478,152 @@ class _UniversalSearchScreenState extends ConsumerState<UniversalSearchScreen> {
   IconData _iconFor(_SearchTab tab) => switch (tab) {
     _SearchTab.isps => Icons.router_outlined,
     _SearchTab.technicians => Icons.handyman_outlined,
+    _SearchTab.mall => Icons.storefront_outlined,
     _SearchTab.stack => Icons.forum_outlined,
+    _SearchTab.social => Icons.dynamic_feed_outlined,
+    _SearchTab.jobs => Icons.work_outline_rounded,
     _SearchTab.briefings => Icons.newspaper_rounded,
     _SearchTab.counties => Icons.location_on_outlined,
     _SearchTab.all => Icons.search_rounded,
   };
+
+  String _sectionLabel(_SearchTab tab) => switch (tab) {
+    _SearchTab.isps => 'ISPs',
+    _SearchTab.technicians => 'Technicians',
+    _SearchTab.mall => 'Mall Products',
+    _SearchTab.stack => 'Stack Q&A',
+    _SearchTab.social => 'Social Posts',
+    _SearchTab.jobs => 'Open Jobs',
+    _SearchTab.briefings => 'Briefings',
+    _SearchTab.counties => 'Locations & Counties',
+    _SearchTab.all => 'All',
+  };
+
+  Widget _buildResultTile(_SearchItem item, String query) {
+    final scheme = Theme.of(context).colorScheme;
+    final img = item.imageUrl?.trim() ?? '';
+    return RaisedPanel(
+      padding: EdgeInsets.zero,
+      child: ListTile(
+        leading: img.isNotEmpty
+            ? ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: SizedBox(
+                  width: 42,
+                  height: 42,
+                  child: SecureMediaImage(url: img, fit: BoxFit.cover),
+                ),
+              )
+            : CircleAvatar(
+                backgroundColor: scheme.primaryContainer,
+                child: Icon(
+                  _iconFor(item.kind),
+                  size: 20,
+                  color: scheme.onPrimaryContainer,
+                ),
+              ),
+        title: Text(
+          item.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+        subtitle: item.subtitle.isNotEmpty
+            ? Text(
+                item.subtitle,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              )
+            : null,
+        trailing: item.badge != null
+            ? Chip(
+                label: Text(
+                  item.badge!,
+                  style: const TextStyle(fontSize: 11),
+                ),
+                visualDensity: VisualDensity.compact,
+              )
+            : const Icon(Icons.chevron_right_rounded),
+        onTap: () {
+          unawaited(
+            ref.read(appPreferencesProvider).addRecentSearch(query),
+          );
+          if (item.mallListing != null) {
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) =>
+                    MallProductDetailScreen(initialListing: item.mallListing!),
+              ),
+            );
+            return;
+          }
+          context.push(item.route);
+        },
+      ),
+    );
+  }
+
+  Widget _buildGroupedResults(String query) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    const sectionOrder = <_SearchTab>[
+      _SearchTab.isps,
+      _SearchTab.technicians,
+      _SearchTab.mall,
+      _SearchTab.stack,
+      _SearchTab.social,
+      _SearchTab.jobs,
+      _SearchTab.briefings,
+      _SearchTab.counties,
+    ];
+    final children = <Widget>[];
+    for (final section in sectionOrder) {
+      final group = _results.where((e) => e.kind == section).toList();
+      if (group.isEmpty) continue;
+      if (children.isNotEmpty) {
+        children.add(const SizedBox(height: AppSpacing.lg));
+      }
+      children.add(
+        Padding(
+          padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+          child: Row(
+            children: [
+              Icon(_iconFor(section), size: 17, color: scheme.primary),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '${_sectionLabel(section)} (${group.length})',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              if (group.length > 4)
+                TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: () => setState(() => _tab = section),
+                  child: const Text('See all'),
+                ),
+            ],
+          ),
+        ),
+      );
+      for (final item in group.take(4)) {
+        children.add(
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+            child: _buildResultTile(item, query),
+          ),
+        );
+      }
+    }
+    return ListView(
+      padding: const EdgeInsets.all(AppSpacing.screen),
+      children: children,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -378,21 +688,25 @@ class _UniversalSearchScreenState extends ConsumerState<UniversalSearchScreen> {
                           padding: const EdgeInsets.only(right: 8),
                           child: ChoiceChip(
                             selected: _tab == tab,
-                            label: Text(
-                              switch (tab) {
-                                _SearchTab.all => 'All (${_results.length})',
-                                _SearchTab.isps =>
-                                  'ISPs (${_results.where((e) => e.kind == _SearchTab.isps).length})',
-                                _SearchTab.technicians =>
-                                  'Techs (${_results.where((e) => e.kind == _SearchTab.technicians).length})',
-                                _SearchTab.stack =>
-                                  'Stack (${_results.where((e) => e.kind == _SearchTab.stack).length})',
-                                _SearchTab.briefings =>
-                                  'Briefings (${_results.where((e) => e.kind == _SearchTab.briefings).length})',
-                                _SearchTab.counties =>
-                                  'Counties (${_results.where((e) => e.kind == _SearchTab.counties).length})',
-                              },
-                            ),
+                            label: Text(switch (tab) {
+                              _SearchTab.all => 'All (${_results.length})',
+                              _SearchTab.isps =>
+                                'ISPs (${_results.where((e) => e.kind == _SearchTab.isps).length})',
+                              _SearchTab.technicians =>
+                                'Techs (${_results.where((e) => e.kind == _SearchTab.technicians).length})',
+                              _SearchTab.mall =>
+                                'Mall (${_results.where((e) => e.kind == _SearchTab.mall).length})',
+                              _SearchTab.stack =>
+                                'Stack (${_results.where((e) => e.kind == _SearchTab.stack).length})',
+                              _SearchTab.social =>
+                                'Social (${_results.where((e) => e.kind == _SearchTab.social).length})',
+                              _SearchTab.jobs =>
+                                'Jobs (${_results.where((e) => e.kind == _SearchTab.jobs).length})',
+                              _SearchTab.briefings =>
+                                'Briefings (${_results.where((e) => e.kind == _SearchTab.briefings).length})',
+                              _SearchTab.counties =>
+                                'Counties (${_results.where((e) => e.kind == _SearchTab.counties).length})',
+                            }),
                             onSelected: (_) => setState(() => _tab = tab),
                           ),
                         ),
@@ -533,59 +847,15 @@ class _UniversalSearchScreenState extends ConsumerState<UniversalSearchScreen> {
                           ),
                         ),
                       )
+                    : _tab == _SearchTab.all
+                    ? _buildGroupedResults(query)
                     : ListView.separated(
                         padding: const EdgeInsets.all(AppSpacing.screen),
                         itemCount: filtered.length,
                         separatorBuilder: (_, _) =>
                             const SizedBox(height: AppSpacing.sm),
-                        itemBuilder: (_, index) {
-                          final item = filtered[index];
-                          return RaisedPanel(
-                            padding: EdgeInsets.zero,
-                            child: ListTile(
-                              leading: CircleAvatar(
-                                backgroundColor: scheme.primaryContainer,
-                                child: Icon(
-                                  _iconFor(item.kind),
-                                  size: 20,
-                                  color: scheme.onPrimaryContainer,
-                                ),
-                              ),
-                              title: Text(
-                                item.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              subtitle: item.subtitle.isNotEmpty
-                                  ? Text(
-                                      item.subtitle,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                    )
-                                  : null,
-                              trailing: item.badge != null
-                                  ? Chip(
-                                      label: Text(
-                                        item.badge!,
-                                        style: const TextStyle(fontSize: 11),
-                                      ),
-                                      visualDensity: VisualDensity.compact,
-                                    )
-                                  : const Icon(Icons.chevron_right_rounded),
-                              onTap: () {
-                                unawaited(
-                                  ref
-                                      .read(appPreferencesProvider)
-                                      .addRecentSearch(query),
-                                );
-                                context.push(item.route);
-                              },
-                            ),
-                          );
-                        },
+                        itemBuilder: (_, index) =>
+                            _buildResultTile(filtered[index], query),
                       ),
               ),
             ],

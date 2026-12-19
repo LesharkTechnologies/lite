@@ -12,6 +12,7 @@ class PendingOtp {
     required this.expiresInSeconds,
     this.registration = false,
     this.targetRole = 'customer',
+    this.otpSent = true,
   });
 
   final String userId;
@@ -19,6 +20,7 @@ class PendingOtp {
   final int expiresInSeconds;
   final bool registration;
   final String targetRole;
+  final bool otpSent;
 }
 
 class AuthSession {
@@ -87,6 +89,7 @@ enum AuthFailureKind {
   rateLimited,
   denied,
   phoneUnverified,
+  notFound,
   invalid,
   alreadyExists,
   unavailable,
@@ -125,6 +128,8 @@ class AuthFailure implements Exception {
       AuthFailureKind.denied =>
         'Those details didn’t match. Check them and try again.',
       AuthFailureKind.phoneUnverified => 'Verify your phone number before signing in. Contact your administrator.',
+      AuthFailureKind.notFound =>
+        'No account found with those details. Please register.',
       AuthFailureKind.alreadyExists =>
         'An account with those details already exists. Please log in instead.',
       AuthFailureKind.invalid => 'Check the information and try again.',
@@ -201,7 +206,14 @@ class AuthFailure implements Exception {
         statusCode: status,
       );
     }
-    if (status == 400 || status == 404) {
+    if (status == 404) {
+      return AuthFailure(
+        AuthFailureKind.notFound,
+        serverMessage: message,
+        statusCode: status,
+      );
+    }
+    if (status == 400) {
       return AuthFailure(
         AuthFailureKind.invalid,
         serverMessage: message,
@@ -648,6 +660,7 @@ class AuthRepository {
     }
     final expires = data?['expires_in'];
     final responsePhone = data?['phone'];
+    final otpSent = data?['otp_sent'] is bool ? data!['otp_sent'] as bool : true;
     return PendingOtp(
       userId: userId,
       phone: responsePhone is String && responsePhone.trim().isNotEmpty
@@ -656,6 +669,7 @@ class AuthRepository {
       expiresInSeconds: expires is num ? expires.toInt() : 600,
       registration: registration,
       targetRole: targetRole,
+      otpSent: otpSent,
     );
   }
 

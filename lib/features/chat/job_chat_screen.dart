@@ -938,9 +938,11 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
                                 );
                               }
                               final msgIndex = index - _pendingOutbox.length;
-                              final message = items[msgIndex];
-                              final prevMessage = msgIndex + 1 < items.length
-                                  ? items[msgIndex + 1]
+                              final chronologicalIndex =
+                                  items.length - 1 - msgIndex;
+                              final message = items[chronologicalIndex];
+                              final prevMessage = chronologicalIndex > 0
+                                  ? items[chronologicalIndex - 1]
                                   : null;
                               final showDateHeader = _shouldShowDateDivider(
                                 prevMessage?.createdAt,

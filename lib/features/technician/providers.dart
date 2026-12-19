@@ -2,6 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/app_providers.dart';
 import '../../core/preferences/app_preferences.dart';
+import '../discovery/providers.dart';
+import '../profile/providers.dart';
 import 'data/technician_repository.dart';
 
 final technicianRepositoryProvider = Provider<TechnicianRepository>(
@@ -46,18 +48,44 @@ class TechnicianAvailabilityController
     }
   }
 
-  Future<void> setStatus(TechnicianAvailabilityStatus status) async {
+  /// Updates local controller state from a fresh backend profile fetch without
+  /// issuing a redundant write back to the server.
+  void syncFromBackend(bool isAvailable) {
+    final next = isAvailable
+        ? TechnicianAvailabilityStatus.available
+        : TechnicianAvailabilityStatus.offDuty;
+    if (state == next) return;
+    state = next;
+    try {
+      ref.read(appPreferencesProvider).setTechnicianAvailability(next);
+    } catch (_) {}
+  }
+
+  Future<bool> setStatus(TechnicianAvailabilityStatus status) async {
+    final previous = state;
+    // Optimistically update UI right away for crisp responsiveness.
     state = status;
     try {
-      await ref.read(appPreferencesProvider).setTechnicianAvailability(status);
-    } catch (_) {}
-    // Best-effort sync to backend technician profile if supported.
-    try {
       await ref.read(safeDioProvider).patch<Object?>(
-        '/technician/availability',
-        data: {'availability_status': status.apiValue},
+        '/my/availability-status',
+        data: {
+          'availability_status': status.apiValue,
+          'is_available': status == TechnicianAvailabilityStatus.available,
+        },
       );
-    } catch (_) {}
+      try {
+        await ref.read(appPreferencesProvider).setTechnicianAvailability(status);
+      } catch (_) {}
+      // Invalidate live profile & directory caches so changes show everywhere.
+      ref.invalidate(technicianProfileProvider);
+      ref.invalidate(currentProfileProvider);
+      ref.invalidate(allTechniciansProvider);
+      return true;
+    } catch (_) {
+      // Revert UI if the database write failed so we never display stale status.
+      state = previous;
+      return false;
+    }
   }
 }
 

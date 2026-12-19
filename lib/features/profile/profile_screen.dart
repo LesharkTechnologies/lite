@@ -21,6 +21,8 @@ import '../media/media_repository.dart';
 import '../media/widgets/secure_media_image.dart';
 import '../isp/isp_coverage_sheet.dart';
 import '../isp/data/isp_providers.dart';
+import '../mall/mall_seller_studio_screen.dart';
+import '../mall/providers.dart';
 import '../showcase/widgets/showcase_feed_view.dart';
 import '../social/providers.dart';
 
@@ -654,6 +656,24 @@ class _SignedInProfile extends ConsumerWidget {
                     subtitle: 'Upload or replace verification images',
                     onTap: () => context.push('/profile/identity'),
                   ),
+                  if (!(ref.watch(mallMyAccountProvider).asData?.value.isSeller ??
+                      false)) ...[
+                    Divider(height: 1, color: scheme.outlineVariant),
+                    TactileActionTile(
+                      icon: Icons.add_business_outlined,
+                      title: 'Register Shop',
+                      subtitle:
+                          'Become an ISPilo Mall seller (14-week free trial)',
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) =>
+                                const MallSellerStudioScreen(initialTab: 1),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
                 ],
               ),
             ),

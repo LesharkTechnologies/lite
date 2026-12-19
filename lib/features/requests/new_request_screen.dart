@@ -825,6 +825,8 @@ class _RequestWizardState extends ConsumerState<_RequestWizard> {
               ),
               children: [
                 _ProgressHeader(step: _step, steps: _steps),
+                const SizedBox(height: AppSpacing.md),
+                const _RequestConfirmationPassBanner(),
                 const SizedBox(height: AppSpacing.xl),
                 AnimatedSwitcher(
                   duration: const Duration(milliseconds: 180),
@@ -987,6 +989,148 @@ class _RequestWizardState extends ConsumerState<_RequestWizard> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _RequestConfirmationPassBanner extends ConsumerStatefulWidget {
+  const _RequestConfirmationPassBanner();
+
+  @override
+  ConsumerState<_RequestConfirmationPassBanner> createState() =>
+      _RequestConfirmationPassBannerState();
+}
+
+class _RequestConfirmationPassBannerState
+    extends ConsumerState<_RequestConfirmationPassBanner> {
+  final _phoneCtrl = TextEditingController();
+  bool _paying = false;
+
+  @override
+  void dispose() {
+    _phoneCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _payWeeklyPass() async {
+    final phone = _phoneCtrl.text.trim();
+    if (phone.length < 9) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Enter your M-Pesa phone number (e.g. 0712345678).'),
+        ),
+      );
+      return;
+    }
+    setState(() => _paying = true);
+    try {
+      final msg = await ref
+          .read(jobRequestRepositoryProvider)
+          .payWeeklyRequestPass(phone);
+      ref.invalidate(customerRequestPassProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not send M-Pesa prompt: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _paying = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final passAsync = ref.watch(customerRequestPassProvider);
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    return passAsync.when(
+      loading: () => const SizedBox.shrink(),
+      error: (_, _) => const SizedBox.shrink(),
+      data: (status) {
+        final badgeText = status.passActive
+            ? 'CONFIRMED PASS ACTIVE · ${status.passRemaining}/${status.weeklyMaxRequests} LEFT THIS WEEK'
+            : status.freeRemaining > 0
+                ? 'VERIFIED REQUESTS · ${status.freeRemaining}/${status.freeLimit} FREE LEFT'
+                : 'CONFIRM ACTUAL REQUEST · KES ${status.weeklyFeeKes}/WEEK';
+
+        final bg = status.requiresPass
+            ? scheme.tertiaryContainer
+            : scheme.primaryContainer.withValues(alpha: 0.55);
+        final fg = status.requiresPass
+            ? scheme.onTertiaryContainer
+            : scheme.onPrimaryContainer;
+
+        return Container(
+          padding: const EdgeInsets.all(AppSpacing.md),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(AppRadius.lg),
+            border: Border.all(color: fg.withValues(alpha: 0.25)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.verified_user_outlined, size: 18, color: fg),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      badgeText,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: fg,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                status.friendlyMessage,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: fg,
+                  height: 1.35,
+                ),
+              ),
+              if (status.requiresPass) ...[
+                const SizedBox(height: AppSpacing.sm),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _phoneCtrl,
+                        keyboardType: TextInputType.phone,
+                        decoration: InputDecoration(
+                          filled: true,
+                          fillColor: scheme.surface,
+                          hintText: 'M-Pesa Phone (e.g. 0712345678)',
+                          isDense: true,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(AppRadius.md),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    FilledButton(
+                      onPressed: _paying ? null : _payWeeklyPass,
+                      child: Text(
+                        _paying ? 'Sending…' : 'Pay KES ${status.weeklyFeeKes}',
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 }

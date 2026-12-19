@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -40,6 +41,20 @@ class _BusinessTaxScreenState extends ConsumerState<BusinessTaxScreen> {
     super.dispose();
   }
 
+  String _errorMessage(Object error, String fallback) {
+    if (error is DioException) {
+      final data = error.response?.data;
+      if (data is Map) {
+        final msg = (data['message'] ?? data['error'] ?? '').toString().trim();
+        if (msg.isNotEmpty) return msg;
+      }
+      if (error.response == null) {
+        return 'Can’t connect to server. Check your internet connection.';
+      }
+    }
+    return fallback;
+  }
+
   Future<void> _saveBusinessProfile() async {
     if (!(_bizFormKey.currentState?.validate() ?? false)) return;
     setState(() => _savingBiz = true);
@@ -61,7 +76,7 @@ class _BusinessTaxScreenState extends ConsumerState<BusinessTaxScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not save business profile: $e')),
+          SnackBar(content: Text(_errorMessage(e, 'Could not save business profile.'))),
         );
       }
     } finally {
@@ -84,7 +99,7 @@ class _BusinessTaxScreenState extends ConsumerState<BusinessTaxScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not add tax rate: $e')),
+          SnackBar(content: Text(_errorMessage(e, 'Could not add tax rate.'))),
         );
       }
     } finally {

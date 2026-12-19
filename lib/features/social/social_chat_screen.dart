@@ -271,10 +271,12 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
                       child: messages.isEmpty
                           ? const Center(child: Text('Start the conversation.'))
                           : ListView.builder(
+                              reverse: true,
                               padding: const EdgeInsets.all(AppSpacing.md),
                               itemCount: messages.length,
                               itemBuilder: (_, index) {
-                                final item = messages[index];
+                                final item =
+                                    messages[messages.length - 1 - index];
                             final mine =
                                 item['sender_id']?.toString() !=
                                 widget.recipientId;

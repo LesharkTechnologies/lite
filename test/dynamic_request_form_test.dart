@@ -15,6 +15,14 @@ class _FakeJobRequestRepository implements JobRequestRepository {
   Map<String, dynamic>? lastCreateData;
 
   @override
+  Future<CustomerRequestPassStatus> fetchRequestPassStatus() async =>
+      const CustomerRequestPassStatus();
+
+  @override
+  Future<String> payWeeklyRequestPass(String phone) async =>
+      'M-Pesa prompt sent for KES 50 weekly confirmation pass.';
+
+  @override
   Future<CreatedJobRequest> create({
     required String county,
     required String town,

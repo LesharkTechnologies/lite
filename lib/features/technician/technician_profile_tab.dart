@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/preferences/app_preferences.dart';
 import '../../core/security/input_validators.dart';
 import '../../theme/app_status_colors.dart';
 import '../../theme/app_tokens.dart';
@@ -567,35 +568,20 @@ class _AvailabilityCard extends ConsumerWidget {
           Switch.adaptive(
             value: profile.isAvailable,
             onChanged: (value) async {
-              try {
-                await ref
-                    .read(technicianRepositoryProvider)
-                    .updateProfile(
-                      TechnicianProfileData(
-                        userId: profile.userId,
-                        name: profile.name,
-                        displayName: profile.displayName,
-                        maskedPhone: profile.maskedPhone,
-                        maskedEmail: profile.maskedEmail,
-                        bio: profile.bio,
-                        experienceYears: profile.experienceYears,
-                        pricePerHour: profile.pricePerHour,
-                        isAvailable: value,
-                        county: profile.county,
-                        town: profile.town,
-                        village: profile.village,
-                        skills: profile.skills,
-                        identityStatus: profile.identityStatus,
-                        avatarUrl: profile.avatarUrl,
-                      ),
-                    );
-                ref.invalidate(technicianProfileProvider);
-              } on TechnicianFailure catch (failure) {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(
-                    context,
-                  ).showSnackBar(SnackBar(content: Text(failure.safeMessage)));
-                }
+              final next = value
+                  ? TechnicianAvailabilityStatus.available
+                  : TechnicianAvailabilityStatus.offDuty;
+              final ok = await ref
+                  .read(technicianAvailabilityProvider.notifier)
+                  .setStatus(next);
+              if (!ok && context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Could not update availability status. Check your connection and try again.',
+                    ),
+                  ),
+                );
               }
             },
           ),

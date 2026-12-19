@@ -1,0 +1,191 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../app/app_providers.dart';
+import '../../core/config/mall_config.dart';
+import '../../core/security/secure_token_store.dart';
+import 'data/mall_models.dart';
+import 'data/mall_repository.dart';
+
+/// In-memory stale-while-revalidate cache so auto-refresh and pull-to-refresh
+/// never blank out or break the Mall UI when the network blips.
+class _MallResilientCache {
+  final Map<String, MallDiscoverySnapshot> discovery = {};
+  List<MallPlan>? plans;
+  MallAccountProfile? myAccount;
+  List<MallShopSummary>? myShops;
+  final Map<String, MallShopPlanStatus> shopPlanStatus = {};
+  final Map<String, MallShopStorefront> storefronts = {};
+  final Map<String, List<MallListingSummary>> shelfProducts = {};
+  final Map<String, List<MallSponsoredItem>> feedAds = {};
+}
+
+final _mallCache = _MallResilientCache();
+
+/// Override in tests or staging toggles to exercise the Mall shell.
+final mallEnabledProvider = Provider<bool>((ref) => MallConfig.enabled);
+
+final mallRepositoryProvider = Provider<MallRepository>((ref) {
+  final tokens = ref.watch(secureTokenStoreProvider);
+  final authApi = ref.watch(authApiProvider);
+  final sessions = ref.watch(authSessionCoordinatorProvider);
+  return MallRepository(
+    tokens: tokens,
+    onRefreshAccessToken: () async {
+      final snap = await sessions.snapshot();
+      final refresh = snap.tokens?.refreshToken;
+      if (refresh == null || refresh.isEmpty) return null;
+      try {
+        final next = await authApi.refresh(refresh);
+        if (next == null) return null;
+        await sessions.rotate(
+          expectedGeneration: snap.generation,
+          expectedRefreshToken: refresh,
+          tokens: TokenPair(
+            accessToken: next.accessToken,
+            refreshToken: next.refreshToken ?? refresh,
+            expiresAt: next.expiresAt,
+            role: snap.tokens?.role,
+          ),
+        );
+        return next.accessToken;
+      } catch (_) {
+        return null;
+      }
+    },
+  );
+});
+
+final mallDiscoveryProvider =
+    FutureProvider.autoDispose<MallDiscoverySnapshot>((ref) async {
+      final county = ref.watch(selectedCountyProvider);
+      final cacheKey = county?.trim().toLowerCase() ?? '_all_';
+      try {
+        final fresh = await ref.watch(mallRepositoryProvider).fetchDiscovery(
+          countyCode: county,
+        );
+        _mallCache.discovery[cacheKey] = fresh;
+        return fresh;
+      } catch (_) {
+        final cached = _mallCache.discovery[cacheKey];
+        if (cached != null) return cached;
+        rethrow;
+      }
+    });
+
+final mallPlansProvider = FutureProvider.autoDispose<List<MallPlan>>((
+  ref,
+) async {
+  try {
+    final fresh = await ref.watch(mallRepositoryProvider).fetchPlans();
+    _mallCache.plans = fresh;
+    return fresh;
+  } catch (_) {
+    final cached = _mallCache.plans;
+    if (cached != null) return cached;
+    rethrow;
+  }
+});
+
+final mallMyAccountProvider = FutureProvider.autoDispose<MallAccountProfile>((
+  ref,
+) async {
+  try {
+    final fresh = await ref.watch(mallRepositoryProvider).fetchMyAccount();
+    _mallCache.myAccount = fresh;
+    return fresh;
+  } catch (_) {
+    return _mallCache.myAccount ?? const MallAccountProfile(isSeller: false);
+  }
+});
+
+final mallMyShopsProvider = FutureProvider.autoDispose<List<MallShopSummary>>((
+  ref,
+) async {
+  try {
+    final fresh = await ref.watch(mallRepositoryProvider).fetchMyShops();
+    _mallCache.myShops = fresh;
+    return fresh;
+  } catch (_) {
+    final cached = _mallCache.myShops;
+    if (cached != null) return cached;
+    rethrow;
+  }
+});
+
+final mallShopPlanStatusProvider = FutureProvider.autoDispose
+    .family<MallShopPlanStatus, String>((ref, shopId) async {
+      try {
+        final fresh = await ref
+            .watch(mallRepositoryProvider)
+            .fetchMyShopPlanStatus(shopId);
+        _mallCache.shopPlanStatus[shopId] = fresh;
+        return fresh;
+      } catch (_) {
+        final cached = _mallCache.shopPlanStatus[shopId];
+        if (cached != null) return cached;
+        rethrow;
+      }
+    });
+
+final mallShopStorefrontProvider = FutureProvider.autoDispose
+    .family<MallShopStorefront, String>((ref, shopSlug) async {
+      try {
+        final fresh = await ref
+            .watch(mallRepositoryProvider)
+            .fetchShopStorefront(shopSlug);
+        _mallCache.storefronts[shopSlug] = fresh;
+        return fresh;
+      } catch (_) {
+        final cached = _mallCache.storefronts[shopSlug];
+        if (cached != null) return cached;
+        rethrow;
+      }
+    });
+
+final mallShopProductsByShelfProvider = FutureProvider.autoDispose
+    .family<List<MallListingSummary>, ({String shopSlug, String? shelfId})>((
+      ref,
+      arg,
+    ) async {
+      final key = '${arg.shopSlug}|${arg.shelfId ?? '_all_'}';
+      try {
+        final fresh = await ref
+            .watch(mallRepositoryProvider)
+            .fetchShopProducts(arg.shopSlug, shelfId: arg.shelfId);
+        _mallCache.shelfProducts[key] = fresh;
+        return fresh;
+      } catch (_) {
+        final cached = _mallCache.shelfProducts[key];
+        if (cached != null) return cached;
+        rethrow;
+      }
+    });
+
+/// Per-client randomized sponsored ads for inline placement in Social & Stack feeds.
+/// Returns cached or empty list safely when Mall is disabled or unreachable.
+final mallFeedAdsProvider = FutureProvider.autoDispose
+    .family<List<MallSponsoredItem>, String>((ref, slot) async {
+      if (!ref.watch(mallEnabledProvider)) return const [];
+      try {
+        final pair = await ref.read(secureTokenStoreProvider).read();
+        final viewerKey = pair?.accessToken.isNotEmpty == true
+            ? pair!.accessToken.hashCode.toString()
+            : '';
+        final items = await ref
+            .read(mallRepositoryProvider)
+            .fetchSponsored(slot: slot, viewerKey: viewerKey, limit: 8);
+        if (items.isNotEmpty) {
+          _mallCache.feedAds[slot] = items;
+          return items;
+        }
+        final fallback = await ref
+            .read(mallRepositoryProvider)
+            .fetchSponsored(viewerKey: viewerKey, limit: 8);
+        if (fallback.isNotEmpty) {
+          _mallCache.feedAds[slot] = fallback;
+        }
+        return fallback;
+      } catch (_) {
+        return _mallCache.feedAds[slot] ?? const [];
+      }
+    });

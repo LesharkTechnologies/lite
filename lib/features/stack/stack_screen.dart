@@ -10,7 +10,6 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_providers.dart';
-import '../../core/cache/local_json_cache.dart';
 import '../../core/network/connectivity_service.dart';
 import '../../core/security/url_allowlist.dart';
 import '../../core/utils/seo_meta.dart';
@@ -25,6 +24,8 @@ import '../../widgets/soft_surface.dart';
 import '../../widgets/theme_mode_toggle_button.dart';
 import '../media/media_repository.dart';
 import '../media/widgets/secure_media_image.dart';
+import '../mall/providers.dart';
+import '../mall/widgets/mall_inline_ad_card.dart';
 import 'stack_answer_live.dart';
 import '../auth/providers.dart';
 import '../profile/providers.dart';
@@ -211,7 +212,6 @@ class StackRepository {
     String tag = '',
     String? cursor,
   }) async {
-    final cacheKey = 'stack_page_${query}_${status}_$tag';
     try {
       final response = await _dio.get<Object?>(
         '/stack/questions',
@@ -226,12 +226,6 @@ class StackRepository {
       final raw = root?['data'];
       final meta = root?['meta'];
       final nextCursor = meta is Map ? meta['next_cursor']?.toString() : null;
-      if (cursor == null && raw is List) {
-        await LocalJsonCache.writeMap(cacheKey, {
-          'data': raw,
-          'next_cursor': nextCursor,
-        });
-      }
       return StackPage(
         raw is List
             ? raw
@@ -244,21 +238,6 @@ class StackRepository {
         nextCursor,
       );
     } on DioException {
-      if (cursor == null) {
-        final cached = await LocalJsonCache.readMap(cacheKey);
-        final raw = cached?['data'];
-        if (raw is List) {
-          return StackPage(
-            raw
-                .whereType<Map>()
-                .map(
-                  (v) => StackQuestion.fromJson(Map<String, dynamic>.from(v)),
-                )
-                .toList(),
-            cached?['next_cursor']?.toString(),
-          );
-        }
-      }
       rethrow;
     }
   }
@@ -308,45 +287,23 @@ class StackRepository {
   }
 
   Future<List<StackQuestion>> discover() async {
-    const cacheKey = 'stack_discover_v1';
-    try {
-      final response = await _dio.get<Object?>('/stack/feed');
-      final data = (response.data as Map?)?['data'];
-      if (data is List) {
-        final list = data
-            .whereType<Map>()
-            .map((v) => Map<String, dynamic>.from(v))
-            .toList();
-        await LocalJsonCache.writeList(cacheKey, list);
-        return list.map(StackQuestion.fromJson).toList();
-      }
-      return const [];
-    } on DioException {
-      final cached = await LocalJsonCache.readList(cacheKey);
-      if (cached != null) {
-        return cached.map(StackQuestion.fromJson).toList();
-      }
-      rethrow;
+    final response = await _dio.get<Object?>('/stack/feed');
+    final data = (response.data as Map?)?['data'];
+    if (data is List) {
+      return data
+          .whereType<Map>()
+          .map((v) => StackQuestion.fromJson(Map<String, dynamic>.from(v)))
+          .toList();
     }
+    return const [];
   }
 
   Future<Map<String, dynamic>> question(String id) async {
-    final cacheKey = 'stack_question_$id';
-    try {
-      final response = await _dio.get<Object?>('/stack/questions/$id');
-      final root = response.data as Map?;
-      final map = root?['data'] is Map
-          ? Map<String, dynamic>.from(root!['data'] as Map)
-          : const <String, dynamic>{};
-      if (map.isNotEmpty) {
-        await LocalJsonCache.writeMap(cacheKey, map);
-      }
-      return map;
-    } on DioException {
-      final cached = await LocalJsonCache.readMap(cacheKey);
-      if (cached != null && cached.isNotEmpty) return cached;
-      rethrow;
-    }
+    final response = await _dio.get<Object?>('/stack/questions/$id');
+    final root = response.data as Map?;
+    return root?['data'] is Map
+        ? Map<String, dynamic>.from(root!['data'] as Map)
+        : const <String, dynamic>{};
   }
 
   Future<List<Map<String, dynamic>>> categories() async {
@@ -360,16 +317,25 @@ class StackRepository {
         : const [];
   }
 
+  static String ensureQuestionMark(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return trimmed;
+    if (trimmed.endsWith('?')) return trimmed;
+    final cleaned = trimmed.replaceAll(RegExp(r'[\s.!]+$'), '');
+    return cleaned.isEmpty ? trimmed : '$cleaned?';
+  }
+
   Future<String> ask(
     String title,
     String body,
     String category, {
     List<String> tagIDs = const [],
   }) async {
+    final normalizedTitle = ensureQuestionMark(title);
     final response = await _dio.post<Object?>(
       '/stack/questions',
       data: {
-        'title': title,
+        'title': normalizedTitle,
         'body': body,
         'category_id': category,
         'tag_ids': tagIDs,
@@ -1732,6 +1698,9 @@ class _IspiloStackScreenState extends ConsumerState<IspiloStackScreen> {
                         _shuffleSeed,
                       )
                     : unique.values.toList();
+                final stackAds =
+                    ref.watch(mallFeedAdsProvider('stack_feed')).asData?.value ??
+                    const [];
                 return items.isEmpty
                     ? const Padding(
                         padding: EdgeInsets.all(24),
@@ -1741,8 +1710,13 @@ class _IspiloStackScreenState extends ConsumerState<IspiloStackScreen> {
                       )
                     : Column(
                         children: [
-                          for (final q in items)
-                            _StackQuestionCard(question: q),
+                          for (var i = 0; i < items.length; i++) ...[
+                            _StackQuestionCard(question: items[i]),
+                            if (stackAds.isNotEmpty && (i + 1) % 5 == 0)
+                              MallInlineAdCard(
+                                ad: stackAds[((i + 1) ~/ 5 - 1) % stackAds.length],
+                              ),
+                          ],
                           if (_filter != 'Discover' &&
                               _filter != 'Saved' &&
                               (_hasAdvanced ? _nextCursor : page.nextCursor) !=
@@ -2267,13 +2241,9 @@ class StackCategoryScreen extends ConsumerWidget {
           ),
         ),
         data: (questions) => ListView(
+          padding: const EdgeInsets.all(AppSpacing.md),
           children: [
-            for (final q in questions)
-              ListTile(
-                title: Text(q.title),
-                subtitle: Text('${q.answers} answers · ${q.score} votes'),
-                onTap: () => context.push('/stack/${q.id}'),
-              ),
+            for (final q in questions) _StackQuestionCard(question: q),
           ],
         ),
       ),

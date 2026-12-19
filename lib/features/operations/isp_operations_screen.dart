@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -18,6 +19,20 @@ class IspOperationsScreen extends ConsumerStatefulWidget {
 }
 
 class _IspOperationsScreenState extends ConsumerState<IspOperationsScreen> {
+  String _errorMessage(Object error, String fallback) {
+    if (error is DioException) {
+      final data = error.response?.data;
+      if (data is Map) {
+        final msg = (data['message'] ?? data['error'] ?? '').toString().trim();
+        if (msg.isNotEmpty) return msg;
+      }
+      if (error.response == null) {
+        return 'Can’t connect to server. Check your internet connection.';
+      }
+    }
+    return fallback;
+  }
+
   Future<void> _addTechnicianDialog() async {
     final formKey = GlobalKey<FormState>();
     final nameCtrl = TextEditingController();
@@ -100,7 +115,7 @@ class _IspOperationsScreenState extends ConsumerState<IspOperationsScreen> {
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Could not add technician: $e')),
+            SnackBar(content: Text(_errorMessage(e, 'Could not add technician.'))),
           );
         }
       }

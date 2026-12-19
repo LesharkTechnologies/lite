@@ -23,7 +23,10 @@ enum MediaKind {
   chat('chat'),
   stackAttachment('stack_attachment'),
   socialImage('social_image'),
-  socialVideo('social_video');
+  socialVideo('social_video'),
+  mallImage('mall_image'),
+  mallVideo('mall_video'),
+  mallLogo('mall_logo');
 
   const MediaKind(this.apiValue);
   final String apiValue;
@@ -100,6 +103,9 @@ class MediaRepository {
       MediaKind.stackAttachment => 5 * 1024 * 1024,
       MediaKind.socialImage => 10 * 1024 * 1024,
       MediaKind.socialVideo => 100 * 1024 * 1024,
+      MediaKind.mallImage => 10 * 1024 * 1024,
+      MediaKind.mallVideo => 100 * 1024 * 1024,
+      MediaKind.mallLogo => 5 * 1024 * 1024,
       MediaKind.promotion => 10 * 1024 * 1024,
       _ => 15 * 1024 * 1024,
     };
@@ -319,6 +325,9 @@ class MediaRepository {
       MediaKind.stackAttachment,
       MediaKind.socialImage,
       MediaKind.socialVideo,
+      MediaKind.mallImage,
+      MediaKind.mallVideo,
+      MediaKind.mallLogo,
     }.contains(kind);
     final inferred = switch (name) {
       String value when value.endsWith('.jpg') || value.endsWith('.jpeg') =>
@@ -349,14 +358,17 @@ class MediaRepository {
     }
     if (hardened) {
       final allowed = switch (kind) {
-        MediaKind.socialImage || MediaKind.stackAttachment =>
+        MediaKind.socialImage ||
+        MediaKind.stackAttachment ||
+        MediaKind.mallImage ||
+        MediaKind.mallLogo =>
           inferred.startsWith('image/') &&
               const {
                 'image/jpeg',
                 'image/png',
                 'image/webp',
               }.contains(inferred),
-        MediaKind.socialVideo => const {
+        MediaKind.socialVideo || MediaKind.mallVideo => const {
           'video/mp4',
           'video/quicktime',
         }.contains(inferred),

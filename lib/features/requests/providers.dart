@@ -12,6 +12,11 @@ final jobRequestRepositoryProvider = Provider<JobRequestRepository>(
   (ref) => JobRequestRepository(ref.watch(safeDioProvider)),
 );
 
+final customerRequestPassProvider =
+    FutureProvider.autoDispose<CustomerRequestPassStatus>(
+      (ref) => ref.watch(jobRequestRepositoryProvider).fetchRequestPassStatus(),
+    );
+
 final customerRequestsRepositoryProvider = Provider<CustomerRequestsRepository>(
   (ref) => CustomerRequestsRepository(ref.watch(safeDioProvider)),
 );

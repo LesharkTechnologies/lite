@@ -22,6 +22,8 @@ import '../../widgets/soft_surface.dart';
 import '../../widgets/theme_mode_toggle_button.dart';
 import '../media/media_repository.dart';
 import '../media/widgets/secure_media_image.dart';
+import '../mall/providers.dart';
+import '../mall/widgets/mall_inline_ad_card.dart';
 import '../profile/providers.dart';
 import 'data/social_repository.dart';
 import 'providers.dart';
@@ -181,17 +183,42 @@ class _SocialFeedScreenState extends ConsumerState<SocialFeedScreen>
                         ),
                         itemCount: posts.length + (feedState.loadingMore ? 1 : 0),
                         separatorBuilder: (_, _) => const SizedBox(height: 2),
-                        itemBuilder: (context, index) => index >= posts.length
-                            ? const Padding(
-                                padding: EdgeInsets.all(AppSpacing.lg),
-                                child: Center(
-                                  child: CircularProgressIndicator(),
-                                ),
-                              )
-                            : SocialPostCard(
+                        itemBuilder: (context, index) {
+                          if (index >= posts.length) {
+                            return const Padding(
+                              padding: EdgeInsets.all(AppSpacing.lg),
+                              child: Center(
+                                child: CircularProgressIndicator(),
+                              ),
+                            );
+                          }
+                          final feedAds =
+                              ref
+                                  .watch(mallFeedAdsProvider('social_feed'))
+                                  .asData
+                                  ?.value ??
+                              const [];
+                          final showAdAfter =
+                              feedAds.isNotEmpty && (index + 1) % 5 == 0;
+                          if (!showAdAfter) {
+                            return SocialPostCard(
+                              post: posts[index],
+                              onChanged: _reload,
+                            );
+                          }
+                          final ad =
+                              feedAds[((index + 1) ~/ 5 - 1) % feedAds.length];
+                          return Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SocialPostCard(
                                 post: posts[index],
                                 onChanged: _reload,
                               ),
+                              MallInlineAdCard(ad: ad),
+                            ],
+                          );
+                        },
                       ),
                     ),
                   ),

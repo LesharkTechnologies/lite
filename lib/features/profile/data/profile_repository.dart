@@ -122,7 +122,11 @@ class CurrentProfile {
       email: text('email'),
       avatarUrl: text('avatar_url').isNotEmpty
           ? text('avatar_url')
-          : text('logo_url'),
+          : (text('logo_url').isNotEmpty
+              ? text('logo_url')
+              : (text('company_logo_url').isNotEmpty
+                  ? text('company_logo_url')
+                  : text('company_logo'))),
       county: county,
       town: town,
       description: text('description').isNotEmpty

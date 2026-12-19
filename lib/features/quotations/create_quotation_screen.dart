@@ -24,12 +24,26 @@ class CreateQuotationScreen extends ConsumerStatefulWidget {
     this.initialCustomerId,
     this.quotationId,
     this.initialQuotation,
+    this.mallSellerName,
+    this.mallCustomerName,
+    this.mallReceiptNumber,
+    this.mallDeliveryFee,
+    this.mallItems,
   });
 
   final String? initialRequestId;
   final String? initialCustomerId;
   final String? quotationId;
   final QuotationSummary? initialQuotation;
+
+  /// Optional Mall product-sale quotation handoff fields. When provided,
+  /// reuses the Quotation composer with Seller Name replacing technician/ISP
+  /// while preserving existing installation quotation workflows untouched.
+  final String? mallSellerName;
+  final String? mallCustomerName;
+  final String? mallReceiptNumber;
+  final double? mallDeliveryFee;
+  final List<QuotationLineItem>? mallItems;
 
   @override
   ConsumerState<CreateQuotationScreen> createState() =>
@@ -65,10 +79,41 @@ class _CreateQuotationScreenState extends ConsumerState<CreateQuotationScreen> {
     super.initState();
     _requestId = widget.initialRequestId;
     _customerId = widget.initialCustomerId;
-    _jobId.text = widget.initialRequestId ?? '';
+    _jobId.text = widget.initialRequestId != null
+        ? _shortJobPrefix(widget.initialRequestId!)
+        : '';
     if (widget.initialQuotation != null) {
       _preloadFromQuotation(widget.initialQuotation!);
+    } else if (widget.mallItems != null && widget.mallItems!.isNotEmpty) {
+      _preloadFromMallTable();
     }
+  }
+
+  void _preloadFromMallTable() {
+    if (widget.mallDeliveryFee != null && widget.mallDeliveryFee! > 0) {
+      _transport.text = _formatNumber(widget.mallDeliveryFee!);
+    }
+    if (widget.mallSellerName != null && widget.mallSellerName!.isNotEmpty) {
+      _notes.text = 'ISPilo Mall Product Quotation · Seller: ${widget.mallSellerName}';
+    }
+    for (final draft in _items) {
+      draft.dispose();
+    }
+    _items.clear();
+    for (final item in widget.mallItems!) {
+      final draft = _QuotationLineDraft();
+      draft.name.text = item.name;
+      draft.description.text = item.description;
+      draft.quantity.text = item.quantity > 0 ? _formatNumber(item.quantity) : '1';
+      draft.unitPrice.text = _formatNumber(item.unitPrice);
+      _items.add(draft);
+    }
+  }
+
+  static String _shortJobPrefix(String raw) {
+    final compact = raw.replaceAll('-', '').trim().toUpperCase();
+    if (compact.length <= 10) return compact;
+    return compact.substring(0, 10);
   }
 
   void _preloadFromQuotation(QuotationSummary quotation) {
@@ -600,6 +645,46 @@ class _CreateQuotationScreenState extends ConsumerState<CreateQuotationScreen> {
               ),
             ),
           ] else ...[
+            if (widget.mallSellerName != null &&
+                widget.mallSellerName!.isNotEmpty) ...[
+              Container(
+                padding: const EdgeInsets.all(AppSpacing.md),
+                decoration: BoxDecoration(
+                  color: scheme.secondaryContainer.withValues(alpha: .45),
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  border: Border.all(
+                    color: scheme.secondary.withValues(alpha: .35),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Seller: ${widget.mallSellerName}',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    if (widget.mallCustomerName != null &&
+                        widget.mallCustomerName!.isNotEmpty)
+                      Text(
+                        'Customer: ${widget.mallCustomerName}',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    if (widget.mallReceiptNumber != null &&
+                        widget.mallReceiptNumber!.isNotEmpty)
+                      Text(
+                        'Ref: #${_shortJobPrefix(widget.mallReceiptNumber!)}',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: scheme.primary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+            ],
             Text('Customer and job', style: theme.textTheme.titleMedium),
             const SizedBox(height: AppSpacing.sm),
             TextFormField(
@@ -608,13 +693,13 @@ class _CreateQuotationScreenState extends ConsumerState<CreateQuotationScreen> {
               textInputAction: TextInputAction.search,
               inputFormatters: [LengthLimitingTextInputFormatter(160)],
               decoration: InputDecoration(
-                labelText: 'Paste or enter Job ID',
-                hintText: 'Example: 123e4567-e89b-12d3-a456-426614174000',
+                labelText: 'Search by customer name or Job ref',
+                hintText: 'Example: Customer name or 10-char Job prefix',
                 helperText:
-                    'The matching customer account will be suggested below.',
-                prefixIcon: const Icon(Icons.tag_rounded),
+                    'Type a customer name or 10-character job prefix to select.',
+                prefixIcon: const Icon(Icons.person_search_rounded),
                 suffixIcon: IconButton(
-                  tooltip: 'Paste Job ID',
+                  tooltip: 'Paste Job ref',
                   onPressed: _busy ? null : () => _pasteJobId(targets),
                   icon: const Icon(Icons.content_paste_rounded),
                 ),
@@ -714,7 +799,7 @@ class _CreateQuotationScreenState extends ConsumerState<CreateQuotationScreen> {
                           ),
                           const SizedBox(height: 3),
                           SelectableText(
-                            'Job ID: ${selectedTarget.requestId}',
+                            'Ref: #${_shortJobPrefix(selectedTarget.requestId)}',
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: scheme.primary,
                               fontWeight: FontWeight.w700,
@@ -1004,7 +1089,10 @@ class _CreateQuotationScreenState extends ConsumerState<CreateQuotationScreen> {
     final query = _cleanJobQuery(raw);
     QuotationTarget? exact;
     for (final target in targets) {
-      if (target.requestId.toLowerCase() == query) {
+      final compactId = target.requestId.replaceAll('-', '').toLowerCase();
+      final compactQuery = query.replaceAll('-', '');
+      if (target.requestId.toLowerCase() == query ||
+          (compactQuery.length >= 8 && compactId.startsWith(compactQuery))) {
         exact = target;
         break;
       }
@@ -1033,7 +1121,8 @@ class _CreateQuotationScreenState extends ConsumerState<CreateQuotationScreen> {
 
   void _selectTarget(QuotationTarget target, {bool updateController = true}) {
     if (updateController) {
-      _jobId.text = target.requestId;
+      _jobId.text =
+          '${target.displayCustomer} (#${_shortJobPrefix(target.requestId)})';
       _jobId.selection = TextSelection.collapsed(offset: _jobId.text.length);
     }
     setState(() {

@@ -328,31 +328,31 @@ class _QuickTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tone = _toneColors(scheme, item.tone);
-    final iconSize = compact ? 28.0 : 34.0;
+    final iconSize = compact ? 24.0 : 28.0;
     final icon = Container(
       width: iconSize,
       height: iconSize,
       decoration: BoxDecoration(
         color: tone.bg,
-        borderRadius: BorderRadius.circular(compact ? 9 : 11),
+        borderRadius: BorderRadius.circular(compact ? 8 : 9),
       ),
-      child: Icon(item.icon, color: tone.fg, size: compact ? 15 : 18),
+      child: Icon(item.icon, color: tone.fg, size: compact ? 14 : 16),
     );
     final isDark = theme.brightness == Brightness.dark;
     return Material(
       color: isDark ? scheme.surfaceContainer : scheme.surfaceContainerLow,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(compact ? 12 : 14),
+        borderRadius: BorderRadius.circular(compact ? 10 : 12),
         side: BorderSide(
           color: scheme.outlineVariant.withValues(alpha: isDark ? 0.65 : 0.9),
         ),
       ),
       child: InkWell(
         onTap: item.onTap,
-        borderRadius: BorderRadius.circular(compact ? 12 : 14),
+        borderRadius: BorderRadius.circular(compact ? 10 : 12),
         child: Padding(
           padding: EdgeInsets.symmetric(
-            vertical: compact ? 6 : 8,
+            vertical: compact ? 4 : 6,
             horizontal: compact ? 2 : AppSpacing.xs,
           ),
           child: Column(
@@ -361,16 +361,16 @@ class _QuickTile extends StatelessWidget {
               (item.badge ?? 0) > 0
                   ? Badge(label: Text('${item.badge}'), child: icon)
                   : icon,
-              SizedBox(height: compact ? 4 : 5),
+              SizedBox(height: compact ? 3 : 4),
               Text(
                 item.label,
                 maxLines: 1,
                 textAlign: TextAlign.center,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.labelSmall?.copyWith(
-                  fontSize: compact ? 9.5 : 11,
+                  fontSize: compact ? 9.0 : 10.5,
                   fontWeight: FontWeight.w600,
-                  height: 1.1,
+                  height: 1.05,
                 ),
               ),
             ],

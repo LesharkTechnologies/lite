@@ -7,6 +7,63 @@ class CreatedJobRequest {
   final String status;
 }
 
+class CustomerRequestPassStatus {
+  const CustomerRequestPassStatus({
+    this.freeLimit = 3,
+    this.freeUsed = 0,
+    this.freeRemaining = 3,
+    this.weeklyFeeKes = 50,
+    this.weeklyMaxRequests = 10,
+    this.passActive = false,
+    this.passUsed = 0,
+    this.passRemaining = 0,
+    this.passExpiresAt,
+    this.requiresPass = false,
+    this.canRequest = true,
+    this.badgeTitle = 'Verified Request Confirmation',
+    this.friendlyMessage =
+        'To confirm actual requests, we added a KES 50 weekly request confirmation pass (up to 10 requests/week) after your first 3 free installation requests. This is only for confirmation.',
+  });
+
+  final int freeLimit;
+  final int freeUsed;
+  final int freeRemaining;
+  final int weeklyFeeKes;
+  final int weeklyMaxRequests;
+  final bool passActive;
+  final int passUsed;
+  final int passRemaining;
+  final DateTime? passExpiresAt;
+  final bool requiresPass;
+  final bool canRequest;
+  final String badgeTitle;
+  final String friendlyMessage;
+
+  factory CustomerRequestPassStatus.fromJson(Map<String, dynamic> json) {
+    return CustomerRequestPassStatus(
+      freeLimit: (json['free_limit'] as num?)?.toInt() ?? 3,
+      freeUsed: (json['free_used'] as num?)?.toInt() ?? 0,
+      freeRemaining: (json['free_remaining'] as num?)?.toInt() ?? 3,
+      weeklyFeeKes: (json['weekly_fee_kes'] as num?)?.toInt() ?? 50,
+      weeklyMaxRequests: (json['weekly_max_requests'] as num?)?.toInt() ?? 10,
+      passActive: json['pass_active'] == true,
+      passUsed: (json['pass_used'] as num?)?.toInt() ?? 0,
+      passRemaining: (json['pass_remaining'] as num?)?.toInt() ?? 0,
+      passExpiresAt: json['pass_expires_at'] is String
+          ? DateTime.tryParse(json['pass_expires_at'] as String)
+          : null,
+      requiresPass: json['requires_pass'] == true,
+      canRequest: json['can_request'] != false,
+      badgeTitle: (json['badge_title'] ?? 'Verified Request Confirmation')
+          .toString(),
+      friendlyMessage:
+          (json['friendly_message'] ??
+                  'To confirm actual requests, we added a KES 50 weekly request confirmation pass (up to 10 requests/week) after your first 3 free installation requests. This is only for confirmation.')
+              .toString(),
+    );
+  }
+}
+
 enum JobRequestFailureKind {
   network,
   denied,
@@ -82,6 +139,31 @@ class JobRequestRepository {
   JobRequestRepository(this._dio);
 
   final Dio _dio;
+
+  Future<CustomerRequestPassStatus> fetchRequestPassStatus() async {
+    final response = await _dio.get<Object?>('/my/jobs/request-pass');
+    final root = response.data;
+    final data = root is Map ? root['data'] : null;
+    if (data is Map) {
+      return CustomerRequestPassStatus.fromJson(
+        Map<String, dynamic>.from(data),
+      );
+    }
+    return const CustomerRequestPassStatus();
+  }
+
+  Future<String> payWeeklyRequestPass(String phone) async {
+    final response = await _dio.post<Object?>(
+      '/my/jobs/request-pass/pay',
+      data: {'phone': phone.trim()},
+    );
+    final root = response.data;
+    final data = root is Map ? root['data'] : null;
+    if (data is Map && data['prompt_message'] is String) {
+      return data['prompt_message'] as String;
+    }
+    return 'M-Pesa prompt sent for KES 50 weekly confirmation pass.';
+  }
 
   Future<CreatedJobRequest> create({
     required String county,

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../features/auth/auth_screens.dart';
 import '../features/auth/change_password_screen.dart';
 import '../features/auth/login_screen.dart';
+import '../features/auth/verify_phone_screen.dart';
 import '../features/isp/isp_workspace_screen.dart';
 import '../features/auth/data/auth_repository.dart';
 import '../features/auth/providers.dart';
@@ -13,6 +14,8 @@ import '../features/discovery/area_check_screen.dart';
 import '../features/discovery/compare_plans_screen.dart';
 import '../features/discovery/isp_detail_screen.dart';
 import '../features/discovery/marketplace_screen.dart';
+import '../features/mall/mall_admin_console_screen.dart';
+import '../features/mall/mall_shell_screen.dart';
 import '../features/discovery/technician_detail_screen.dart';
 import '../features/discovery/data/isp_card.dart';
 import '../features/discovery/data/technician_card.dart';
@@ -108,6 +111,7 @@ final routerProvider = Provider<GoRouter>((ref) {
 
       final isPublicBrowsePath =
           loc == '/marketplace' ||
+          loc == '/mall' ||
           loc == '/compare-plans' ||
           loc == '/area-check' ||
           loc == '/search' ||
@@ -353,6 +357,14 @@ final routerProvider = Provider<GoRouter>((ref) {
         },
       ),
       GoRoute(
+        path: '/mall/admin',
+        builder: (context, state) => const MallAdminConsoleScreen(),
+      ),
+      GoRoute(
+        path: '/mall',
+        builder: (context, state) => const MallShellScreen(),
+      ),
+      GoRoute(
         path: '/compare-plans',
         builder: (context, state) {
           return ComparePlansScreen(
@@ -558,6 +570,12 @@ final routerProvider = Provider<GoRouter>((ref) {
           if (pending is! PendingOtp) return const ForgotPasswordScreen();
           return ResetPasswordScreen(pending: pending);
         },
+      ),
+      GoRoute(
+        path: '/verify-phone',
+        builder: (context, state) => VerifyPhoneScreen(
+          initialPhone: state.extra is String ? state.extra as String : null,
+        ),
       ),
       GoRoute(
         path: '/sign-in/verify',

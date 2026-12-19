@@ -1,7 +1,11 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/utils/live_refresh_timer.dart';
 import '../../theme/app_tokens.dart';
 import '../../widgets/app_back_button.dart';
 import '../../widgets/soft_surface.dart';
@@ -17,7 +21,8 @@ class TechnicianOperationsScreen extends ConsumerStatefulWidget {
 }
 
 class _TechnicianOperationsScreenState
-    extends ConsumerState<TechnicianOperationsScreen> {
+    extends ConsumerState<TechnicianOperationsScreen>
+    with WidgetsBindingObserver {
   final _vacancyFormKey = GlobalKey<FormState>();
   final _vacancyIdCtrl = TextEditingController();
   final _coverNoteCtrl = TextEditingController();
@@ -25,8 +30,10 @@ class _TechnicianOperationsScreenState
   TimeOfDay _startTime = const TimeOfDay(hour: 8, minute: 0);
   TimeOfDay _endTime = const TimeOfDay(hour: 17, minute: 0);
   DateTime? _selectedExceptionDate;
-  final Set<int> _workingDays = {1, 2, 3, 4, 5, 6};
+  final Set<int> _workingDays = {1, 2, 3, 4, 5, 6}; // 1=Mon..6=Sat, 7=Sun (UI)
   final List<String> _addedExceptions = [];
+  bool _hydratedFromServer = false;
+  Timer? _syncTimer;
 
   bool _savingSchedule = false;
   bool _savingException = false;
@@ -43,7 +50,103 @@ class _TechnicianOperationsScreenState
   };
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _syncTimer = startLiveRefreshTimer(const Duration(seconds: 30), () {
+      if (!mounted) return;
+      _refreshLive();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      _refreshLive();
+    }
+  }
+
+  void _refreshLive() {
+    final userId = ref.read(currentProfileProvider).asData?.value.userId ?? '';
+    ref.invalidate(myAvailabilityScheduleProvider);
+    if (userId.isNotEmpty) {
+      ref.invalidate(technicianAvailabilityProvider(userId));
+    }
+    ref.invalidate(myPromotionsListProvider);
+  }
+
+  void _hydrateFromSchedule(Map<String, dynamic> schedule) {
+    if (_hydratedFromServer) return;
+    final rawRules = schedule['rules'];
+    final rawExceptions = schedule['exceptions'];
+    if (rawRules is List && rawRules.isNotEmpty) {
+      final days = <int>{};
+      TimeOfDay? firstStart;
+      TimeOfDay? firstEnd;
+      for (final item in rawRules) {
+        if (item is! Map) continue;
+        final weekday = item['weekday'];
+        if (weekday is num) {
+          // Go weekday: 0=Sunday ... 6=Saturday -> UI: 1=Mon ... 7=Sun
+          final w = weekday.toInt();
+          days.add(w == 0 ? 7 : w);
+        }
+        firstStart ??= _parseClock(item['start_time']?.toString());
+        firstEnd ??= _parseClock(item['end_time']?.toString());
+      }
+      if (days.isNotEmpty) {
+        _workingDays
+          ..clear()
+          ..addAll(days);
+      }
+      if (firstStart != null) _startTime = firstStart;
+      if (firstEnd != null) _endTime = firstEnd;
+    }
+    if (rawExceptions is List) {
+      final dates = <String>[];
+      for (final item in rawExceptions) {
+        if (item is! Map) continue;
+        final date = item['date']?.toString().trim() ?? '';
+        if (date.isNotEmpty && !dates.contains(date)) {
+          dates.add(date);
+        }
+      }
+      _addedExceptions
+        ..clear()
+        ..addAll(dates);
+    }
+    _hydratedFromServer = true;
+  }
+
+  TimeOfDay? _parseClock(String? raw) {
+    if (raw == null || !raw.contains(':')) return null;
+    final parts = raw.split(':');
+    final h = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    if (h == null || m == null || h < 0 || h > 23 || m < 0 || m > 59) {
+      return null;
+    }
+    return TimeOfDay(hour: h, minute: m);
+  }
+
+  String _errorMessage(Object error, String fallback) {
+    if (error is DioException) {
+      final data = error.response?.data;
+      if (data is Map) {
+        final msg = (data['message'] ?? data['error'] ?? '').toString().trim();
+        if (msg.isNotEmpty) return msg;
+      }
+      if (error.response == null) {
+        return 'Can’t connect to server. Check your internet connection.';
+      }
+    }
+    return fallback;
+  }
+
+  @override
   void dispose() {
+    _syncTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     _vacancyIdCtrl.dispose();
     _coverNoteCtrl.dispose();
     super.dispose();
@@ -94,22 +197,30 @@ class _TechnicianOperationsScreenState
       await ref.read(operationsRepositoryProvider).replaceAvailability([
         for (final day in _workingDays)
           {
-            'day_of_week': day,
+            // Go expects weekday 0=Sunday ... 6=Saturday.
+            'weekday': day == 7 ? 0 : day,
             'start_time': _formatTimeOfDay(_startTime),
             'end_time': _formatTimeOfDay(_endTime),
-            'is_available': true,
+            'timezone': 'Africa/Nairobi',
+            'active': true,
           },
       ]);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Weekly availability saved.')),
+          const SnackBar(content: Text('Weekly availability saved to database.')),
         );
       }
-      ref.invalidate(technicianAvailabilityProvider(userId));
-    } catch (_) {
+      _hydratedFromServer = false;
+      ref.invalidate(myAvailabilityScheduleProvider);
+      if (userId.isNotEmpty) {
+        ref.invalidate(technicianAvailabilityProvider(userId));
+      }
+    } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not save schedule. Try again.')),
+          SnackBar(
+            content: Text(_errorMessage(error, 'Could not save schedule. Try again.')),
+          ),
         );
       }
     } finally {
@@ -137,11 +248,14 @@ class _TechnicianOperationsScreenState
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Day off added for $iso.')),
       );
-      ref.invalidate(technicianAvailabilityProvider(userId));
-    } catch (_) {
+      ref.invalidate(myAvailabilityScheduleProvider);
+      if (userId.isNotEmpty) {
+        ref.invalidate(technicianAvailabilityProvider(userId));
+      }
+    } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not add day off.')),
+          SnackBar(content: Text(_errorMessage(error, 'Could not add day off.'))),
         );
       }
     } finally {
@@ -160,11 +274,14 @@ class _TechnicianOperationsScreenState
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Day off removed for $iso.')),
       );
-      ref.invalidate(technicianAvailabilityProvider(userId));
-    } catch (_) {
+      ref.invalidate(myAvailabilityScheduleProvider);
+      if (userId.isNotEmpty) {
+        ref.invalidate(technicianAvailabilityProvider(userId));
+      }
+    } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not remove day off.')),
+          SnackBar(content: Text(_errorMessage(error, 'Could not remove day off.'))),
         );
       }
     } finally {
@@ -245,10 +362,10 @@ class _TechnicianOperationsScreenState
             amount: amount,
           );
       ref.invalidate(myPromotionsListProvider);
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not create boost.')),
+          SnackBar(content: Text(_errorMessage(error, 'Could not create boost.'))),
         );
       }
     }
@@ -259,6 +376,11 @@ class _TechnicianOperationsScreenState
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final userId = ref.watch(currentProfileProvider).asData?.value.userId ?? '';
+    final scheduleAsync = ref.watch(myAvailabilityScheduleProvider);
+    final scheduleData = scheduleAsync.asData?.value;
+    if (scheduleData != null && !_hydratedFromServer) {
+      _hydrateFromSchedule(scheduleData);
+    }
     final slotsAsync = ref.watch(technicianAvailabilityProvider(userId));
     final promosAsync = ref.watch(myPromotionsListProvider);
 
@@ -606,14 +728,17 @@ class _TechnicianOperationsScreenState
                                               ),
                                             );
                                           }
-                                        } catch (_) {
+                                        } catch (error) {
                                           if (context.mounted) {
                                             ScaffoldMessenger.of(
                                               context,
                                             ).showSnackBar(
-                                              const SnackBar(
+                                              SnackBar(
                                                 content: Text(
-                                                  'Could not submit application.',
+                                                  _errorMessage(
+                                                    error,
+                                                    'Could not submit application.',
+                                                  ),
                                                 ),
                                               ),
                                             );
@@ -661,14 +786,17 @@ class _TechnicianOperationsScreenState
                                               ),
                                             );
                                           }
-                                        } catch (_) {
+                                        } catch (error) {
                                           if (context.mounted) {
                                             ScaffoldMessenger.of(
                                               context,
                                             ).showSnackBar(
-                                              const SnackBar(
+                                              SnackBar(
                                                 content: Text(
-                                                  'Could not withdraw application.',
+                                                  _errorMessage(
+                                                    error,
+                                                    'Could not withdraw application.',
+                                                  ),
                                                 ),
                                               ),
                                             );
@@ -783,7 +911,9 @@ class _TechnicianOperationsScreenState
   }
 
   String _formatSlotLabel(Map<String, dynamic> slot) {
-    final rawStart = (slot['start'] ?? slot['start_time'] ?? '').toString();
+    final rawStart =
+        (slot['starts_at'] ?? slot['start'] ?? slot['start_time'] ?? '')
+            .toString();
     final dt = DateTime.tryParse(rawStart)?.toLocal();
     if (dt != null) {
       return DateFormat('EEE d MMM · h:mm a').format(dt);

@@ -60,7 +60,7 @@ abstract final class MediaUrlPolicy {
       return ValidatedMediaUri(original: uri, access: MediaAccess.unrelated);
     }
     final category = segments[2];
-    final hasSubcategory = category == 'social';
+    final hasSubcategory = category == 'social' || category == 'mall';
     final expectedLength = hasSubcategory ? 8 : 7;
     if (segments.length != expectedLength) return null;
 
@@ -83,6 +83,9 @@ abstract final class MediaUrlPolicy {
     final access = switch ((category, type)) {
       ('social', 'images') when image => MediaAccess.protected,
       ('social', 'videos') when video => MediaAccess.protected,
+      ('mall', 'images') when image => MediaAccess.publicMedia,
+      ('mall', 'videos') when video => MediaAccess.publicMedia,
+      ('mall', 'logos') when image => MediaAccess.publicMedia,
       ('chat', 'chat') when image || video => MediaAccess.protected,
       ('installation-proofs', 'installation-proofs') when image =>
         MediaAccess.protected,

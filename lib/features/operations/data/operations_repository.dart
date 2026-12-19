@@ -221,6 +221,11 @@ class OperationsRepository {
   }
 
   // --- Technician Availability & Portfolio ---
+  Future<Map<String, dynamic>> myAvailabilitySchedule() async {
+    final res = await _dio.get<Object?>('/my/availability');
+    return _unwrapMap(res.data);
+  }
+
   Future<List<Map<String, dynamic>>> technicianAvailability(String techId) async {
     final res = await _dio.get<Object?>('/technicians/$techId/availability');
     return _unwrapList(res.data);
@@ -230,10 +235,18 @@ class OperationsRepository {
     await _dio.put<Object?>('/my/availability', data: {'rules': rules});
   }
 
-  Future<void> addAvailabilityException(String date) async {
+  Future<void> addAvailabilityException(
+    String date, {
+    bool available = false,
+    String? reason,
+  }) async {
     await _dio.post<Object?>(
       '/my/availability/exceptions',
-      data: {'date': date},
+      data: {
+        'date': date,
+        'available': available,
+        if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
+      },
     );
   }
 
@@ -404,6 +417,11 @@ final myBusinessProfileProvider =
 final myTaxRatesProvider =
     FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) {
   return ref.watch(operationsRepositoryProvider).myTaxRates();
+});
+
+final myAvailabilityScheduleProvider =
+    FutureProvider.autoDispose<Map<String, dynamic>>((ref) {
+  return ref.watch(operationsRepositoryProvider).myAvailabilitySchedule();
 });
 
 final technicianAvailabilityProvider = FutureProvider.autoDispose

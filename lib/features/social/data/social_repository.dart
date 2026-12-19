@@ -1,7 +1,5 @@
 import 'package:dio/dio.dart';
 
-import '../../../core/cache/local_json_cache.dart';
-
 class FollowStats {
   const FollowStats({
     required this.followersCount,
@@ -183,48 +181,26 @@ class SocialRepository {
 
   final Dio _dio;
 
-  Future<SocialFeedPage?> cachedFeed({String tab = 'for_you'}) async {
-    final data = await LocalJsonCache.readMap('social_feed_$tab');
-    if (data == null) return null;
-    final rawItems = data['items'];
-    if (rawItems is! List || rawItems.isEmpty) return null;
-    return SocialFeedPage(
-      items: rawItems
-          .whereType<Map>()
-          .map((e) => SocialPost.fromJson(Map<String, dynamic>.from(e)))
-          .toList(),
-      nextCursor: (data['next_cursor'] ?? '').toString(),
-    );
-  }
+  /// Only media assets are cached locally; feed JSON always fetches live data.
+  Future<SocialFeedPage?> cachedFeed({String tab = 'for_you'}) async => null;
 
   Future<SocialFeedPage> feed({String tab = 'for_you', String? cursor}) async {
     final isFirstPage = cursor == null || cursor.isEmpty;
-    try {
-      final res = await _dio.get<Object?>(
-        '/social/feed',
-        queryParameters: {'tab': tab, if (!isFirstPage) 'cursor': cursor},
-      );
-      final data = _unwrapMap(res.data);
-      if (isFirstPage) {
-        await LocalJsonCache.writeMap('social_feed_$tab', data);
-      }
-      final rawItems = data['items'];
-      return SocialFeedPage(
-        items: rawItems is List
-            ? rawItems
-                  .whereType<Map>()
-                  .map((e) => SocialPost.fromJson(Map<String, dynamic>.from(e)))
-                  .toList()
-            : const [],
-        nextCursor: (data['next_cursor'] ?? '').toString(),
-      );
-    } on DioException {
-      if (isFirstPage) {
-        final cached = await cachedFeed(tab: tab);
-        if (cached != null) return cached;
-      }
-      rethrow;
-    }
+    final res = await _dio.get<Object?>(
+      '/social/feed',
+      queryParameters: {'tab': tab, if (!isFirstPage) 'cursor': cursor},
+    );
+    final data = _unwrapMap(res.data);
+    final rawItems = data['items'];
+    return SocialFeedPage(
+      items: rawItems is List
+          ? rawItems
+                .whereType<Map>()
+                .map((e) => SocialPost.fromJson(Map<String, dynamic>.from(e)))
+                .toList()
+          : const [],
+      nextCursor: (data['next_cursor'] ?? '').toString(),
+    );
   }
 
   Future<SocialPost> createPost({

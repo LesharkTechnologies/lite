@@ -12,13 +12,11 @@ import '../../core/security/input_validators.dart';
 import '../../core/system/app_runtime_status.dart';
 import '../../core/utils/seo_meta.dart';
 import '../../theme/app_tokens.dart';
-import '../../widgets/brand_mark.dart';
-import '../../widgets/theme_mode_toggle_button.dart';
 import '../../widgets/county_picker_sheet.dart';
 import '../profile/providers.dart';
 import 'data/auth_repository.dart';
 import 'providers.dart';
-import 'widgets/auth_submit_button.dart';
+import 'widgets/auth_split_shell.dart';
 
 // =============================================================================
 // SCREEN 2: UNIFIED REGISTRATION SCREEN (/register)
@@ -62,7 +60,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen>
   void initState() {
     super.initState();
     setPageSeoMeta(
-      title: 'Create your ISPilo Account — Internet Providers & Technicians in Kenya',
+      title: 'Create your ISPilo Account â€” Internet Providers & Technicians in Kenya',
       description: 'Join ISPilo as a customer, technician, or ISP provider across Kenya. Compare fiber and Wi-Fi plans, book technicians, and track installations.',
     );
     final draft = ref.read(registerDraftProvider);
@@ -191,14 +189,35 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen>
         referralCode: widget.referralCode,
       );
       if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('OTP sent to $phone')),
+      );
       context.push('/sign-in/verify', extra: pending);
     } on AuthFailure catch (failure) {
-      if (mounted) {
-        setState(() {
-          _error = failure.safeMessage;
-          _isAlreadyRegistered = failure.isAlreadyExists;
-        });
+      if (!mounted) return;
+      if (failure.isAlreadyExists) {
+        final rawPhone = _phoneController.text.trim();
+        final normalized =
+            AppValidators.normalizeKenyanPhone(rawPhone) ??
+            (rawPhone.isNotEmpty
+                ? rawPhone
+                : _usernameController.text.trim());
+        ref.read(authCredentialsHandoffProvider.notifier).save(
+              identifier: normalized,
+              password: _passwordController.text,
+            );
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Account already registered. Please log in.'),
+          ),
+        );
+        context.go('/sign-in', extra: normalized);
+        return;
       }
+      setState(() {
+        _error = failure.safeMessage;
+        _isAlreadyRegistered = false;
+      });
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -212,310 +231,280 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen>
     final registrationEnabled = ref
         .watch(appRuntimeStatusProvider)
         .isFeatureEnabled(AppCapability.newRegistration);
-    final isSplitLayout = MediaQuery.sizeOf(context).width >= 800;
-
-    final registerForm = _Elevated3DFormBox(
-      compact: !isSplitLayout,
-      child: Form(
-        key: _formKey,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const BrandMark(size: 48),
-                const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    LanguageToggleButton(),
-                    SizedBox(width: 6),
-                    ThemeModeToggleButton(),
-                  ],
-                ),
+    final registerForm = Form(
+      key: _formKey,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // ROLE SELECTOR TABS
+          Container(
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            padding: const EdgeInsets.all(3),
+            child: TabBar(
+              controller: _tabController,
+              indicatorSize: TabBarIndicatorSize.tab,
+              dividerColor: Colors.transparent,
+              indicator: BoxDecoration(
+                color: scheme.surface,
+                borderRadius: BorderRadius.circular(8),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.06),
+                    blurRadius: 4,
+                    offset: const Offset(0, 1),
+                  ),
+                ],
+              ),
+              labelColor: scheme.primary,
+              unselectedLabelColor: scheme.onSurfaceVariant,
+              labelStyle: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+              tabs: const [
+                Tab(text: 'Customer', height: 38),
+                Tab(text: 'Technician', height: 38),
+                Tab(text: 'ISP Provider', height: 38),
               ],
             ),
-            const SizedBox(height: AppSpacing.md),
-            Text(
-              strings.createIspiloAccount,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.headlineMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-                color: theme.brightness == Brightness.dark
-                    ? Colors.white
-                    : scheme.primary,
-              ),
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            Text(
-              strings.joinSubtitle,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: AppSpacing.lg),
+          ),
+          const SizedBox(height: 16),
 
-            // ROLE SELECTOR TABS
+          if (_isAlreadyRegistered) ...[
             Container(
+              padding: const EdgeInsets.all(AppSpacing.md),
               decoration: BoxDecoration(
-                color: scheme.surfaceContainerHighest.withValues(alpha: 0.6),
-                borderRadius: BorderRadius.circular(AppRadius.lg),
+                color: scheme.primaryContainer.withValues(alpha: 0.65),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: scheme.primary.withValues(alpha: 0.4),
+                ),
               ),
-              padding: const EdgeInsets.all(4),
-              child: TabBar(
-                controller: _tabController,
-                indicatorSize: TabBarIndicatorSize.tab,
-                dividerColor: Colors.transparent,
-                indicator: BoxDecoration(
-                  color: scheme.surface,
-                  borderRadius: BorderRadius.circular(AppRadius.md),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.05),
-                      blurRadius: 4,
-                      offset: const Offset(0, 2),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.account_circle_outlined,
+                        color: scheme.primary,
+                        size: 20,
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: Text(
+                          'Account already exists',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: scheme.onPrimaryContainer,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(
+                    'This phone number is already registered on ISPilo. You can log in directly using your password.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onPrimaryContainer,
                     ),
-                  ],
-                ),
-                labelColor: scheme.primary,
-                unselectedLabelColor: scheme.onSurfaceVariant,
-                labelStyle: theme.textTheme.labelMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-                tabs: const [
-                  Tab(
-                    text: 'Customer',
-                    icon: Icon(Icons.person_rounded, size: 20),
                   ),
-                  Tab(
-                    text: 'Technician',
-                    icon: Icon(Icons.handyman_rounded, size: 20),
-                  ),
-                  Tab(
-                    text: 'ISP Provider',
-                    icon: Icon(Icons.business_rounded, size: 20),
+                  const SizedBox(height: AppSpacing.sm),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: scheme.primary,
+                      foregroundColor: scheme.onPrimary,
+                    ),
+                    onPressed: () {
+                      final rawPhone = _phoneController.text.trim();
+                      final normalized =
+                          AppValidators.normalizeKenyanPhone(rawPhone) ??
+                          (rawPhone.isNotEmpty
+                              ? rawPhone
+                              : _usernameController.text.trim());
+                      ref.read(authCredentialsHandoffProvider.notifier).save(
+                            identifier: normalized,
+                            password: _passwordController.text,
+                          );
+                      context.push('/sign-in', extra: normalized);
+                    },
+                    icon: const Icon(Icons.arrow_forward_rounded, size: 17),
+                    label: const Text('Log in with your password'),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: AppSpacing.xl),
+            const SizedBox(height: 14),
+          ] else if (_error != null) ...[
+            _InlineNotice(message: _error!, isError: true),
+            const SizedBox(height: 14),
+          ],
 
-            if (_isAlreadyRegistered) ...[
-              Container(
-                padding: const EdgeInsets.all(AppSpacing.md),
-                decoration: BoxDecoration(
-                  color: scheme.primaryContainer.withValues(alpha: 0.65),
-                  borderRadius: BorderRadius.circular(AppRadius.md),
-                  border: Border.all(
-                    color: scheme.primary.withValues(alpha: 0.4),
-                  ),
+          AuthFieldLabel(
+            label: _activeTab == 2 ? 'Company / ISP Legal Name' : 'Full Name',
+          ),
+          TextFormField(
+            controller: _nameController,
+            textCapitalization: TextCapitalization.words,
+            autofillHints: const [AutofillHints.name],
+            maxLength: 80,
+            validator: AppValidators.name,
+            decoration: authInputDecoration(
+              context,
+              hintText: _activeTab == 2
+                  ? 'e.g. SwiftNet Fiber Ltd'
+                  : 'e.g. Jane Kamau',
+              prefixIcon: Icons.badge_outlined,
+            ).copyWith(counterText: ''),
+          ),
+          const SizedBox(height: 14),
+
+          const AuthFieldLabel(label: 'Mobile Number'),
+          TextFormField(
+            controller: _phoneController,
+            keyboardType: TextInputType.phone,
+            autofillHints: const [AutofillHints.telephoneNumber],
+            validator: AppValidators.phone,
+            decoration: authInputDecoration(
+              context,
+              hintText: '712 345 678',
+              prefixText: '+254  ',
+              prefixIcon: Icons.phone_outlined,
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          AuthFieldLabel(
+            label: _activeTab == 2 ? 'Official ISP Email' : 'Email (optional)',
+          ),
+          TextFormField(
+            controller: _emailController,
+            keyboardType: TextInputType.emailAddress,
+            autofillHints: const [AutofillHints.email],
+            validator: (v) =>
+                _activeTab == 2 && (v == null || v.trim().isEmpty)
+                ? 'Official email is required for ISPs'
+                : (v != null && v.trim().isNotEmpty
+                      ? AppValidators.email(v)
+                      : null),
+            decoration: authInputDecoration(
+              context,
+              hintText: 'you@company.com',
+              prefixIcon: Icons.email_outlined,
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          AuthFieldLabel(
+            label: _activeTab == 0 ? 'Username (optional)' : 'Username',
+          ),
+          TextFormField(
+            controller: _usernameController,
+            autofillHints: const [AutofillHints.username],
+            validator: (v) {
+              final value = v?.trim() ?? '';
+              if (value.isEmpty) {
+                return _activeTab == 0
+                    ? null
+                    : 'Username is required for technicians and providers';
+              }
+              return AppValidators.username(value);
+            },
+            decoration: authInputDecoration(
+              context,
+              hintText: 'e.g. jkamau',
+              prefixIcon: Icons.alternate_email_rounded,
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          const AuthFieldLabel(label: 'Password'),
+          TextFormField(
+            controller: _passwordController,
+            obscureText: _obscurePassword,
+            autofillHints: const [AutofillHints.newPassword],
+            validator: (v) => v == null || v.length < 8
+                ? 'Password must be at least 8 characters'
+                : null,
+            decoration: authInputDecoration(
+              context,
+              hintText: 'At least 8 characters',
+              prefixIcon: Icons.lock_outline_rounded,
+              suffixIcon: IconButton(
+                icon: Icon(
+                  _obscurePassword
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
+                  size: 19,
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.account_circle_outlined,
-                          color: scheme.primary,
-                          size: 22,
-                        ),
-                        const SizedBox(width: AppSpacing.sm),
-                        Expanded(
-                          child: Text(
-                            'Account already exists',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              color: scheme.onPrimaryContainer,
-                              fontSize: 15,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: AppSpacing.xs),
-                    Text(
-                      'This phone number is already registered on Ispilo. You can log in directly using your password.',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: scheme.onPrimaryContainer,
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.md),
-                    FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: scheme.primary,
-                        foregroundColor: scheme.onPrimary,
-                      ),
-                      onPressed: () {
-                        final rawPhone = _phoneController.text.trim();
-                        final normalized =
-                            AppValidators.normalizeKenyanPhone(rawPhone) ??
-                            (rawPhone.isNotEmpty
-                                ? rawPhone
-                                : _usernameController.text.trim());
-                        ref.read(authCredentialsHandoffProvider.notifier).save(
-                              identifier: normalized,
-                              password: _passwordController.text,
-                            );
-                        context.push('/sign-in', extra: normalized);
-                      },
-                      icon: const Icon(Icons.arrow_forward_rounded, size: 18),
-                      label: const Text('Log in with your password'),
-                    ),
-                  ],
-                ),
+                onPressed: () =>
+                    setState(() => _obscurePassword = !_obscurePassword),
               ),
-              const SizedBox(height: AppSpacing.md),
-            ] else if (_error != null) ...[
-              _InlineNotice(message: _error!, isError: true),
-              const SizedBox(height: AppSpacing.md),
-            ],
+            ),
+          ),
 
+          if (_activeTab != 0) ...[
+            const SizedBox(height: 14),
+            const AuthFieldLabel(label: 'County'),
+            CountyFormField(controller: _countyController),
+            const SizedBox(height: 14),
+            const AuthFieldLabel(label: 'Town / Service Area'),
             TextFormField(
-              controller: _nameController,
+              controller: _townController,
               textCapitalization: TextCapitalization.words,
-              autofillHints: const [AutofillHints.name],
-              maxLength: 80,
-              validator: AppValidators.name,
-              decoration: InputDecoration(
-                labelText: _activeTab == 2
-                    ? 'Company / ISP Legal Name'
-                    : 'Full Name',
-                hintText: _activeTab == 2
-                    ? 'e.g. SwiftNet Fiber Ltd'
-                    : 'e.g. Jane Kamau',
-                prefixIcon: const Icon(Icons.badge_outlined),
+              validator: (value) =>
+                  AppValidators.requiredText(value, max: 100),
+              decoration: authInputDecoration(
+                context,
+                hintText: 'e.g. Westlands, Nairobi',
+                prefixIcon: Icons.place_outlined,
               ),
             ),
-            const SizedBox(height: AppSpacing.md),
+          ],
+          const SizedBox(height: 18),
 
-            TextFormField(
-              controller: _phoneController,
-              keyboardType: TextInputType.phone,
-              autofillHints: const [AutofillHints.telephoneNumber],
-              validator: AppValidators.phone,
-              decoration: const InputDecoration(
-                labelText: 'Mobile number (receives SMS code)',
-                hintText: '712 345 678',
-                prefixText: '+254  ',
-                prefixIcon: Icon(Icons.phone_outlined),
-              ),
+          if (!registrationEnabled) ...[
+            const _InlineNotice(
+              message:
+                  'New account registrations are temporarily paused. Existing members can still sign in below.',
+              isError: true,
             ),
-            const SizedBox(height: AppSpacing.md),
+            const SizedBox(height: 14),
+          ],
+          AuthGradientButton(
+            label: strings.createAccountVerify,
+            loadingLabel: strings.creatingAccount,
+            isLoading: _busy,
+            disabled: !registrationEnabled,
+            onPressed: _submit,
+          ),
+        ],
+      ),
+    );
 
-            TextFormField(
-              controller: _emailController,
-              keyboardType: TextInputType.emailAddress,
-              autofillHints: const [AutofillHints.email],
-              validator: (v) =>
-                  _activeTab == 2 && (v == null || v.trim().isEmpty)
-                  ? 'Official email is required for ISPs'
-                  : (v != null && v.trim().isNotEmpty
-                        ? AppValidators.email(v)
-                        : null),
-              decoration: InputDecoration(
-                labelText: _activeTab == 2
-                    ? 'Official ISP Email'
-                    : 'Email address (optional)',
-                hintText: 'name@example.com',
-                prefixIcon: const Icon(Icons.email_outlined),
-              ),
+    return AuthSplitShell(
+      cardTitle: 'CREATE ACCOUNT',
+      cardSubtitle: strings.joinSubtitle,
+      cardMaxWidth: 460,
+      footer: Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            'Already have an account? ',
+            style: TextStyle(
+              color: scheme.onSurfaceVariant,
+              fontSize: 13.5,
             ),
-
-            const SizedBox(height: AppSpacing.md),
-            TextFormField(
-              controller: _usernameController,
-              autofillHints: const [AutofillHints.username],
-              validator: (v) {
-                final value = v?.trim() ?? '';
-                if (value.isEmpty) {
-                  return _activeTab == 0
-                      ? null
-                      : 'Username is required for technicians and providers';
-                }
-                return AppValidators.username(value);
-              },
-              decoration: InputDecoration(
-                labelText: _activeTab == 0 ? 'Username (optional)' : 'Username',
-                hintText: 'e.g. jkamau',
-                prefixIcon: const Icon(Icons.alternate_email_rounded),
-              ),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            TextFormField(
-              controller: _passwordController,
-              obscureText: _obscurePassword,
-              autofillHints: const [AutofillHints.newPassword],
-              validator: (v) => v == null || v.length < 8
-                  ? 'Password must be at least 8 characters'
-                  : null,
-              decoration: InputDecoration(
-                labelText: 'Password',
-                prefixIcon: const Icon(Icons.lock_outline_rounded),
-                suffixIcon: IconButton(
-                  icon: Icon(
-                    _obscurePassword
-                        ? Icons.visibility_outlined
-                        : Icons.visibility_off_outlined,
-                  ),
-                  onPressed: () =>
-                      setState(() => _obscurePassword = !_obscurePassword),
-                ),
-              ),
-            ),
-
-            if (_activeTab != 0) ...[
-              const SizedBox(height: AppSpacing.md),
-              CountyFormField(controller: _countyController),
-              const SizedBox(height: AppSpacing.md),
-              TextFormField(
-                controller: _townController,
-                textCapitalization: TextCapitalization.words,
-                validator: (value) =>
-                    AppValidators.requiredText(value, max: 100),
-                decoration: const InputDecoration(
-                  labelText: 'Town / service area',
-                  prefixIcon: Icon(Icons.place_outlined),
-                ),
-              ),
-            ],
-            const SizedBox(height: AppSpacing.xl),
-
-            if (!registrationEnabled) ...[
-              const _InlineNotice(
-                message:
-                    'New account registrations are temporarily paused. Existing members can still sign in below.',
-                isError: true,
-              ),
-              const SizedBox(height: AppSpacing.md),
-            ],
-            AuthSubmitButton(
-              height: AppSizes.primaryButton,
-              label: strings.createAccountVerify,
-              loadingLabel: strings.creatingAccount,
-              isLoading: _busy,
-              disabled: !registrationEnabled,
-              onPressed: _submit,
-            ),
-
-            const SizedBox(height: AppSpacing.md),
-            const Divider(),
-            const SizedBox(height: AppSpacing.sm),
-
-            // SIGN IN LINK
-            Wrap(
-              alignment: WrapAlignment.center,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                  'Already registered?',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-                TextButton(
-                  onPressed: () {
+          ),
+          GestureDetector(
+            onTap: _busy
+                ? null
+                : () {
                     final rawPhone = _phoneController.text.trim();
                     final normalized =
                         AppValidators.normalizeKenyanPhone(rawPhone) ??
@@ -531,479 +520,18 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen>
                       extra: normalized.isNotEmpty ? normalized : null,
                     );
                   },
-                  child: const Text('Sign In'),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-
-    return Scaffold(
-      body: SafeArea(
-        child: isSplitLayout
-            ? Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1160),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const Expanded(
-                        flex: 11,
-                        child: SingleChildScrollView(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: AppSpacing.lg,
-                            vertical: AppSpacing.lg,
-                          ),
-                          child: _IspiloWebsiteOverviewPanel(compact: false),
-                        ),
-                      ),
-                      VerticalDivider(
-                        width: 1,
-                        color: scheme.outlineVariant.withValues(alpha: 0.45),
-                      ),
-                      Expanded(
-                        flex: 10,
-                        child: SingleChildScrollView(
-                          keyboardDismissBehavior:
-                              ScrollViewKeyboardDismissBehavior.onDrag,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.lg,
-                            vertical: AppSpacing.lg,
-                          ),
-                          child: Center(
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 480),
-                              child: registerForm,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              )
-            : SingleChildScrollView(
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.screen,
-                  AppSpacing.md,
-                  AppSpacing.screen,
-                  AppSpacing.xxl,
-                ),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 520),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        registerForm,
-                        const SizedBox(height: AppSpacing.lg),
-                        const _IspiloWebsiteOverviewPanel(compact: true),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-      ),
-    );
-  }
-}
-
-class _Elevated3DFormBox extends StatelessWidget {
-  const _Elevated3DFormBox({required this.child, this.compact = false});
-
-  final Widget child;
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
-    final width = MediaQuery.sizeOf(context).width;
-    final innerPad = width < 380
-        ? AppSpacing.md
-        : (compact ? AppSpacing.lg : AppSpacing.xl);
-
-    return Container(
-      padding: EdgeInsets.all(innerPad),
-      decoration: BoxDecoration(
-        color: isDark ? scheme.surfaceContainer : scheme.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(
-          color: scheme.outlineVariant.withValues(alpha: isDark ? 0.85 : 0.9),
-          width: 1.15,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: isDark
-                ? Colors.black.withValues(alpha: 0.42)
-                : scheme.shadow.withValues(alpha: 0.08),
-            blurRadius: isDark ? 24 : 22,
-            offset: const Offset(0, 10),
-          ),
-          if (!isDark)
-            BoxShadow(
-              color: scheme.shadow.withValues(alpha: 0.04),
-              blurRadius: 6,
-              offset: const Offset(0, 2),
-            ),
-        ],
-      ),
-      child: child,
-    );
-  }
-}
-
-class _IspiloWebsiteOverviewPanel extends StatelessWidget {
-  const _IspiloWebsiteOverviewPanel({this.compact = false});
-
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-
-    const tiles = [
-      _OverviewFeatureTileData(
-        icon: Icons.wifi_rounded,
-        title: 'Home & Business Wi-Fi',
-        description:
-            'Compare real speeds, monthly pricing, and verified ISP coverage.',
-      ),
-      _OverviewFeatureTileData(
-        icon: Icons.handyman_rounded,
-        title: 'Vetted Field Technicians',
-        description:
-            'Book fiber splicers & router engineers with live GPS sharing.',
-      ),
-      _OverviewFeatureTileData(
-        icon: Icons.request_quote_outlined,
-        title: 'Branded Quotations',
-        description:
-            'Get instant PDF quotes, direct chat, and live job tracking.',
-      ),
-      _OverviewFeatureTileData(
-        icon: Icons.forum_outlined,
-        title: 'Stack, Briefings & Social',
-        description:
-            'Q&A guides, Kenya ISP Briefings, and real field installations.',
-      ),
-    ];
-
-    final content = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (!compact) ...[
-          Row(
-            children: [
-              const BrandMark(size: 40),
-              const SizedBox(width: AppSpacing.sm),
-              Flexible(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: scheme.primaryContainer,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    'ISPilo Kenya · 47 Counties · Verified Network',
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: scheme.onPrimaryContainer,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: AppSpacing.md),
-        ] else ...[
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(
-              color: scheme.primaryContainer,
-              borderRadius: BorderRadius.circular(999),
-            ),
             child: Text(
-              'About ISPilo Kenya · 47 Counties',
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: scheme.onPrimaryContainer,
+              'Login',
+              style: TextStyle(
+                color: scheme.primary,
                 fontWeight: FontWeight.w700,
+                fontSize: 13.5,
               ),
-            ),
-          ),
-          const SizedBox(height: AppSpacing.sm),
-        ],
-        Text(
-          "Kenya's Hub for Verified ISPs & Field Technicians",
-          style:
-              (compact
-                      ? theme.textTheme.titleMedium
-                      : theme.textTheme.headlineMedium)
-                  ?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    color: scheme.onSurface,
-                    height: 1.18,
-                  ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          'Compare fiber & wireless Wi-Fi packages, hire vetted field technicians with live GPS tracking, and manage installations across all 47 Kenyan counties.',
-          style:
-              (compact ? theme.textTheme.bodySmall : theme.textTheme.bodyMedium)
-                  ?.copyWith(color: scheme.onSurfaceVariant, height: 1.45),
-        ),
-        SizedBox(height: compact ? AppSpacing.sm : AppSpacing.md),
-        if (!compact) ...[
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: _OverviewFeatureTile(
-                    icon: tiles[0].icon,
-                    title: tiles[0].title,
-                    description: tiles[0].description,
-                  ),
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: _OverviewFeatureTile(
-                    icon: tiles[1].icon,
-                    title: tiles[1].title,
-                    description: tiles[1].description,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: _OverviewFeatureTile(
-                    icon: tiles[2].icon,
-                    title: tiles[2].title,
-                    description: tiles[2].description,
-                  ),
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: _OverviewFeatureTile(
-                    icon: tiles[3].icon,
-                    title: tiles[3].title,
-                    description: tiles[3].description,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ] else
-          Column(
-            children: [
-              for (var i = 0; i < tiles.length; i++) ...[
-                _OverviewFeatureTile(
-                  icon: tiles[i].icon,
-                  title: tiles[i].title,
-                  description: tiles[i].description,
-                  compact: true,
-                ),
-                if (i < tiles.length - 1) const SizedBox(height: 6),
-              ],
-            ],
-          ),
-        SizedBox(height: compact ? AppSpacing.sm : AppSpacing.md),
-        Container(
-          padding: EdgeInsets.symmetric(
-            horizontal: compact ? AppSpacing.sm : AppSpacing.md,
-            vertical: AppSpacing.xs + 2,
-          ),
-          decoration: BoxDecoration(
-            color: scheme.secondaryContainer.withValues(alpha: 0.65),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                Icons.person_add_alt_1_rounded,
-                size: compact ? 16 : 18,
-                color: scheme.onSecondaryContainer,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Create a free account as a Customer, Technician, or ISP Provider — or explore publicly below.',
-                  style:
-                      (compact
-                              ? theme.textTheme.labelMedium
-                              : theme.textTheme.labelLarge)
-                          ?.copyWith(
-                            color: scheme.onSecondaryContainer,
-                            fontWeight: FontWeight.w700,
-                          ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        SizedBox(height: compact ? AppSpacing.xs + 2 : AppSpacing.sm),
-        if (!compact)
-          Wrap(
-            spacing: AppSpacing.sm,
-            runSpacing: AppSpacing.xs,
-            children: [
-              FilledButton.tonalIcon(
-                onPressed: () => context.push('/marketplace'),
-                icon: const Icon(Icons.explore_outlined, size: 18),
-                label: const Text('Browse ISPs & Techs'),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => context.push('/stack'),
-                icon: const Icon(Icons.forum_outlined, size: 18),
-                label: const Text('ISPilo Stack'),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => context.push('/briefings'),
-                icon: const Icon(Icons.newspaper_rounded, size: 18),
-                label: const Text('ISP Briefings'),
-              ),
-            ],
-          )
-        else
-          Wrap(
-            spacing: AppSpacing.xs,
-            runSpacing: AppSpacing.xs,
-            children: [
-              ActionChip(
-                avatar: const Icon(Icons.explore_outlined, size: 16),
-                label: const Text('Explore ISPs & Techs'),
-                onPressed: () => context.push('/marketplace'),
-              ),
-              ActionChip(
-                avatar: const Icon(Icons.forum_outlined, size: 16),
-                label: const Text('ISPilo Stack'),
-                onPressed: () => context.push('/stack'),
-              ),
-              ActionChip(
-                avatar: const Icon(Icons.newspaper_rounded, size: 16),
-                label: const Text('ISP Briefings'),
-                onPressed: () => context.push('/briefings'),
-              ),
-            ],
-          ),
-      ],
-    );
-
-    if (!compact) return content;
-
-    return Container(
-      padding: const EdgeInsets.all(AppSpacing.md),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.6)),
-      ),
-      child: content,
-    );
-  }
-}
-
-class _OverviewFeatureTileData {
-  const _OverviewFeatureTileData({
-    required this.icon,
-    required this.title,
-    required this.description,
-  });
-
-  final IconData icon;
-  final String title;
-  final String description;
-}
-
-class _OverviewFeatureTile extends StatelessWidget {
-  const _OverviewFeatureTile({
-    required this.icon,
-    required this.title,
-    required this.description,
-    this.compact = false,
-  });
-
-  final IconData icon;
-  final String title;
-  final String description;
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: compact ? 10 : AppSpacing.sm + 2,
-        vertical: compact ? 8 : AppSpacing.sm + 2,
-      ),
-      decoration: BoxDecoration(
-        color: compact ? scheme.surface : scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(compact ? 12 : 14),
-        border: Border.all(
-          color: scheme.outlineVariant.withValues(alpha: 0.55),
-        ),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: compact ? 32 : 36,
-            height: compact ? 32 : 36,
-            decoration: BoxDecoration(
-              color: scheme.primaryContainer,
-              borderRadius: BorderRadius.circular(compact ? 10 : 11),
-            ),
-            child: Icon(
-              icon,
-              size: compact ? 17 : 18,
-              color: scheme.onPrimaryContainer,
-            ),
-          ),
-          const SizedBox(width: AppSpacing.xs + 2),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontSize: compact ? 13 : null,
-                    fontWeight: FontWeight.w800,
-                    color: scheme.onSurface,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  description,
-                  maxLines: compact ? 1 : 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    fontSize: compact ? 11.5 : null,
-                    color: scheme.onSurfaceVariant,
-                    height: 1.35,
-                  ),
-                ),
-              ],
             ),
           ),
         ],
       ),
+      child: registerForm,
     );
   }
 }
@@ -1023,8 +551,13 @@ class ForgotPasswordScreen extends ConsumerStatefulWidget {
 class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
   final _formKey = GlobalKey<FormState>();
   final _identifierController = TextEditingController();
+  Timer? _cooldownTimer;
+  int _resendCooldown = 0;
   bool _busy = false;
+  bool _editing = true;
+  bool _codeSent = false;
   String? _error;
+  String? _notice;
 
   @override
   void initState() {
@@ -1037,12 +570,31 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
 
   @override
   void dispose() {
+    _cooldownTimer?.cancel();
     _identifierController.dispose();
     super.dispose();
   }
 
-  Future<void> _submit() async {
+  void _startCooldown([int seconds = 30]) {
+    _cooldownTimer?.cancel();
+    _resendCooldown = seconds;
+    _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) {
+        _cooldownTimer?.cancel();
+        return;
+      }
+      if (_resendCooldown <= 1) {
+        _cooldownTimer?.cancel();
+        setState(() => _resendCooldown = 0);
+      } else {
+        setState(() => _resendCooldown--);
+      }
+    });
+  }
+
+  Future<void> _submit({bool isResend = false}) async {
     if (_busy || !_formKey.currentState!.validate()) return;
+    if (isResend && _resendCooldown > 0) return;
     FocusScope.of(context).unfocus();
     final input = _identifierController.text.trim();
     ref.read(forgotPasswordDraftProvider.notifier).save(input);
@@ -1052,15 +604,37 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
     setState(() {
       _busy = true;
       _error = null;
+      _notice = null;
     });
 
     try {
       final repository = ref.read(authRepositoryProvider);
       final pending = await repository.forgotPassword(target);
       if (!mounted) return;
+      setState(() {
+        _codeSent = true;
+        _editing = false;
+        _notice = isResend
+            ? 'OTP sent again to $target.'
+            : 'OTP sent to $target.';
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(isResend ? 'OTP sent again to $target' : 'OTP sent to $target'),
+        ),
+      );
+      _startCooldown(30);
       context.push('/reset-password', extra: pending);
     } on AuthFailure catch (failure) {
-      if (mounted) setState(() => _error = failure.safeMessage);
+      if (mounted) {
+        setState(() {
+          _error = failure.safeMessage;
+          if (failure.kind == AuthFailureKind.rateLimited &&
+              failure.retryAfterSeconds != null) {
+            _startCooldown(failure.retryAfterSeconds!.clamp(5, 300));
+          }
+        });
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -1068,125 +642,153 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+    final scheme = Theme.of(context).colorScheme;
 
-    return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.screen,
-              AppSpacing.xl,
-              AppSpacing.screen,
-              AppSpacing.xxl,
-            ),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520),
-              child: Form(
-                key: _formKey,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Center(child: const BrandMark(size: 56)),
-                    const SizedBox(height: AppSpacing.lg),
-                    Text(
-                      'Reset your password',
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.headlineMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.xs),
-                    Text(
-                      'Enter your registered mobile number or username and we will text you a 6-digit code.',
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.xl),
-
-                    // RESET CARD
-                    Container(
-                      padding: const EdgeInsets.all(AppSpacing.lg),
-                      decoration: BoxDecoration(
-                        color: scheme.surface,
-                        borderRadius: BorderRadius.circular(AppRadius.xl),
-                        border: Border.all(
-                          color: scheme.outlineVariant.withValues(alpha: 0.7),
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: scheme.shadow.withValues(alpha: 0.06),
-                            blurRadius: 28,
-                            offset: const Offset(0, 14),
-                          ),
-                        ],
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (_error != null) ...[
-                            _InlineNotice(message: _error!, isError: true),
-                            const SizedBox(height: AppSpacing.md),
-                          ],
-
-                          TextFormField(
-                            controller: _identifierController,
-                            validator: (v) => v == null || v.trim().isEmpty
-                                ? 'Enter phone number or username'
-                                : null,
-                            onChanged: (_) {
-                              if (_error != null) setState(() => _error = null);
-                            },
-                            decoration: const InputDecoration(
-                              labelText: 'Phone number or username',
-                              hintText: 'e.g. 0712345678 or jkamau',
-                              prefixIcon: Icon(Icons.person_search_rounded),
-                            ),
-                          ),
-                          const SizedBox(height: AppSpacing.xl),
-
-                          AuthSubmitButton(
-                            height: AppSizes.primaryButton,
-                            label: 'Send Reset Code',
-                            loadingLabel: 'Sending code...',
-                            isLoading: _busy,
-                            leadingIcon: Icons.sms_outlined,
-                            onPressed: _submit,
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    const SizedBox(height: AppSpacing.md),
-                    const Divider(),
-                    const SizedBox(height: AppSpacing.md),
-
-                    Center(
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            'Remembered it?',
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: () => context.pop(),
-                            child: const Text('Sign In'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+    return AuthSplitShell(
+      cardTitle: 'FORGOT PASSWORD',
+      cardSubtitle:
+          'Enter your registered phone number or username and we will text you a 6-digit reset code.',
+      cardMaxWidth: 420,
+      showBackButton: true,
+      onBack: () {
+        if (context.canPop()) {
+          context.pop();
+        } else {
+          context.go('/sign-in');
+        }
+      },
+      footer: Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            'Remembered it? ',
+            style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13.5),
+          ),
+          GestureDetector(
+            onTap: _busy ? null : () => context.go('/sign-in'),
+            child: Text(
+              'Login',
+              style: TextStyle(
+                color: scheme.primary,
+                fontWeight: FontWeight.w700,
+                fontSize: 13.5,
               ),
             ),
           ),
+        ],
+      ),
+      child: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_notice != null) ...[
+              _InlineNotice(message: _notice!, isError: false),
+              const SizedBox(height: 14),
+            ],
+            if (_error != null) ...[
+              _InlineNotice(message: _error!, isError: true),
+              const SizedBox(height: 14),
+            ],
+
+            AuthFieldLabel(
+              label: 'Phone or Username',
+              trailing: _codeSent
+                  ? GestureDetector(
+                      onTap: _busy
+                          ? null
+                          : () => setState(() => _editing = !_editing),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _editing ? Icons.check_rounded : Icons.edit_outlined,
+                            size: 14,
+                            color: scheme.primary,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            _editing ? 'Done' : 'Edit phone',
+                            style: TextStyle(
+                              color: scheme.primary,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  : null,
+            ),
+            TextFormField(
+              controller: _identifierController,
+              enabled: _editing && !_busy,
+              validator: (v) => v == null || v.trim().isEmpty
+                  ? 'Enter phone number or username'
+                  : null,
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
+              decoration: authInputDecoration(
+                context,
+                hintText: 'e.g. 0712345678 or jkamau',
+                prefixIcon: Icons.person_search_rounded,
+                suffixIcon: IconButton(
+                  tooltip: _resendCooldown > 0
+                      ? 'Resend available in ${_resendCooldown}s'
+                      : 'Resend reset code',
+                  onPressed: _busy || _resendCooldown > 0
+                      ? null
+                      : () => _submit(isResend: true),
+                  icon: _busy
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh_rounded, size: 20),
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+
+            AuthGradientButton(
+              label: _codeSent ? 'Send Reset Code Again' : 'Send Reset Code',
+              loadingLabel: 'Sending code...',
+              isLoading: _busy,
+              trailingIcon: Icons.sms_outlined,
+              onPressed: () => _submit(isResend: _codeSent),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                TextButton.icon(
+                  onPressed: _busy || _resendCooldown > 0
+                      ? null
+                      : () => _submit(isResend: true),
+                  icon: const Icon(Icons.refresh_rounded, size: 17),
+                  label: Text(
+                    _resendCooldown > 0
+                        ? 'Resend (${_resendCooldown}s)'
+                        : 'Resend code',
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: _busy
+                      ? null
+                      : () => setState(() {
+                            _editing = true;
+                            _error = null;
+                          }),
+                  icon: const Icon(Icons.edit_outlined, size: 16),
+                  label: const Text('Edit phone number'),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );
@@ -1237,6 +839,9 @@ class _OtpVerificationScreenState extends ConsumerState<OtpVerificationScreen>
     super.initState();
     _pending = widget.pending;
     _secondsLeft = _pending.expiresInSeconds.clamp(0, 600).toInt();
+    _notice = _pending.otpSent
+        ? 'OTP sent to ${_maskPhone(_pending.phone)}. Enter the 6-digit code below.'
+        : null;
     // Run SMS autofill listening silently in the background
     listenForCode();
     _startTicker();
@@ -1287,7 +892,7 @@ class _OtpVerificationScreenState extends ConsumerState<OtpVerificationScreen>
         _pending = refreshed;
         _secondsLeft = refreshed.expiresInSeconds.clamp(0, 600).toInt();
         _resendCooldown = 30;
-        _notice = 'A new verification code was sent to ${_maskPhone(refreshed.phone)}.';
+        _notice = 'OTP sent again to ${_maskPhone(refreshed.phone)}.';
       });
       _startTicker();
     } on AuthFailure catch (failure) {
@@ -1364,191 +969,125 @@ class _OtpVerificationScreenState extends ConsumerState<OtpVerificationScreen>
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
 
-    return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.screen,
-              AppSpacing.xl,
-              AppSpacing.screen,
-              AppSpacing.xxl,
-            ),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(child: const BrandMark(size: 56)),
-                  const SizedBox(height: AppSpacing.lg),
-                  Text(
-                    'Enter your 6-digit code',
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.headlineMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.xs),
-                  Text(
-                    'We sent a verification SMS to ${_maskPhone(_pending.phone)}.',
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.xl),
-
-                  // VERIFICATION CARD
-                  Container(
-                    padding: const EdgeInsets.all(AppSpacing.lg),
-                    decoration: BoxDecoration(
-                      color: scheme.surface,
-                      borderRadius: BorderRadius.circular(AppRadius.xl),
-                      border: Border.all(
-                        color: scheme.outlineVariant.withValues(alpha: 0.7),
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: scheme.shadow.withValues(alpha: 0.06),
-                          blurRadius: 28,
-                          offset: const Offset(0, 14),
-                        ),
-                      ],
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              Icons.schedule_rounded,
-                              size: 18,
-                              color: scheme.primary,
-                            ),
-                            const SizedBox(width: AppSpacing.xs),
-                            Text(
-                              _secondsLeft > 0
-                                  ? 'Code expires in $_timeLeft'
-                                  : 'Code expired',
-                              style: theme.textTheme.labelLarge,
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: AppSpacing.lg),
-                        TextField(
-                          controller: _code,
-                          keyboardType: TextInputType.number,
-                          autofillHints: const [AutofillHints.oneTimeCode],
-                          inputFormatters: [
-                            FilteringTextInputFormatter.digitsOnly,
-                          ],
-                          maxLength: 6,
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.headlineMedium?.copyWith(
-                            letterSpacing: 10,
-                            fontWeight: FontWeight.w700,
-                          ),
-                          onChanged: (value) {
-                            if (_error != null) setState(() => _error = null);
-                            if (value.length == 6) _verify();
-                          },
-                          decoration: const InputDecoration(
-                            hintText: '• • • • • •',
-                            counterText: '',
-                          ),
-                        ),
-                        if (_notice != null) ...[
-                          const SizedBox(height: AppSpacing.sm),
-                          _InlineNotice(message: _notice!, isError: false),
-                        ],
-                        if (_error != null) ...[
-                          const SizedBox(height: AppSpacing.sm),
-                          _InlineNotice(message: _error!, isError: true),
-                        ],
-                        const SizedBox(height: AppSpacing.lg),
-                        AuthSubmitButton(
-                          height: AppSizes.primaryButton,
-                          label: 'Verify and continue',
-                          loadingLabel: 'Verifying code...',
-                          isLoading: _busy,
-                          disabled: _resending,
-                          onPressed: _verify,
-                        ),
-                        const SizedBox(height: AppSpacing.md),
-                        Wrap(
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: AppSpacing.sm,
-                          runSpacing: AppSpacing.xs,
-                          children: [
-                            TextButton.icon(
-                              onPressed:
-                                  _busy || _resending || _resendCooldown > 0
-                                      ? null
-                                      : _resendCode,
-                              icon: _resending
-                                  ? const SizedBox.square(
-                                      dimension: 16,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    )
-                                  : const Icon(Icons.refresh_rounded, size: 18),
-                              label: Text(
-                                _resending
-                                    ? 'Resending...'
-                                    : _resendCooldown > 0
-                                    ? 'Resend code (${_resendCooldown}s)'
-                                    : 'Resend code',
-                              ),
-                            ),
-                            TextButton.icon(
-                              onPressed:
-                                  _busy || _resending ? null : _editPhoneNumber,
-                              icon: const Icon(Icons.edit_outlined, size: 17),
-                              label: const Text('Edit phone number'),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: AppSpacing.md),
-                  const Divider(),
-                  const SizedBox(height: AppSpacing.md),
-
-                  Center(
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          'Already verified?',
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: () => context.go('/sign-in'),
-                          child: const Text('Sign In'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+    return AuthSplitShell(
+      cardTitle: 'VERIFY PHONE',
+      cardSubtitle:
+          'We sent a 6-digit verification SMS to ${_maskPhone(_pending.phone)}.',
+      cardMaxWidth: 420,
+      showBackButton: true,
+      onBack: _editPhoneNumber,
+      footer: Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            'Already verified? ',
+            style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13.5),
+          ),
+          GestureDetector(
+            onTap: _busy ? null : () => context.go('/sign-in'),
+            child: Text(
+              'Login',
+              style: TextStyle(
+                color: scheme.primary,
+                fontWeight: FontWeight.w700,
+                fontSize: 13.5,
               ),
             ),
           ),
-        ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_notice != null) ...[
+            _InlineNotice(message: _notice!, isError: false),
+            const SizedBox(height: 14),
+          ],
+          if (_error != null) ...[
+            _InlineNotice(message: _error!, isError: true),
+            const SizedBox(height: 14),
+          ],
+          AuthFieldLabel(
+            label: '6-Digit Code',
+            trailing: Text(
+              _secondsLeft > 0 ? 'Expires in $_timeLeft' : 'Expired',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: _secondsLeft > 0
+                    ? scheme.onSurfaceVariant
+                    : scheme.error,
+              ),
+            ),
+          ),
+          TextField(
+            controller: _code,
+            keyboardType: TextInputType.number,
+            autofillHints: const [AutofillHints.oneTimeCode],
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            maxLength: 6,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.headlineSmall?.copyWith(
+              letterSpacing: 10,
+              fontWeight: FontWeight.w700,
+            ),
+            onChanged: (value) {
+              if (_error != null) setState(() => _error = null);
+              if (value.length == 6) _verify();
+            },
+            decoration: authInputDecoration(
+              context,
+              hintText: 'â€¢ â€¢ â€¢ â€¢ â€¢ â€¢',
+            ).copyWith(counterText: ''),
+          ),
+          const SizedBox(height: 18),
+          AuthGradientButton(
+            label: 'Verify and continue',
+            loadingLabel: 'Verifying code...',
+            isLoading: _busy,
+            disabled: _resending,
+            onPressed: _verify,
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              TextButton.icon(
+                onPressed: _busy || _resending || _resendCooldown > 0
+                    ? null
+                    : _resendCode,
+                icon: _resending
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh_rounded, size: 18),
+                label: Text(
+                  _resending
+                      ? 'Resending...'
+                      : _resendCooldown > 0
+                      ? 'Resend code (${_resendCooldown}s)'
+                      : 'Resend code',
+                ),
+              ),
+              TextButton.icon(
+                onPressed: _busy || _resending ? null : _editPhoneNumber,
+                icon: const Icon(Icons.edit_outlined, size: 17),
+                label: const Text('Edit phone number'),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
 
   String _maskPhone(String phone) {
     if (phone.length < 7) return phone;
-    return '${phone.substring(0, 6)} ••• ${phone.substring(phone.length - 2)}';
+    return '${phone.substring(0, 6)} â€¢â€¢â€¢ ${phone.substring(phone.length - 2)}';
   }
 }
 
@@ -1597,6 +1136,9 @@ class _ResetPasswordScreenState extends ConsumerState<ResetPasswordScreen>
   void initState() {
     super.initState();
     _pending = widget.pending;
+    _notice = _pending.otpSent
+        ? 'OTP sent to ${_pending.phone}. Enter the 6-digit code below.'
+        : null;
     // Run SMS autofill listening silently in the background
     listenForCode();
     _startCooldown();
@@ -1645,7 +1187,7 @@ class _ResetPasswordScreenState extends ConsumerState<ResetPasswordScreen>
       if (!mounted) return;
       setState(() {
         _pending = refreshed;
-        _notice = 'A new reset code was sent to ${refreshed.phone}.';
+        _notice = 'OTP sent again to ${refreshed.phone}.';
       });
       _startCooldown(30);
     } on AuthFailure catch (failure) {
@@ -1722,215 +1264,159 @@ class _ResetPasswordScreenState extends ConsumerState<ResetPasswordScreen>
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
 
-    return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.screen,
-              AppSpacing.xl,
-              AppSpacing.screen,
-              AppSpacing.xxl,
-            ),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520),
-              child: Form(
-                key: _formKey,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Center(child: const BrandMark(size: 56)),
-                    const SizedBox(height: AppSpacing.lg),
-                    Text(
-                      'Choose a new password',
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.headlineMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.xs),
-                    Text(
-                      'Enter the 6-digit SMS code sent to ${_pending.phone} and choose a strong password.',
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.xl),
-
-                    // NEW PASSWORD CARD
-                    Container(
-                      padding: const EdgeInsets.all(AppSpacing.lg),
-                      decoration: BoxDecoration(
-                        color: scheme.surface,
-                        borderRadius: BorderRadius.circular(AppRadius.xl),
-                        border: Border.all(
-                          color: scheme.outlineVariant.withValues(alpha: 0.7),
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: scheme.shadow.withValues(alpha: 0.06),
-                            blurRadius: 28,
-                            offset: const Offset(0, 14),
-                          ),
-                        ],
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (_notice != null) ...[
-                            _InlineNotice(message: _notice!, isError: false),
-                            const SizedBox(height: AppSpacing.md),
-                          ],
-                          if (_error != null) ...[
-                            _InlineNotice(message: _error!, isError: true),
-                            const SizedBox(height: AppSpacing.md),
-                          ],
-
-                          TextFormField(
-                            controller: _codeController,
-                            keyboardType: TextInputType.number,
-                            autofillHints: const [AutofillHints.oneTimeCode],
-                            inputFormatters: [
-                              FilteringTextInputFormatter.digitsOnly,
-                            ],
-                            maxLength: 6,
-                            validator: AppValidators.otp,
-                            decoration: const InputDecoration(
-                              labelText: '6-digit SMS Code',
-                              hintText: '123456',
-                              prefixIcon: Icon(Icons.sms_outlined),
-                              counterText: '',
-                            ),
-                          ),
-                          const SizedBox(height: AppSpacing.md),
-
-                          TextFormField(
-                            controller: _newPasswordController,
-                            obscureText: _obscureNew,
-                            validator: (v) => v == null || v.length < 8
-                                ? 'Password must be at least 8 characters'
-                                : null,
-                            decoration: InputDecoration(
-                              labelText: 'New Password',
-                              prefixIcon: const Icon(
-                                Icons.lock_outline_rounded,
-                              ),
-                              suffixIcon: IconButton(
-                                icon: Icon(
-                                  _obscureNew
-                                      ? Icons.visibility_outlined
-                                      : Icons.visibility_off_outlined,
-                                ),
-                                onPressed: () =>
-                                    setState(() => _obscureNew = !_obscureNew),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: AppSpacing.md),
-
-                          TextFormField(
-                            controller: _confirmPasswordController,
-                            obscureText: _obscureConfirm,
-                            validator: (v) => v == null || v.isEmpty
-                                ? 'Confirm your new password'
-                                : null,
-                            decoration: InputDecoration(
-                              labelText: 'Confirm New Password',
-                              prefixIcon: const Icon(Icons.lock_clock_outlined),
-                              suffixIcon: IconButton(
-                                icon: Icon(
-                                  _obscureConfirm
-                                      ? Icons.visibility_outlined
-                                      : Icons.visibility_off_outlined,
-                                ),
-                                onPressed: () => setState(
-                                  () => _obscureConfirm = !_obscureConfirm,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: AppSpacing.xl),
-
-                          AuthSubmitButton(
-                            height: AppSizes.primaryButton,
-                            label: 'Update Password & Sign In',
-                            loadingLabel: 'Updating password...',
-                            isLoading: _busy,
-                            disabled: _resending,
-                            onPressed: _submit,
-                          ),
-                          const SizedBox(height: AppSpacing.md),
-                          Wrap(
-                            alignment: WrapAlignment.spaceBetween,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            spacing: AppSpacing.sm,
-                            runSpacing: AppSpacing.xs,
-                            children: [
-                              TextButton.icon(
-                                onPressed:
-                                    _busy || _resending || _resendCooldown > 0
-                                        ? null
-                                        : _resendCode,
-                                icon: _resending
-                                    ? const SizedBox.square(
-                                        dimension: 16,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                        ),
-                                      )
-                                    : const Icon(
-                                        Icons.refresh_rounded,
-                                        size: 18,
-                                      ),
-                                label: Text(
-                                  _resending
-                                      ? 'Resending...'
-                                      : _resendCooldown > 0
-                                      ? 'Resend code (${_resendCooldown}s)'
-                                      : 'Resend code',
-                                ),
-                              ),
-                              TextButton.icon(
-                                onPressed: _busy || _resending
-                                    ? null
-                                    : _editPhoneNumber,
-                                icon: const Icon(Icons.edit_outlined, size: 17),
-                                label: const Text('Edit phone number'),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    const SizedBox(height: AppSpacing.md),
-                    const Divider(),
-                    const SizedBox(height: AppSpacing.md),
-
-                    Center(
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            'Remembered it?',
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: () => context.go('/sign-in'),
-                            child: const Text('Sign In'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+    return AuthSplitShell(
+      cardTitle: 'RESET PASSWORD',
+      cardSubtitle:
+          'Enter the 6-digit SMS code sent to ${_pending.phone} and choose a strong password.',
+      cardMaxWidth: 430,
+      showBackButton: true,
+      onBack: _editPhoneNumber,
+      footer: Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            'Remembered it? ',
+            style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13.5),
+          ),
+          GestureDetector(
+            onTap: _busy ? null : () => context.go('/sign-in'),
+            child: Text(
+              'Login',
+              style: TextStyle(
+                color: scheme.primary,
+                fontWeight: FontWeight.w700,
+                fontSize: 13.5,
               ),
             ),
           ),
+        ],
+      ),
+      child: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_notice != null) ...[
+              _InlineNotice(message: _notice!, isError: false),
+              const SizedBox(height: 14),
+            ],
+            if (_error != null) ...[
+              _InlineNotice(message: _error!, isError: true),
+              const SizedBox(height: 14),
+            ],
+
+            const AuthFieldLabel(label: '6-Digit SMS Code'),
+            TextFormField(
+              controller: _codeController,
+              keyboardType: TextInputType.number,
+              autofillHints: const [AutofillHints.oneTimeCode],
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              maxLength: 6,
+              validator: AppValidators.otp,
+              decoration: authInputDecoration(
+                context,
+                hintText: '123456',
+                prefixIcon: Icons.sms_outlined,
+                suffixIcon: IconButton(
+                  tooltip: _resendCooldown > 0
+                      ? 'Resend available in ${_resendCooldown}s'
+                      : 'Resend reset code',
+                  onPressed: _busy || _resending || _resendCooldown > 0
+                      ? null
+                      : _resendCode,
+                  icon: _resending
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh_rounded, size: 19),
+                ),
+              ).copyWith(counterText: ''),
+            ),
+            const SizedBox(height: 14),
+
+            const AuthFieldLabel(label: 'New Password'),
+            TextFormField(
+              controller: _newPasswordController,
+              obscureText: _obscureNew,
+              validator: (v) => v == null || v.length < 8
+                  ? 'Password must be at least 8 characters'
+                  : null,
+              decoration: authInputDecoration(
+                context,
+                hintText: 'At least 8 characters',
+                prefixIcon: Icons.lock_outline_rounded,
+                suffixIcon: IconButton(
+                  icon: Icon(
+                    _obscureNew
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                    size: 19,
+                  ),
+                  onPressed: () => setState(() => _obscureNew = !_obscureNew),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            const AuthFieldLabel(label: 'Confirm New Password'),
+            TextFormField(
+              controller: _confirmPasswordController,
+              obscureText: _obscureConfirm,
+              validator: (v) => v == null || v.isEmpty
+                  ? 'Confirm your new password'
+                  : null,
+              decoration: authInputDecoration(
+                context,
+                hintText: 'Re-enter new password',
+                prefixIcon: Icons.lock_clock_outlined,
+                suffixIcon: IconButton(
+                  icon: Icon(
+                    _obscureConfirm
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                    size: 19,
+                  ),
+                  onPressed: () =>
+                      setState(() => _obscureConfirm = !_obscureConfirm),
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+
+            AuthGradientButton(
+              label: 'Update Password & Login',
+              loadingLabel: 'Updating password...',
+              isLoading: _busy,
+              disabled: _resending,
+              onPressed: _submit,
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                TextButton.icon(
+                  onPressed: _busy || _resending || _resendCooldown > 0
+                      ? null
+                      : _resendCode,
+                  icon: const Icon(Icons.refresh_rounded, size: 17),
+                  label: Text(
+                    _resendCooldown > 0
+                        ? 'Resend (${_resendCooldown}s)'
+                        : 'Resend code',
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: _busy || _resending ? null : _editPhoneNumber,
+                  icon: const Icon(Icons.edit_outlined, size: 16),
+                  label: const Text('Edit phone number'),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );

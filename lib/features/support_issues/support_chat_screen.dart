@@ -192,7 +192,7 @@ class _SupportLiveChatViewState extends ConsumerState<SupportLiveChatView> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_scrollCtrl.hasClients) {
           _scrollCtrl.animateTo(
-            _scrollCtrl.position.maxScrollExtent,
+            0,
             duration: const Duration(milliseconds: 220),
             curve: Curves.easeOut,
           );
@@ -331,10 +331,11 @@ class _SupportLiveChatViewState extends ConsumerState<SupportLiveChatView> {
                     )
                   : ListView.builder(
                       controller: _scrollCtrl,
+                      reverse: true,
                       padding: const EdgeInsets.all(AppSpacing.md),
                       itemCount: messages.length,
                       itemBuilder: (context, index) {
-                        final msg = messages[index];
+                        final msg = messages[messages.length - 1 - index];
                         final isMine = widget.isAdmin
                             ? msg.isFromAgent
                             : !msg.isFromAgent;
