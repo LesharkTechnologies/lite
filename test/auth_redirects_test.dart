@@ -18,6 +18,7 @@ class _StaticRuntimeStatus extends AppRuntimeStatusController {
 
 class _FakeRedirectAuthRepo extends Fake implements AuthRepository {
   AuthFailure? signInFailure;
+  String loginRole = 'customer';
   AuthFailure? registerFailure;
   AuthFailure? forgotFailure;
   AuthFailure? resendFailure;
@@ -29,7 +30,7 @@ class _FakeRedirectAuthRepo extends Fake implements AuthRepository {
     required String password,
   }) async {
     if (signInFailure != null) throw signInFailure!;
-    return const AuthSession(role: 'customer');
+    return AuthSession(role: loginRole);
   }
 
   @override
@@ -95,13 +96,12 @@ GoRouter _buildTestRouter({String initialLocation = '/sign-in'}) {
       GoRoute(
         path: '/sign-in',
         builder: (_, state) => LoginScreen(
-          prefilledIdentifier: state.extra is String ? state.extra as String : null,
+          prefilledIdentifier: state.extra is String
+              ? state.extra as String
+              : null,
         ),
       ),
-      GoRoute(
-        path: '/register',
-        builder: (_, _) => const RegisterScreen(),
-      ),
+      GoRoute(path: '/register', builder: (_, _) => const RegisterScreen()),
       GoRoute(
         path: '/verify-phone',
         builder: (_, state) => VerifyPhoneScreen(
@@ -114,21 +114,82 @@ GoRouter _buildTestRouter({String initialLocation = '/sign-in'}) {
       ),
       GoRoute(
         path: '/sign-in/verify',
-        builder: (_, state) => OtpVerificationScreen(
-          pending: state.extra as PendingOtp,
-        ),
+        builder: (_, state) =>
+            OtpVerificationScreen(pending: state.extra as PendingOtp),
       ),
       GoRoute(
         path: '/reset-password',
-        builder: (_, state) => ResetPasswordScreen(
-          pending: state.extra as PendingOtp,
-        ),
+        builder: (_, state) =>
+            ResetPasswordScreen(pending: state.extra as PendingOtp),
       ),
     ],
   );
 }
 
 void main() {
+  for (final role in ['customer', 'isp', 'technician', 'admin']) {
+    testWidgets('successful password login opens $role dashboard', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+
+      tester.view.physicalSize = const Size(480, 1100);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final repo = _FakeRedirectAuthRepo()..loginRole = role;
+
+      final destination = switch (role) {
+        'admin' => '/admin',
+        'isp' => '/isp',
+        'technician' => '/technician',
+        _ => '/',
+      };
+
+      final router = GoRouter(
+        initialLocation: '/sign-in',
+        routes: [
+          GoRoute(path: '/sign-in', builder: (_, _) => const LoginScreen()),
+          GoRoute(
+            path: destination,
+            builder: (_, _) => Scaffold(body: Text('$role dashboard')),
+          ),
+          GoRoute(path: '/register', builder: (_, _) => const RegisterScreen()),
+        ],
+      );
+
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authRepositoryProvider.overrideWithValue(repo),
+            hasSessionProvider.overrideWith((ref) async => true),
+            sessionRoleProvider.overrideWith((ref) async => role),
+            appRuntimeStatusProvider.overrideWith(_StaticRuntimeStatus.new),
+          ],
+          child: MaterialApp.router(
+            theme: AppTheme.light,
+            routerConfig: router,
+          ),
+        ),
+      );
+
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextFormField).at(0), '0712345678');
+      await tester.enterText(find.byType(TextFormField).at(1), 'Password123!');
+
+      await tester.ensureVisible(find.text('Login'));
+      await tester.tap(find.text('Login'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('$role dashboard'), findsOneWidget);
+      expect(find.byType(RegisterScreen), findsNothing);
+    });
+  }
+
   setUp(() {
     SharedPreferences.setMockInitialValues({});
   });
@@ -263,7 +324,8 @@ void main() {
       final repo = _FakeRedirectAuthRepo()
         ..forgotFailure = const AuthFailure(
           AuthFailureKind.notFound,
-          serverMessage: 'This phone number or username is not registered in our system.',
+          serverMessage:
+              'This phone number or username is not registered in our system.',
           statusCode: 404,
         );
 
@@ -286,7 +348,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.text('This phone number or username is not registered in our system.'),
+        find.text(
+          'This phone number or username is not registered in our system.',
+        ),
         findsOneWidget,
       );
 

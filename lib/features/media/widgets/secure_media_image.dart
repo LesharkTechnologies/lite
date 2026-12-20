@@ -76,6 +76,7 @@ class _SecureMediaImageState extends ConsumerState<SecureMediaImage> {
   ImageProvider? _privateProvider;
   Uint8List? _privateBytes;
   int _revision = -1;
+  int _retryGeneration = 0;
   MediaTransferProgress? _progress;
 
   @override
@@ -189,10 +190,17 @@ class _SecureMediaImageState extends ConsumerState<SecureMediaImage> {
           : parsed.original;
       child = Image.network(
         uri.toString(),
+        key: ValueKey(_retryGeneration),
         width: widget.width,
         height: widget.height,
         fit: widget.fit,
         cacheWidth: _decodeWidth(context),
+        loadingBuilder: (context, child, progress) {
+          if (progress == null) return child;
+
+          return widget.loading ??
+              const Center(child: CircularProgressIndicator(strokeWidth: 2));
+        },
         errorBuilder: (_, _, _) => _error(withRetry: true),
       );
     }
@@ -202,11 +210,47 @@ class _SecureMediaImageState extends ConsumerState<SecureMediaImage> {
     return Semantics(label: widget.semanticLabel, image: true, child: child);
   }
 
+  Future<void> _retryImage() async {
+    final parsed = MediaUrlPolicy.parse(widget.url);
+
+    if (parsed == null) return;
+
+    if (parsed.access != MediaAccess.protected) {
+      final uri = parsed.access == MediaAccess.publicMedia
+          ? MediaUrlPolicy.deliveryUri(parsed.objectKey!)
+          : parsed.original;
+
+      final provider = ResizeImage.resizeIfNeeded(
+        _decodeWidth(context),
+        null,
+        NetworkImage(uri.toString()),
+      );
+
+      await provider.evict();
+    }
+
+    if (!mounted) return;
+
+    setState(() {
+      _retryGeneration++;
+      _loadIfNeeded(force: true);
+    });
+  }
+
   int? _decodeWidth(BuildContext context) {
     final width = widget.width;
-    return width == null
-        ? null
-        : (width * MediaQuery.devicePixelRatioOf(context)).round();
+
+    if (width == null || !width.isFinite || width <= 0) {
+      return null;
+    }
+
+    final pixels = width * MediaQuery.devicePixelRatioOf(context);
+
+    if (!pixels.isFinite || pixels <= 0) {
+      return null;
+    }
+
+    return pixels.clamp(1.0, 4096.0).round();
   }
 
   Widget _error({bool withRetry = false}) =>
@@ -215,7 +259,7 @@ class _SecureMediaImageState extends ConsumerState<SecureMediaImage> {
         child: withRetry
             ? IconButton(
                 tooltip: 'Retry media',
-                onPressed: () => setState(() => _loadIfNeeded(force: true)),
+                onPressed: _retryImage,
                 icon: const Icon(Icons.refresh_rounded),
               )
             : const Icon(Icons.broken_image_outlined),

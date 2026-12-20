@@ -84,6 +84,9 @@ abstract final class MediaUrlPolicy {
       ('social', 'images') when image => MediaAccess.protected,
       ('social', 'videos') when video => MediaAccess.protected,
       ('mall', 'images') when image => MediaAccess.publicMedia,
+      ('mall', 'derivatives')
+          when const {'jpg', 'jpeg', 'png'}.contains(extension) =>
+        MediaAccess.publicMedia,
       ('mall', 'videos') when video => MediaAccess.publicMedia,
       ('mall', 'logos') when image => MediaAccess.publicMedia,
       ('chat', 'chat') when image || video => MediaAccess.protected,

@@ -58,7 +58,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   void initState() {
     super.initState();
     final handoff = ref.read(authCredentialsHandoffProvider);
-    final initialId = (widget.prefilledIdentifier != null &&
+    final initialId =
+        (widget.prefilledIdentifier != null &&
             widget.prefilledIdentifier!.trim().isNotEmpty)
         ? widget.prefilledIdentifier!.trim()
         : (handoff?.identifier ?? '');
@@ -152,8 +153,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Future<void> _persistLockout(int seconds) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final untilMs =
-          DateTime.now().millisecondsSinceEpoch + (seconds * 1000);
+      final untilMs = DateTime.now().millisecondsSinceEpoch + (seconds * 1000);
       await prefs.setInt(_prefsLockoutUntilKey, untilMs);
       await prefs.setInt(_prefsAttemptsKey, _failedAttempts);
     } catch (_) {}
@@ -176,10 +176,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   void _openVerifyPhone([String? rawIdentifier]) {
     final raw = (rawIdentifier ?? _identifier.text).trim();
     final normalized = AppValidators.normalizeKenyanPhone(raw);
-    ref.read(authCredentialsHandoffProvider.notifier).save(
-          identifier: normalized ?? raw,
-          password: _password.text,
-        );
+    ref
+        .read(authCredentialsHandoffProvider.notifier)
+        .save(identifier: normalized ?? raw, password: _password.text);
     context.push('/verify-phone', extra: normalized ?? raw);
   }
 
@@ -196,32 +195,65 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final normalizedId = AppValidators.normalizeKenyanPhone(input) ?? input;
 
     try {
-      final session = await ref.read(authRepositoryProvider).signIn(
-            identifier: normalizedId,
-            password: _password.text,
-          );
+      final session = await ref
+          .read(authRepositoryProvider)
+          .signIn(identifier: normalizedId, password: _password.text);
+
+      if (!mounted) return;
+
+      ref.invalidate(hasSessionProvider);
+      final hasSession = await ref.read(hasSessionProvider.future);
+
+      if (!mounted) return;
+
+      if (!hasSession) {
+        setState(() {
+          _error = 'Unable to establish your session. Please try again.';
+        });
+        return;
+      }
+
+      ref.invalidate(sessionRoleProvider);
+      await ref.read(sessionRoleProvider.future);
+
+      if (!mounted) return;
+
+      ref.invalidate(currentProfileProvider);
 
       _failedAttempts = 0;
       await _clearPersistedLockout();
       await _persistRememberMe(input);
-      // Commit autofill context so Chrome/Android/iOS password managers save
-      // and reliably fill credentials on future logins.
+
+      if (!mounted) return;
+
       TextInput.finishAutofillContext(shouldSave: true);
+
       ref.read(authCredentialsHandoffProvider.notifier).clear();
       ref.read(registerDraftProvider.notifier).clear();
 
-      if (!mounted) return;
-      ref.invalidate(hasSessionProvider);
-      await ref.read(hasSessionProvider.future);
-      if (!mounted) return;
-      ref.invalidate(sessionRoleProvider);
-      ref.invalidate(currentProfileProvider);
       final next = ref.read(authContinuationProvider.notifier).take();
 
+      final destination = Uri.tryParse(next);
+      final validNext =
+          destination != null &&
+          next.startsWith('/') &&
+          !next.startsWith('//') &&
+          !destination.hasAuthority &&
+          !destination.hasScheme &&
+          !const {
+            '/register',
+            '/sign-in',
+            '/verify-phone',
+            '/forgot-password',
+            '/reset-password',
+          }.contains(destination.path) &&
+          !destination.path.startsWith('/sign-in/');
+
       context.go(switch (session.role.toLowerCase()) {
+        'admin' => '/admin',
         'technician' => '/technician',
         'isp' => '/isp',
-        _ => next,
+        _ => validNext ? next : '/',
       });
     } on AuthFailure catch (failure) {
       if (!mounted) return;
@@ -238,13 +270,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       if (failure.kind == AuthFailureKind.notFound) {
         // Account does not exist yet — jump straight to registration with the
         // entered identifier and password prefilled.
-        ref.read(authCredentialsHandoffProvider.notifier).save(
-              identifier: normalizedId,
-              password: _password.text,
-            );
+        ref
+            .read(authCredentialsHandoffProvider.notifier)
+            .save(identifier: normalizedId, password: _password.text);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('No account found with those details. Please register.'),
+            content: Text(
+              'No account found with those details. Please register.',
+            ),
           ),
         );
         context.go('/register');

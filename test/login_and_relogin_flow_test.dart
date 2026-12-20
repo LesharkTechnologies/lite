@@ -1,3 +1,4 @@
+import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ispilo_lite/core/system/app_runtime_status.dart';
@@ -74,17 +75,20 @@ void main() {
 
     // 2 form fields for credentials
     expect(find.byType(TextFormField), findsNWidgets(2));
-    expect(find.text('Phone number or username'), findsOneWidget);
+    expect(find.text('Phone or Username'), findsOneWidget);
     expect(find.text('Password'), findsOneWidget);
 
     // Action buttons
-    expect(find.text('Log in'), findsOneWidget);
-    expect(find.text('Keep browsing as a guest'), findsOneWidget);
-    expect(find.text('Forgot password ?'), findsOneWidget);
-    expect(find.text('Create account'), findsOneWidget);
+    expect(find.text('Login'), findsOneWidget);
+    expect(find.text('Keep browsing as guest'), findsOneWidget);
+    expect(
+      find.textContaining(RegExp(r'forgot password', caseSensitive: false)),
+      findsOneWidget,
+    );
+    expect(find.text('Register'), findsOneWidget);
 
-    // Illustration badge tagline
-    expect(find.text('Fast internet, verified experts'), findsOneWidget);
+    // Remember-me control
+    expect(find.text('Remember Me'), findsOneWidget);
   });
 
   testWidgets('prefilled identifier is placed into the login text field', (
@@ -126,20 +130,14 @@ void main() {
     await tester.pumpAndSettle();
 
     // Fill credentials
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Phone number or username'),
-      '0712345678',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Password'),
-      'WrongPassword1',
-    );
+    await tester.enterText(find.byType(TextFormField).at(0), '0712345678');
+    await tester.enterText(find.byType(TextFormField).at(1), 'WrongPassword1');
     await tester.pump();
 
     // Trigger 8 failed attempts
     for (int i = 0; i < 8; i++) {
-      await tester.ensureVisible(find.text('Log in'));
-      await tester.tap(find.text('Log in'));
+      await tester.ensureVisible(find.text('Login'));
+      await tester.tap(find.text('Login'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
     }
@@ -147,14 +145,19 @@ void main() {
     expect(fakeRepo.callCount, 8);
 
     // Lockout alert banner must now be visible with timer
-    expect(find.text('Login attempts exceeded'), findsOneWidget);
-    expect(find.textContaining('wait 05:00'), findsOneWidget);
+    expect(find.textContaining('Too many attempts.'), findsOneWidget);
+    expect(find.textContaining('Wait 05:00'), findsOneWidget);
 
     // Form inputs and button disabled
-    final loginButton = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'Locked (05:00)'),
-    );
-    expect(loginButton.onPressed, isNull);
+    expect(find.text('Locked (05:00)'), findsOneWidget);
+
+    for (final field in tester.widgetList<TextFormField>(
+      find.byType(TextFormField),
+    )) {
+      expect(field.enabled, isFalse);
+    }
+
+    expect(fakeRepo.callCount, 8);
   });
 
   testWidgets('server 429 rate limit triggers immediate lockout countdown', (
@@ -180,24 +183,18 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Phone number or username'),
-      '0712345678',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Password'),
-      'WrongPassword1',
-    );
+    await tester.enterText(find.byType(TextFormField).at(0), '0712345678');
+    await tester.enterText(find.byType(TextFormField).at(1), 'WrongPassword1');
     await tester.pump();
 
-    await tester.ensureVisible(find.text('Log in'));
-    await tester.tap(find.text('Log in'));
+    await tester.ensureVisible(find.text('Login'));
+    await tester.tap(find.text('Login'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
     // Immediately locked out on 429
-    expect(find.text('Login attempts exceeded'), findsOneWidget);
-    expect(find.textContaining('wait 05:00'), findsOneWidget);
+    expect(find.textContaining('Too many attempts.'), findsOneWidget);
+    expect(find.textContaining('Wait 05:00'), findsOneWidget);
   });
 
   testWidgets(
@@ -210,42 +207,45 @@ void main() {
 
       final fakeRepo = _FakeFailingAuthRepo();
 
+      final router = GoRouter(
+        initialLocation: '/register',
+        routes: [
+          GoRoute(path: '/register', builder: (_, _) => const RegisterScreen()),
+          GoRoute(path: '/sign-in', builder: (_, _) => const LoginScreen()),
+        ],
+      );
+      addTearDown(router.dispose);
+
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
             authRepositoryProvider.overrideWithValue(fakeRepo),
             appRuntimeStatusProvider.overrideWith(_StaticRuntimeStatus.new),
           ],
-          child: MaterialApp(
+          child: MaterialApp.router(
             theme: AppTheme.light,
-            home: const RegisterScreen(),
+            routerConfig: router,
           ),
         ),
       );
       await tester.pumpAndSettle();
 
       // Enter registration details
+      await tester.enterText(find.byType(TextFormField).at(0), 'Jane Kamau');
+      await tester.enterText(find.byType(TextFormField).at(1), '712345678');
       await tester.enterText(
-        find.widgetWithText(TextFormField, 'Full Name'),
-        'Jane Kamau',
-      );
-      await tester.enterText(
-        find.widgetWithText(TextFormField, 'Mobile number (receives SMS code)'),
-        '712345678',
-      );
-      await tester.enterText(
-        find.widgetWithText(TextFormField, 'Password'),
+        find.byType(TextFormField).at(4),
         'SecurePassword123',
       );
       await tester.pump();
 
-      await tester.ensureVisible(find.text('Create Account & Verify Phone'));
-      await tester.tap(find.text('Create Account & Verify Phone'));
+      await tester.ensureVisible(find.textContaining('Create Account'));
+      await tester.tap(find.textContaining('Create Account'));
       await tester.pumpAndSettle();
 
       // Verify Account already exists banner and Log in button appear
-      expect(find.text('Account already exists'), findsOneWidget);
-      expect(find.text('Log in with your password'), findsOneWidget);
+      expect(find.byType(LoginScreen), findsOneWidget);
+      expect(find.textContaining('already registered'), findsOneWidget);
     },
   );
 }

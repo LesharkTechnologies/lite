@@ -92,6 +92,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       final isAuthPath =
           loc == '/sign-in' ||
           loc == '/register' ||
+          loc == '/verify-phone' ||
           loc == '/forgot-password' ||
           loc == '/reset-password' ||
           loc == '/sign-in/verify' ||
@@ -129,9 +130,9 @@ final routerProvider = Provider<GoRouter>((ref) {
         final target = state.uri.toString();
         if (target.isNotEmpty && target != '/') {
           pendingAuthNext = target;
-          return '/register?next=${Uri.encodeQueryComponent(target)}';
+          return '/sign-in?next=${Uri.encodeQueryComponent(target)}';
         }
-        return '/register';
+        return '/sign-in';
       }
       if (hasSession && isAuthPath) {
         final next = state.uri.queryParameters['next'] ?? pendingAuthNext;
