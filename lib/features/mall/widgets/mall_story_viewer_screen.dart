@@ -11,6 +11,7 @@ import '../../../widgets/ispilo_share_sheet.dart';
 import '../../media/widgets/secure_media_image.dart';
 import '../data/mall_models.dart';
 import '../data/mall_story_progress_store.dart';
+import '../mall_shop_chat_screen.dart';
 import '../mall_shop_storefront_screen.dart';
 import '../providers.dart';
 import 'mall_cached_video_player.dart';
@@ -294,6 +295,110 @@ class _MallStoryViewerScreenState extends ConsumerState<MallStoryViewerScreen>
     if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
     if (diff.inHours < 24) return '${diff.inHours}h ago';
     return '${diff.inDays}d ago';
+  }
+
+  Future<void> _sendStoryReply(
+    MallStory story,
+    String text, {
+    bool openChatAfter = true,
+  }) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty || story.shopSlug.isEmpty) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final nav = Navigator.of(context);
+    final repo = ref.read(mallRepositoryProvider);
+    final contextLabel = story.listingTitle.isNotEmpty
+        ? story.listingTitle
+        : (story.caption.isNotEmpty ? story.caption : 'your story');
+    try {
+      final convId = await repo.openShopChat(story.shopSlug);
+      await repo.sendShopChatMessage(
+        conversationId: convId,
+        body: 'Re: Story ($contextLabel)\n$trimmed',
+        referencedListingId: story.listingId,
+      );
+      if (!mounted) return;
+      if (openChatAfter) {
+        nav.pop();
+        nav.push(
+          MaterialPageRoute<void>(
+            builder: (_) => MallShopChatScreen(
+              shopSlug: story.shopSlug,
+              shopName: story.shopName.isNotEmpty ? story.shopName : 'Shop Chat',
+            ),
+          ),
+        );
+      } else {
+        messenger.showSnackBar(
+          SnackBar(
+            duration: const Duration(milliseconds: 1100),
+            content: Text('Sent "$trimmed" to ${story.shopName}'),
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('Sign in to reply or react to this shop story.'),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _showReplySheet(MallStory story) async {
+    _pause();
+    final ctrl = TextEditingController();
+    final sent = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetCtx) => Padding(
+        padding: EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          0,
+          AppSpacing.lg,
+          MediaQuery.viewInsetsOf(sheetCtx).bottom + AppSpacing.lg,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Reply to ${story.shopName.isNotEmpty ? story.shopName : 'shop'}',
+              style: Theme.of(sheetCtx).textTheme.titleMedium,
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              textInputAction: TextInputAction.send,
+              maxLines: 3,
+              minLines: 1,
+              decoration: const InputDecoration(
+                hintText: 'Ask price, availability, or delivery…',
+                border: OutlineInputBorder(),
+              ),
+              onSubmitted: (v) => Navigator.pop(sheetCtx, v),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(sheetCtx, ctrl.text),
+              icon: const Icon(Icons.send_rounded, size: 17),
+              label: const Text('Send reply'),
+            ),
+          ],
+        ),
+      ),
+    );
+    ctrl.dispose();
+    if (sent != null && sent.trim().isNotEmpty && mounted) {
+      await _sendStoryReply(story, sent, openChatAfter: true);
+    } else if (mounted) {
+      _resume();
+    }
   }
 
   void _openShopStorefront(MallStory story) {
@@ -650,14 +755,11 @@ class _MallStoryViewerScreenState extends ConsumerState<MallStoryViewerScreen>
                               padding: const EdgeInsets.only(right: 6),
                               child: InkWell(
                                 borderRadius: BorderRadius.circular(999),
-                                onTap: () {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      duration: const Duration(milliseconds: 900),
-                                      content: Text('Reacted $emoji to ${story.shopName}'),
-                                    ),
-                                  );
-                                },
+                                onTap: () => _sendStoryReply(
+                                  story,
+                                  emoji,
+                                  openChatAfter: false,
+                                ),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 10,
@@ -681,7 +783,7 @@ class _MallStoryViewerScreenState extends ConsumerState<MallStoryViewerScreen>
                               backgroundColor: Colors.white.withValues(alpha: 0.16),
                               visualDensity: VisualDensity.compact,
                             ),
-                            onPressed: () => _openShopStorefront(story),
+                            onPressed: () => _showReplySheet(story),
                             icon: const Icon(Icons.chat_bubble_outline, size: 15),
                             label: const Text('Reply'),
                           ),
