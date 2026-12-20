@@ -195,7 +195,7 @@ class MallShopProfileAvatar extends StatelessWidget {
   }
 }
 
-/// Horizontal circular WhatsApp-style green rings rail for Mall 24h stories.
+/// Horizontal status-ring rail for Mall 24-hour stories.
 ///
 /// Clicking any shop opens [MallStoryViewerScreen] at that shop's first
 /// unviewed story so users always continue from where they left off.
@@ -335,7 +335,8 @@ class _StoryStatusRingPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final stroke = 3.0;
-    final rect = Offset(stroke / 2, stroke / 2) &
+    final rect =
+        Offset(stroke / 2, stroke / 2) &
         Size(size.width - stroke, size.height - stroke);
     final count = viewedFlags.isEmpty ? 1 : viewedFlags.length;
     final paint = Paint()

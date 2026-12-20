@@ -108,6 +108,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final isWide = constraints.maxWidth >= 900;
+        final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
         return Scaffold(
           body: SafeArea(
             child: Row(
@@ -133,7 +134,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ],
             ),
           ),
-          bottomNavigationBar: isWide
+          bottomNavigationBar: isWide || keyboardOpen
               ? null
               : _FloatingNavigation(
                   destinations: _destinations,
@@ -866,7 +867,7 @@ class _ProviderBox extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final theme = Theme.of(context);
     final imageUrl = card.imageUrl;
-    final initials = _initials(card.name);
+    final initials = _initials(card.publicName.replaceFirst('@', ''));
     Widget fallback() => Container(
       color: scheme.primaryContainer,
       alignment: Alignment.center,
@@ -914,7 +915,7 @@ class _ProviderBox extends StatelessWidget {
                 ),
                 const SizedBox(height: AppSpacing.sm),
                 Text(
-                  card.name,
+                  card.publicName,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.labelLarge,

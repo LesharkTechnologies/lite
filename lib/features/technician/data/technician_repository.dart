@@ -33,8 +33,9 @@ class TechnicianJob {
   final DateTime? createdAt;
   final String maskedContact;
 
-  String get displayContact =>
-      maskedContact.isNotEmpty ? maskedContact : '2547956XXXX254';
+  String get displayContact => maskedContact.isNotEmpty
+      ? maskedContact
+      : 'Contact shared after request acceptance';
 
   String get postedDay {
     if (createdAt == null) return 'Recently';
@@ -85,7 +86,7 @@ class TechnicianJob {
     }
     return d.isNotEmpty
         ? '${d.substring(0, d.length ~/ 2)}XXXX'
-        : '2547956XXXX254';
+        : '';
   }
 
   factory TechnicianJob.fromJson(Map<String, dynamic> json) {
@@ -98,7 +99,7 @@ class TechnicianJob {
         ? text('masked_contact')
         : (text('customer_phone').isNotEmpty
             ? maskPhone(text('customer_phone'))
-            : '2547956XXXX254');
+            : '');
     return TechnicianJob(
       id: text('id'),
       customerId: text('customer_id'),

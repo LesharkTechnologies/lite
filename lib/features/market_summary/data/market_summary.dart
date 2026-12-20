@@ -67,6 +67,7 @@ class MarketOverview {
     required this.completedRequests,
     required this.activeTechnicians,
     required this.activeIsps,
+    this.activeCustomers = 0,
     required this.medianBudget,
     required this.medianAcceptedQuote,
     required this.currency,
@@ -77,6 +78,7 @@ class MarketOverview {
   final int completedRequests;
   final int activeTechnicians;
   final int activeIsps;
+  final int activeCustomers;
   final double medianBudget;
   final double medianAcceptedQuote;
   final String currency;
@@ -87,6 +89,7 @@ class MarketOverview {
     completedRequests: _int(json['completed_requests']),
     activeTechnicians: _int(json['active_technicians']),
     activeIsps: _int(json['active_isps']),
+    activeCustomers: _int(json['active_customers']),
     medianBudget: _double(json['median_budget']),
     medianAcceptedQuote: _double(json['median_accepted_quote']),
     currency: '${json['currency'] ?? 'KES'}',

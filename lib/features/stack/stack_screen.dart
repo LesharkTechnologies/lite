@@ -1519,7 +1519,10 @@ class _IspiloStackScreenState extends ConsumerState<IspiloStackScreen> {
           ),
         ],
       ),
-      body: RefreshIndicator(
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 840),
+          child: RefreshIndicator(
         onRefresh: () async {
           setState(() {
             _resetListing();
@@ -1528,6 +1531,7 @@ class _IspiloStackScreenState extends ConsumerState<IspiloStackScreen> {
           ref.invalidate(stackListingProvider(key));
         },
         child: ListView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(
             AppSpacing.screen,
@@ -1549,7 +1553,7 @@ class _IspiloStackScreenState extends ConsumerState<IspiloStackScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Ask. Solve. Share. Connect.',
+                    'Solve it together.',
                     style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                       fontWeight: FontWeight.w800,
                       color: scheme.onSurface,
@@ -1587,7 +1591,9 @@ class _IspiloStackScreenState extends ConsumerState<IspiloStackScreen> {
               ),
             ),
             const SizedBox(height: AppSpacing.md),
-            Wrap(
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
               spacing: 8,
               children: [
                 for (final filter in const [
@@ -1606,6 +1612,7 @@ class _IspiloStackScreenState extends ConsumerState<IspiloStackScreen> {
                     }),
                   ),
               ],
+              ),
             ),
             if (_tag.isNotEmpty)
               Padding(
@@ -1641,9 +1648,10 @@ class _IspiloStackScreenState extends ConsumerState<IspiloStackScreen> {
                 onPressed: () => ref.invalidate(stackCategoriesProvider),
                 child: const Text('Retry categories'),
               ),
-              data: (items) => Wrap(
+              data: (items) => SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
                 spacing: 8,
-                runSpacing: 4,
                 children: [
                   for (final c in items)
                     ActionChip(
@@ -1652,9 +1660,17 @@ class _IspiloStackScreenState extends ConsumerState<IspiloStackScreen> {
                           context.push('/stack/categories/${c['id']}'),
                     ),
                 ],
+                ),
               ),
             ),
             const SizedBox(height: AppSpacing.md),
+            Text(
+              _query.isNotEmpty ? 'Search results' : '$_filter questions',
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
             questions.when(
               loading: () => Column(
                 children: [
@@ -1738,6 +1754,8 @@ class _IspiloStackScreenState extends ConsumerState<IspiloStackScreen> {
           ],
         ),
       ),
+        ),
+      ),
     );
   }
 }
@@ -1757,7 +1775,11 @@ class _StackQuestionCard extends StatelessWidget {
 
     return Container(
       margin: const EdgeInsets.only(bottom: AppSpacing.sm),
-      decoration: SoftSurface.cardDecoration(context, radius: 20),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: scheme.outlineVariant.withValues(alpha: .65)),
+      ),
       child: InkWell(
         borderRadius: BorderRadius.circular(20),
         onTap: () => context.push('/stack/${Uri.encodeComponent(question.id)}'),
@@ -1766,7 +1788,10 @@ class _StackQuestionCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Container(
                     padding: const EdgeInsets.symmetric(
@@ -1786,7 +1811,6 @@ class _StackQuestionCard extends StatelessWidget {
                     ),
                   ),
                   if (question.solved) ...[
-                    const SizedBox(width: 8),
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,
@@ -1822,8 +1846,9 @@ class _StackQuestionCard extends StatelessWidget {
               Text(
                 question.title,
                 style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
+                  fontWeight: FontWeight.w800,
                   color: scheme.onSurface,
+                  height: 1.35,
                 ),
               ),
               if (question.body.isNotEmpty) ...[

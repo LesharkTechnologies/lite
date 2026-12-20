@@ -17,7 +17,10 @@ void main() {
       ),
     );
 
-    expect(find.text('ISPilo Mall is coming soon'), findsOneWidget);
+    expect(
+      find.text('ISPilo Mall is currently disabled in this build.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('MallShellScreen renders discovery snapshot when enabled', (

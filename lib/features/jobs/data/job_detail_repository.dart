@@ -66,7 +66,7 @@ class JobDetail {
       return requesterPhone;
     }
     if (requesterPhoneMasked.isNotEmpty) return requesterPhoneMasked;
-    return '2547956XXXX254';
+    return 'Contact shared after request acceptance';
   }
 
   String get postedDay {

@@ -148,6 +148,7 @@ class _IspWorkspaceScreenState extends ConsumerState<IspWorkspaceScreen>
       }
     });
     final wide = MediaQuery.sizeOf(context).width >= 900;
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
 
     final body = switch (_tab) {
       0 => _IspHomeOverview(onNavigate: _goExplore, onTab: _setTab),
@@ -228,7 +229,7 @@ class _IspWorkspaceScreenState extends ConsumerState<IspWorkspaceScreen>
             ],
           ),
         ),
-        bottomNavigationBar: wide
+        bottomNavigationBar: wide || keyboardOpen
             ? null
             : NavigationBar(
                 selectedIndex: _tab > 2 ? 0 : _tab,
@@ -288,25 +289,13 @@ class _IspHomeOverview extends ConsumerWidget {
 
   Future<void> _copyPublicLink(BuildContext context, WidgetRef ref) async {
     final messenger = ScaffoldMessenger.of(context);
-    try {
-      final url = await ref.read(socialRepositoryProvider).myPublicProfileUrl();
-      if (url.isNotEmpty) {
-        await Clipboard.setData(ClipboardData(text: url));
-      }
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            url.isNotEmpty
-                ? 'Copied public ISP link: $url'
-                : 'Public profile link unavailable.',
-          ),
-        ),
-      );
-    } catch (_) {
-      messenger.showSnackBar(
-        const SnackBar(content: Text('Could not fetch public profile link.')),
-      );
-    }
+    final userId = ref.read(currentProfileProvider).asData?.value.userId ?? '';
+    if (userId.isEmpty) return;
+    final url = 'https://ispilo.co.ke/isps/${Uri.encodeComponent(userId)}';
+    await Clipboard.setData(ClipboardData(text: url));
+    messenger.showSnackBar(
+      SnackBar(content: Text('Copied public ISP link: $url')),
+    );
   }
 
   @override

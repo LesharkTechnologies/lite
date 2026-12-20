@@ -6,6 +6,7 @@ class IspCard {
   const IspCard({
     required this.id,
     required this.name,
+    this.username = '',
     required this.imageUrl,
     required this.rating,
     required this.reviewCount,
@@ -22,6 +23,7 @@ class IspCard {
 
   final String id;
   final String name;
+  final String username;
   final String? imageUrl;
   final double rating;
   final int reviewCount;
@@ -34,6 +36,12 @@ class IspCard {
   final String identityStatus;
   final String badgeLabel;
   final bool isActive;
+
+  String get publicName => username.trim().isNotEmpty
+      ? (username.trim().startsWith('@')
+            ? username.trim()
+            : '@${username.trim()}')
+      : name;
 
   factory IspCard.fromJson(Map<String, dynamic> json) {
     String stringValue(String key, [String fallback = '']) {
@@ -67,6 +75,7 @@ class IspCard {
     return IspCard(
       id: stringValue('id'),
       name: name,
+      username: stringValue('username'),
       imageUrl: _allowedImageUrl(
         iconUrl.isNotEmpty
             ? iconUrl
@@ -116,7 +125,7 @@ class IspCard {
 
     return EntityCardData.isp(
       id: id,
-      title: name,
+      title: publicName,
       imageUrl: imageUrl,
       verified: isVerified,
       rating: rating > 0

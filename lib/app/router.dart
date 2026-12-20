@@ -121,6 +121,8 @@ final routerProvider = Provider<GoRouter>((ref) {
           loc.startsWith('/briefings/') ||
           loc.startsWith('/isps/') ||
           loc.startsWith('/technicians/') ||
+          loc.startsWith('/social/posts/') ||
+          loc.startsWith('/social/user/') ||
           loc.startsWith('/quotation/') ||
           (loc.startsWith('/jobs/') && !loc.endsWith('/chat')) ||
           isStackReadOnlyPath;
@@ -616,7 +618,9 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/technician',
-        builder: (context, state) => const TechnicianWorkspaceScreen(),
+        builder: (context, state) => TechnicianWorkspaceScreen(
+          initialTab: state.uri.queryParameters['tab'] == 'profile' ? 2 : 0,
+        ),
       ),
       GoRoute(
         path: '/isp',

@@ -604,8 +604,11 @@ class _ProviderProducts extends ConsumerWidget {
                 ),
                 TextField(
                   controller: email,
-                  keyboardType: TextInputType.emailAddress,
-                  decoration: const InputDecoration(labelText: 'Account email'),
+                  keyboardType: TextInputType.text,
+                  decoration: const InputDecoration(
+                    labelText: 'Phone number or email',
+                    hintText: 'e.g. 0712345678 or you@company.com',
+                  ),
                 ),
                 DropdownButtonFormField<String>(
                   initialValue: role,
@@ -1013,8 +1016,11 @@ class _ProviderMembers extends ConsumerWidget {
               children: [
                 TextField(
                   controller: email,
-                  keyboardType: TextInputType.emailAddress,
-                  decoration: const InputDecoration(labelText: 'Account email'),
+                  keyboardType: TextInputType.text,
+                  decoration: const InputDecoration(
+                    labelText: 'Phone number or email',
+                    hintText: 'e.g. 0712345678 or you@company.com',
+                  ),
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(

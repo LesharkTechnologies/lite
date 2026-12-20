@@ -16,7 +16,7 @@ import 'widgets/mall_responsive_frame.dart';
 import 'widgets/mall_story_rings_rail.dart';
 
 /// Unified Buyer Hub for ISPilo Mall covering all buyer-side live Go APIs:
-/// - **Cart**: review cart items grouped by seller & share cart in direct Jiji-style chat.
+/// - **Cart**: review cart items grouped by seller and share a cart in shop chat.
 /// - **Wishlist & Following**: saved products + new arrivals from followed shops.
 /// - **Looking For**: post "I'm looking for..." requests with instant matching suggestions.
 /// - **Orders & Reviews**: delivery tracking timelines + verified reviews (with up to 3 photos).
@@ -79,14 +79,14 @@ class _MallBuyerHubScreenState extends ConsumerState<MallBuyerHubScreen>
       body: MallResponsiveFrame(
         maxWidth: 1000,
         child: TabBarView(
-        controller: _tabCtrl,
-        children: const [
-          _CartTab(),
-          _WishlistFollowingTab(),
-          _LookingForTab(),
-          _OrdersReviewsTab(),
-          _QuotesCalculatorTab(),
-        ],
+          controller: _tabCtrl,
+          children: const [
+            _CartTab(),
+            _WishlistFollowingTab(),
+            _LookingForTab(),
+            _OrdersReviewsTab(),
+            _QuotesCalculatorTab(),
+          ],
         ),
       ),
     );
@@ -94,7 +94,7 @@ class _MallBuyerHubScreenState extends ConsumerState<MallBuyerHubScreen>
 }
 
 // ---------------------------------------------------------------------------
-// Tab 1: Cart (share cart directly with seller via Jiji-style chat)
+// Tab 1: Cart (share cart directly with a seller through shop chat)
 // ---------------------------------------------------------------------------
 class _CartTab extends ConsumerStatefulWidget {
   const _CartTab();
@@ -135,9 +135,8 @@ class _CartTabState extends ConsumerState<_CartTab> {
       await _load();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Could not remove item: $e')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Could not remove item: $e')));
       }
     }
   }
@@ -224,9 +223,10 @@ class _CartTabState extends ConsumerState<_CartTab> {
                       width: double.infinity,
                       child: FilledButton.icon(
                         onPressed: () {
-                          final slug = entry.key
-                              .toLowerCase()
-                              .replaceAll(RegExp(r'[^a-z0-9]+'), '-');
+                          final slug = entry.key.toLowerCase().replaceAll(
+                            RegExp(r'[^a-z0-9]+'),
+                            '-',
+                          );
                           Navigator.of(context).push(
                             MaterialPageRoute<void>(
                               builder: (_) => MallShopChatScreen(
@@ -237,9 +237,7 @@ class _CartTabState extends ConsumerState<_CartTab> {
                           );
                         },
                         icon: const Icon(Icons.chat_bubble_outline, size: 18),
-                        label: const Text(
-                          'Chat & Share Cart with Seller',
-                        ),
+                        label: const Text('Chat & Share Cart with Seller'),
                       ),
                     ),
                   ],
@@ -500,7 +498,9 @@ class _LookingForTabState extends ConsumerState<_LookingForTab> {
     final budgetKes = double.tryParse(_budgetCtrl.text.trim());
     setState(() => _submitting = true);
     try {
-      final res = await ref.read(mallRepositoryProvider).createBuyerRequest(
+      final res = await ref
+          .read(mallRepositoryProvider)
+          .createBuyerRequest(
             locationId: locations.first.id,
             title: title,
             description: _descCtrl.text.trim(),
@@ -537,9 +537,8 @@ class _LookingForTabState extends ConsumerState<_LookingForTab> {
       await _load();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Could not cancel: $e')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Could not cancel: $e')));
       }
     }
   }
@@ -694,9 +693,9 @@ class _OrdersReviewsTabState extends ConsumerState<_OrdersReviewsTab> {
       final repo = ref.read(mallRepositoryProvider);
       final res = await Future.wait<Object?>([
         repo.fetchMyOrders().catchError((_) => const <MallOrderSummary>[]),
-        repo
-            .fetchPendingReviews()
-            .catchError((_) => const <MallPendingReview>[]),
+        repo.fetchPendingReviews().catchError(
+          (_) => const <MallPendingReview>[],
+        ),
       ]);
       if (mounted) {
         setState(() {
@@ -869,7 +868,9 @@ class _OrdersReviewsTabState extends ConsumerState<_OrdersReviewsTab> {
         for (final photo in pickedPhotos) {
           await mediaRepo.upload(photo, MediaKind.mallImage);
         }
-        await ref.read(mallRepositoryProvider).createShopReview(
+        await ref
+            .read(mallRepositoryProvider)
+            .createShopReview(
               shopSlug: pending.shopSlug,
               orderId: pending.orderId,
               rating: rating,
@@ -921,7 +922,10 @@ class _OrdersReviewsTabState extends ConsumerState<_OrdersReviewsTab> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(pr.shopName, style: theme.textTheme.titleSmall),
+                            Text(
+                              pr.shopName,
+                              style: theme.textTheme.titleSmall,
+                            ),
                             Text(
                               'Delivered · ${pr.formattedTotal}',
                               style: theme.textTheme.bodySmall,
@@ -939,7 +943,10 @@ class _OrdersReviewsTabState extends ConsumerState<_OrdersReviewsTab> {
               ),
             const SizedBox(height: AppSpacing.xl),
           ],
-          Text('My Orders (${_orders.length})', style: theme.textTheme.titleMedium),
+          Text(
+            'My Orders (${_orders.length})',
+            style: theme.textTheme.titleMedium,
+          ),
           const SizedBox(height: AppSpacing.sm),
           if (_orders.isEmpty)
             const SoftSurface(
@@ -957,7 +964,9 @@ class _OrdersReviewsTabState extends ConsumerState<_OrdersReviewsTab> {
                     title: Text(
                       o.shopName.isNotEmpty ? o.shopName : 'Mall Order',
                     ),
-                    subtitle: Text('${o.state.toUpperCase()} · ${o.formattedTotal}'),
+                    subtitle: Text(
+                      '${o.state.toUpperCase()} · ${o.formattedTotal}',
+                    ),
                     trailing: TextButton(
                       onPressed: () => _showTracking(o),
                       child: const Text('Track'),
@@ -1006,9 +1015,7 @@ class _QuotesCalculatorTabState extends ConsumerState<_QuotesCalculatorTab> {
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
-      final quotes = await ref
-          .read(mallRepositoryProvider)
-          .fetchMyQuotations();
+      final quotes = await ref.read(mallRepositoryProvider).fetchMyQuotations();
       if (mounted) setState(() => _quotes = quotes);
     } catch (_) {
     } finally {
@@ -1039,16 +1046,14 @@ class _QuotesCalculatorTabState extends ConsumerState<_QuotesCalculatorTab> {
 
     setState(() => _calculating = true);
     try {
-      final res = await ref.read(mallRepositoryProvider).estimateCalculator(
-            title: 'Mall Plan Draft',
-            items: items,
-          );
+      final res = await ref
+          .read(mallRepositoryProvider)
+          .estimateCalculator(title: 'Mall Plan Draft', items: items);
       if (mounted) setState(() => _calcResult = res);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Calculator error: $e')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Calculator error: $e')));
       }
     } finally {
       if (mounted) setState(() => _calculating = false);

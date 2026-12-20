@@ -410,7 +410,7 @@ class IspHomeCard extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                card.name,
+                card.publicName,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
@@ -472,7 +472,7 @@ class IspHomeCard extends StatelessWidget {
                   children: [
                     Flexible(
                       child: Text(
-                        card.name,
+                        card.publicName,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.titleSmall?.copyWith(
@@ -565,7 +565,7 @@ class IspHomeCard extends StatelessWidget {
   }
 }
 
-/// Technician block: avatar, skills, area, availability, and hourly rate.
+/// Technician block: avatar, skills, area, availability, and daily job rate.
 class TechnicianHomeCard extends StatelessWidget {
   const TechnicianHomeCard({
     super.key,
@@ -606,9 +606,9 @@ class TechnicianHomeCard extends StatelessWidget {
                   children: [
                     Flexible(
                       child: Text(
-                        technician.name.isEmpty
+                        technician.publicName.isEmpty
                             ? 'Technician'
-                            : technician.name,
+                            : technician.publicName,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.titleSmall?.copyWith(

@@ -80,6 +80,13 @@ class _QuotationsContent extends ConsumerWidget {
             ),
         ],
       ),
+      floatingActionButton: (role == 'isp' || role == 'technician')
+          ? FloatingActionButton.extended(
+              onPressed: () => context.push('/quotations/new'),
+              icon: const Icon(Icons.add),
+              label: const Text('New Quotation'),
+            )
+          : null,
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 900),

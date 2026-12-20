@@ -933,13 +933,18 @@ class BillingRepository {
 
   Future<String> inviteMember(
     String providerId,
-    String email,
+    String identifier,
     String role,
   ) async {
     try {
+      final clean = identifier.trim();
+      final isPhone = clean.startsWith('+') || RegExp(r'^[0-9\s()-]{9,}$').hasMatch(clean);
       final response = await _dio.post<Object?>(
         '/provider/${Uri.encodeComponent(providerId)}/invitations',
-        data: {'email': email.trim(), 'role': role},
+        data: {
+          if (isPhone) 'phone': clean else 'email': clean,
+          'role': role,
+        },
       );
       final data = _data(response.data);
       return data is Map ? _text(data, 'invitation_token') : '';
@@ -970,13 +975,18 @@ class BillingRepository {
 
   Future<String> inviteProductMember(
     String systemId,
-    String email,
+    String identifier,
     String role,
   ) async {
     try {
+      final clean = identifier.trim();
+      final isPhone = clean.startsWith('+') || RegExp(r'^[0-9\s()-]{9,}$').hasMatch(clean);
       final response = await _dio.post<Object?>(
         '/billing-systems/${Uri.encodeComponent(systemId)}/invitations',
-        data: {'email': email.trim(), 'role': role},
+        data: {
+          if (isPhone) 'phone': clean else 'email': clean,
+          'role': role,
+        },
       );
       final data = _data(response.data);
       return data is Map ? _text(data, 'invitation_token') : '';

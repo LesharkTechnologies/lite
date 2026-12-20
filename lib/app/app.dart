@@ -51,14 +51,18 @@ class IspiloApp extends ConsumerWidget {
         final scale = (media.textScaler.scale(1) * textSize.scale)
             .clamp(0.80, 1.50)
             .toDouble();
-        return PrivacyShield(
-          enabled: privacyShieldEnabled,
-          child: MediaQuery(
-            data: media.copyWith(textScaler: TextScaler.linear(scale)),
-            child: AppLockGate(
-              child: AppRuntimeGate(
-                child: NotificationHeadsUp(
-                  child: child ?? const SizedBox.shrink(),
+        return GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+          child: PrivacyShield(
+            enabled: privacyShieldEnabled,
+            child: MediaQuery(
+              data: media.copyWith(textScaler: TextScaler.linear(scale)),
+              child: AppLockGate(
+                child: AppRuntimeGate(
+                  child: NotificationHeadsUp(
+                    child: child ?? const SizedBox.shrink(),
+                  ),
                 ),
               ),
             ),

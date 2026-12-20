@@ -69,7 +69,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       title: 'Profile and identity',
                       subtitle:
                           'Your name, photo, phone number and verification.',
-                      onTap: () => context.push('/profile'),
+                      onTap: () => context.push(
+                        role == 'technician'
+                            ? '/technician?tab=profile'
+                            : '/profile',
+                      ),
                     ),
                     Divider(height: 1, color: scheme.outlineVariant),
                     TactileActionTile(
@@ -296,8 +300,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     TactileActionTile(
                       icon: Icons.devices_rounded,
                       title: 'Active sessions & devices',
-                      subtitle:
-                          'View signed-in devices, revoke sessions, or log out everywhere.',
+                      subtitle: 'View signed-in devices, revoke sessions, or log out everywhere.',
                       onTap: () => ActiveSessionsSheet.show(context),
                     ),
                     Divider(height: 1, color: scheme.outlineVariant),

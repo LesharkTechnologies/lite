@@ -114,6 +114,7 @@ class ReviewItem {
     required this.id,
     required this.authorId,
     required this.authorName,
+    this.authorUsername = '',
     required this.rating,
     required this.comment,
     required this.createdAt,
@@ -122,6 +123,9 @@ class ReviewItem {
   final String id;
   final String authorId;
   final String authorName;
+  final String authorUsername;
+  String get displayHandle =>
+      authorUsername.isNotEmpty ? _cleanHandle(authorUsername) : authorName;
   final double rating;
   final String comment;
   final String createdAt;
@@ -142,6 +146,8 @@ class ReviewItem {
                   json['user_name'] ??
                   'Customer')
               .toString(),
+      authorUsername: (json['author_username'] ?? json['username'] ?? '')
+          .toString(),
       rating: rating,
       comment: (json['comment'] ?? json['review'] ?? json['body'] ?? '')
           .toString(),
@@ -226,6 +232,33 @@ class SocialRepository {
 
   Future<void> togglePostSave(String postId) async {
     await _dio.post<Object?>('/social/posts/$postId/save');
+  }
+
+  Future<SocialPost> updatePost({
+    required String postId,
+    String? body,
+    String? replyPolicy,
+  }) async {
+    final res = await _dio.patch<Object?>(
+      '/social/posts/${Uri.encodeComponent(postId)}',
+      data: {
+        if (body != null) 'body': body.trim(),
+        if (replyPolicy != null) 'reply_policy': replyPolicy.trim(),
+      },
+    );
+    return SocialPost.fromJson(_unwrapMap(res.data));
+  }
+
+  Future<void> deletePost(String postId) async {
+    await _dio.delete<Object?>(
+      '/social/posts/${Uri.encodeComponent(postId)}',
+    );
+  }
+
+  Future<void> deleteComment(String commentId) async {
+    await _dio.delete<Object?>(
+      '/social/comments/${Uri.encodeComponent(commentId)}',
+    );
   }
 
   Future<void> reportPost(String postId, String reason) async {

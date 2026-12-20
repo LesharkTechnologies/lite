@@ -102,10 +102,6 @@ class _SocialUserSearchScreenState
                           .replaceFirst('@', '')
                           .trim();
                       final subtitleParts = <String>[
-                        if (user.username.isNotEmpty &&
-                            user.name.toLowerCase() !=
-                                user.username.toLowerCase())
-                          user.name,
                         if (user.role.isNotEmpty) user.role,
                       ];
                       return Container(

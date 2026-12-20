@@ -39,8 +39,9 @@ class PublicJobCard {
   final String customerName;
   final String maskedContact;
 
-  String get displayContact =>
-      maskedContact.isNotEmpty ? maskedContact : '2547956XXXX254';
+  String get displayContact => maskedContact.isNotEmpty
+      ? maskedContact
+      : 'Contact shared after request acceptance';
 
   String get displayLocation {
     final parts = [
@@ -101,7 +102,7 @@ class PublicJobCard {
     }
     return d.isNotEmpty
         ? '${d.substring(0, d.length ~/ 2)}XXXX'
-        : '2547956XXXX254';
+        : '';
   }
 
   factory PublicJobCard.fromJson(Map<String, dynamic> json) {
@@ -121,7 +122,7 @@ class PublicJobCard {
         ? text('masked_contact')
         : (text('customer_phone').isNotEmpty
             ? maskPhone(text('customer_phone'))
-            : '2547956XXXX254');
+            : '');
     final custName = text('customer_primary_name').isNotEmpty
         ? text('customer_primary_name')
         : (text('customer_display_name').isNotEmpty

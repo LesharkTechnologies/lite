@@ -59,7 +59,9 @@ class NewRequestScreen extends ConsumerWidget {
                 .when(
                   loading: () => const _RequestGateLoading(),
                   error: (_, _) => const _RequestRoleGate(role: null),
-                  data: (role) => (role == 'customer' || role == 'isp')
+                  data: (role) => (role == 'customer' ||
+                          role == 'isp' ||
+                          role == 'technician')
                       ? _RequestWizard(
                           targetIspId: targetIspId,
                           targetTechnicianId: targetTechnicianId,

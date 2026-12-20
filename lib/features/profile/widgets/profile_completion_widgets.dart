@@ -487,7 +487,7 @@ class _UpgradeRoleSheetState extends ConsumerState<UpgradeRoleSheet> {
                           decimal: true,
                         ),
                         decoration: const InputDecoration(
-                          labelText: 'Hourly Rate (KES) *',
+                          labelText: 'Rate per Day Job (KES) *',
                           prefixText: 'KES ',
                           border: OutlineInputBorder(),
                         ),
@@ -1213,7 +1213,7 @@ class _CompleteProfileSheetState extends ConsumerState<CompleteProfileSheet> {
               ),
               const SizedBox(height: AppSpacing.md),
 
-              // Hourly rate & Exp
+              // Daily job rate & Exp
               Row(
                 children: [
                   Expanded(
@@ -1223,7 +1223,7 @@ class _CompleteProfileSheetState extends ConsumerState<CompleteProfileSheet> {
                         decimal: true,
                       ),
                       decoration: InputDecoration(
-                        labelText: 'Hourly Rate (KES)',
+                        labelText: 'Rate per Day Job (KES)',
                         prefixText: 'KES ',
                         border: const OutlineInputBorder(),
                         helperText:

@@ -6,6 +6,7 @@ class TechnicianDirectoryCard {
   const TechnicianDirectoryCard({
     required this.id,
     this.userId = '',
+    this.username = '',
     required this.name,
     required this.imageUrl,
     required this.rating,
@@ -28,6 +29,7 @@ class TechnicianDirectoryCard {
 
   final String id;
   final String userId;
+  final String username;
   final String name;
   final String? imageUrl;
   final double rating;
@@ -46,6 +48,12 @@ class TechnicianDirectoryCard {
   final String profilePath;
   final String profileUrl;
   final List<String> worksWith;
+
+  String get publicName => username.trim().isNotEmpty
+      ? (username.trim().startsWith('@')
+            ? username.trim()
+            : '@${username.trim()}')
+      : name;
 
   bool get verified {
     final status = identityStatus.toLowerCase();
@@ -76,6 +84,7 @@ class TechnicianDirectoryCard {
     return TechnicianDirectoryCard(
       id: text('id').isNotEmpty ? text('id') : text('user_id'),
       userId: text('user_id'),
+      username: text('username'),
       name: displayName.isNotEmpty
           ? displayName
           : primaryName.isNotEmpty
@@ -104,7 +113,7 @@ class TechnicianDirectoryCard {
 
   EntityCardData toEntityCard() => EntityCardData.technician(
     id: id,
-    title: name.isEmpty ? 'Technician' : name,
+    title: publicName.isEmpty ? 'Technician' : publicName,
     imageUrl: imageUrl,
     verified: verified,
     rating: rating > 0 ? RatingValue(score: rating) : null,

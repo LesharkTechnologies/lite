@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../theme/app_tokens.dart';
+import '../../../widgets/media_viewer_sheet.dart';
 import '../../media/media_repository.dart';
 import '../data/profile_repository.dart';
 import '../providers.dart';
@@ -128,6 +129,7 @@ class _ProfileEditSheetState extends ConsumerState<ProfileEditSheet> {
         MediaQuery.viewInsetsOf(context).bottom + AppSpacing.xl,
       ),
       child: SingleChildScrollView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -137,13 +139,30 @@ class _ProfileEditSheetState extends ConsumerState<ProfileEditSheet> {
             ),
             const SizedBox(height: AppSpacing.md),
             Center(
-              child: MediaUploadAvatar(
-                url: _avatarUrl,
-                kind: _isIsp ? MediaKind.ispLogo : MediaKind.profile,
-                fallbackIcon: _isIsp
-                    ? Icons.business_outlined
-                    : Icons.person_outline_rounded,
-                onUploaded: (url) => setState(() => _avatarUrl = url),
+              child: Column(
+                children: [
+                  MediaUploadAvatar(
+                    url: _avatarUrl,
+                    kind: _isIsp ? MediaKind.ispLogo : MediaKind.profile,
+                    fallbackIcon: _isIsp
+                        ? Icons.business_outlined
+                        : Icons.person_outline_rounded,
+                    onUploaded: (url) => setState(() => _avatarUrl = url),
+                  ),
+                  if (_avatarUrl.trim().isNotEmpty)
+                    TextButton.icon(
+                      onPressed: () => MediaViewer.showProfilePhoto(
+                        context,
+                        url: _avatarUrl,
+                        displayName: _displayName.text.trim().isEmpty
+                            ? widget.profile.name
+                            : _displayName.text.trim(),
+                        isOwner: true,
+                      ),
+                      icon: const Icon(Icons.visibility_outlined, size: 17),
+                      label: const Text('Preview current photo'),
+                    ),
+                ],
               ),
             ),
             const SizedBox(height: AppSpacing.lg),

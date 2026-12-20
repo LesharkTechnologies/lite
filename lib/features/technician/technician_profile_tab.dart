@@ -11,13 +11,13 @@ import '../discovery/providers.dart';
 import '../../widgets/county_picker_sheet.dart';
 import '../../widgets/soft_surface.dart';
 import '../../widgets/system_state_view.dart';
-import '../profile/widgets/profile_completion_widgets.dart';
+import '../../widgets/media_viewer_sheet.dart';
 import 'data/technician_repository.dart';
 import 'providers.dart';
 import '../media/media_repository.dart';
 import '../profile/providers.dart';
+import '../profile/widgets/profile_edit_sheet.dart';
 import '../showcase/widgets/showcase_feed_view.dart';
-import '../social/providers.dart';
 
 class TechnicianProfileTab extends ConsumerWidget {
   const TechnicianProfileTab({super.key});
@@ -58,9 +58,8 @@ class TechnicianProfileTab extends ConsumerWidget {
                     Expanded(
                       child: Text(
                         'Your profile',
-                        style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
+                        style: Theme.of(context).textTheme.headlineMedium
+                            ?.copyWith(fontWeight: FontWeight.w800),
                       ),
                     ),
                     IconButton(
@@ -75,8 +74,6 @@ class TechnicianProfileTab extends ConsumerWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: AppSpacing.md),
-                const DynamicProfileCompletionCard(role: 'technician'),
                 const SizedBox(height: AppSpacing.lg),
                 _TechnicianIdentityCard(
                   profile: profile,
@@ -88,7 +85,9 @@ class TechnicianProfileTab extends ConsumerWidget {
                 _TechnicianDocumentsCard(profile: profile),
                 const SizedBox(height: AppSpacing.lg),
                 ShowcaseFeedView(
-                  userId: ref.watch(currentProfileProvider).asData?.value.userId ?? '',
+                  userId:
+                      ref.watch(currentProfileProvider).asData?.value.userId ??
+                      '',
                   title: 'Work Portfolio & Projects',
                   subtitle: 'Share real installations with customers to win more jobs',
                   canAddPost: true,
@@ -108,12 +107,6 @@ class TechnicianProfileTab extends ConsumerWidget {
                     subtitle: 'Chat directly with an Ispilo Agent',
                     onTap: () => context.push('/support/chat'),
                   ),
-                ),
-                const SizedBox(height: AppSpacing.lg),
-                OutlinedButton.icon(
-                  onPressed: () => _editProfile(context, ref, profile),
-                  icon: const Icon(Icons.edit_outlined),
-                  label: const Text('Edit work profile'),
                 ),
               ],
             ),
@@ -144,8 +137,6 @@ class TechnicianProfileTab extends ConsumerWidget {
       ref.invalidate(technicianDirectoryProvider);
     }
   }
-
-
 }
 
 class _PublicProfileShareCard extends ConsumerWidget {
@@ -166,34 +157,16 @@ class _PublicProfileShareCard extends ConsumerWidget {
           color: scheme.onSurfaceVariant,
         ),
         onTap: () async {
-          try {
-            final url = await ref
-                .read(socialRepositoryProvider)
-                .myPublicProfileUrl();
-            if (url.isNotEmpty) {
-              await Clipboard.setData(ClipboardData(text: url));
-            }
-            if (context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    url.isNotEmpty
-                        ? 'Copied public profile link: $url'
-                        : 'Public profile link unavailable.',
-                  ),
-                ),
-              );
-            }
-          } catch (_) {
-            if (context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text(
-                    'Could not fetch public profile link. Please try again.',
-                  ),
-                ),
-              );
-            }
+          final userId =
+              ref.read(currentProfileProvider).asData?.value.userId ?? '';
+          if (userId.isEmpty) return;
+          final url =
+              'https://ispilo.co.ke/technicians/${Uri.encodeComponent(userId)}';
+          await Clipboard.setData(ClipboardData(text: url));
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('Copied public profile link: $url')),
+            );
           }
         },
       ),
@@ -202,10 +175,7 @@ class _PublicProfileShareCard extends ConsumerWidget {
 }
 
 class _TechnicianIdentityCard extends ConsumerWidget {
-  const _TechnicianIdentityCard({
-    required this.profile,
-    required this.onEdit,
-  });
+  const _TechnicianIdentityCard({required this.profile, required this.onEdit});
 
   final TechnicianProfileData profile;
   final VoidCallback onEdit;
@@ -322,7 +292,9 @@ class _TechnicianIdentityCard extends ConsumerWidget {
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            verified ? 'Verified technician' : 'Field technician',
+                            verified
+                                ? 'Verified technician'
+                                : 'Field technician',
                             style: theme.textTheme.labelSmall?.copyWith(
                               fontWeight: FontWeight.w600,
                               color: scheme.onSurfaceVariant,
@@ -334,6 +306,17 @@ class _TechnicianIdentityCard extends ConsumerWidget {
                   ],
                 ),
               ),
+              if (profile.avatarUrl.trim().isNotEmpty)
+                IconButton(
+                  tooltip: 'View profile photo',
+                  onPressed: () => MediaViewer.showProfilePhoto(
+                    context,
+                    url: profile.avatarUrl,
+                    displayName: profile.publicName,
+                    isOwner: true,
+                  ),
+                  icon: const Icon(Icons.visibility_outlined, size: 19),
+                ),
               IconButton.outlined(
                 tooltip: 'Edit work profile',
                 onPressed: onEdit,
@@ -343,7 +326,9 @@ class _TechnicianIdentityCard extends ConsumerWidget {
           ),
           const SizedBox(height: AppSpacing.sm),
           Text(
-            'Tap avatar to upload or change profile photo',
+            profile.avatarUrl.trim().isEmpty
+                ? 'Tap avatar to add a profile photo'
+                : 'Use the eye to preview or tap the avatar to replace the photo',
             style: theme.textTheme.labelSmall?.copyWith(
               color: scheme.onSurfaceVariant,
             ),
@@ -374,103 +359,95 @@ class _TechnicianDocumentsCard extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: verified
-                        ? status.success.withValues(alpha: 0.12)
-                        : scheme.primaryContainer,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    verified
-                        ? Icons.verified_user_rounded
-                        : Icons.badge_outlined,
-                    color: verified ? status.success : scheme.onPrimaryContainer,
-                    size: 20,
-                  ),
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: verified
+                      ? status.success.withValues(alpha: 0.12)
+                      : scheme.primaryContainer,
+                  shape: BoxShape.circle,
                 ),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Verification documents',
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      Text(
-                        verified
-                            ? 'Identity verified & approved'
-                            : 'National ID, certificates & proof of work',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
+                child: Icon(
+                  verified ? Icons.verified_user_rounded : Icons.badge_outlined,
+                  color: verified ? status.success : scheme.onPrimaryContainer,
+                  size: 20,
                 ),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: verified
-                        ? status.success.withValues(alpha: 0.12)
-                        : scheme.errorContainer.withValues(alpha: 0.3),
-                    borderRadius: BorderRadius.circular(AppRadius.pill),
-                  ),
-                  child: Text(
-                    verified ? 'Verified' : 'Upload Needed',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      fontWeight: FontWeight.bold,
-                      color: verified ? status.success : scheme.error,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.md),
-            Text(
-              'Upload clear copies of your National ID, telecom certification, or business permit. Verified technicians receive up to 3x more installation requests.',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-                height: 1.4,
               ),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            Wrap(
-              spacing: AppSpacing.sm,
-              runSpacing: AppSpacing.sm,
-              children: [
-                FilledButton.tonalIcon(
-                  onPressed: () => context.push('/profile/identity'),
-                  icon: const Icon(Icons.upload_file_rounded, size: 18),
-                  label: Text(
-                    verified
-                        ? 'Update documents'
-                        : 'Upload National ID / Certs',
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Verification documents',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    Text(
+                      verified
+                          ? 'Identity verified & approved'
+                          : 'National ID, certificates & proof of work',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: verified
+                      ? status.success.withValues(alpha: 0.12)
+                      : scheme.errorContainer.withValues(alpha: 0.3),
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                ),
+                child: Text(
+                  verified ? 'Verified' : 'Upload Needed',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: verified ? status.success : scheme.error,
                   ),
                 ),
-                OutlinedButton.icon(
-                  onPressed: () => _uploadCertification(context, ref),
-                  icon: const Icon(Icons.add_a_photo_outlined, size: 18),
-                  label: const Text('Add certification doc'),
-                ),
-              ],
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.md),
+          Text(
+            'Upload clear copies of your National ID, telecom certification, or business permit. Verified technicians receive up to 3x more installation requests.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+              height: 1.4,
             ),
-          ],
-        ),
+          ),
+          const SizedBox(height: AppSpacing.md),
+          Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
+            children: [
+              FilledButton.tonalIcon(
+                onPressed: () => context.push('/profile/identity'),
+                icon: const Icon(Icons.upload_file_rounded, size: 18),
+                label: Text(
+                  verified ? 'Update documents' : 'Upload National ID / Certs',
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => _uploadCertification(context, ref),
+                icon: const Icon(Icons.add_a_photo_outlined, size: 18),
+                label: const Text('Add certification doc'),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
-  Future<void> _uploadCertification(
-    BuildContext context,
-    WidgetRef ref,
-  ) async {
+  Future<void> _uploadCertification(BuildContext context, WidgetRef ref) async {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -591,38 +568,98 @@ class _AvailabilityCard extends ConsumerWidget {
   }
 }
 
-class _TechnicianAccountCard extends StatelessWidget {
+class _TechnicianAccountCard extends ConsumerWidget {
   const _TechnicianAccountCard({required this.profile});
 
   final TechnicianProfileData profile;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
     final theme = Theme.of(context);
+    final account = ref.watch(currentProfileProvider).asData?.value;
+    final phone = account == null
+        ? profile.maskedPhone
+        : (account.phone.isNotEmpty ? account.phone : account.maskedPhone);
+    final email = account?.email.isNotEmpty == true
+        ? account!.email
+        : profile.maskedEmail;
+    final location = account == null
+        ? ''
+        : [
+            if (account.town.isNotEmpty) account.town,
+            if (account.county.isNotEmpty) account.county,
+          ].join(', ');
     return RaisedPanel(
       padding: const EdgeInsets.all(AppSpacing.lg),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Personal account', style: theme.textTheme.titleSmall),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Personal account',
+                  style: theme.textTheme.titleSmall,
+                ),
+              ),
+              IconButton(
+                tooltip: 'Edit account details',
+                onPressed: () {
+                  final account = ref
+                      .read(currentProfileProvider)
+                      .asData
+                      ?.value;
+                  if (account != null) ProfileEditSheet.show(context, account);
+                },
+                icon: const Icon(Icons.edit_outlined, size: 18),
+              ),
+            ],
+          ),
           const SizedBox(height: AppSpacing.md),
-          if (profile.maskedPhone.isNotEmpty)
+          if (account?.username.isNotEmpty == true)
+            _ContactDetail(
+              icon: Icons.alternate_email_rounded,
+              label: 'Username',
+              value: account!.username,
+            ),
+          if (phone.isNotEmpty) ...[
+            if (account?.username.isNotEmpty == true)
+              const SizedBox(height: AppSpacing.sm),
             _ContactDetail(
               icon: Icons.phone_outlined,
               label: 'Phone',
-              value: profile.maskedPhone,
+              value: phone,
             ),
-          if (profile.maskedEmail.isNotEmpty) ...[
-            if (profile.maskedPhone.isNotEmpty)
-              const SizedBox(height: AppSpacing.sm),
+          ],
+          if (email.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.sm),
             _ContactDetail(
               icon: Icons.mail_outline_rounded,
               label: 'Email',
-              value: profile.maskedEmail,
+              value: email,
             ),
           ],
-          if (profile.maskedPhone.isEmpty && profile.maskedEmail.isEmpty)
+          if (location.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.sm),
+            _ContactDetail(
+              icon: Icons.location_on_outlined,
+              label: 'Location',
+              value: location,
+            ),
+          ],
+          if (account?.description.isNotEmpty == true) ...[
+            const SizedBox(height: AppSpacing.sm),
+            _ContactDetail(
+              icon: Icons.notes_rounded,
+              label: 'Bio',
+              value: account!.description,
+            ),
+          ],
+          if ((account?.username.isEmpty ?? true) &&
+              phone.isEmpty &&
+              email.isEmpty &&
+              location.isEmpty)
             Text(
               'No contact details are available on this account.',
               style: theme.textTheme.bodySmall?.copyWith(
@@ -874,6 +911,7 @@ class _EditTechnicianProfileSheetState
       child: Form(
         key: _formKey,
         child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
@@ -915,7 +953,7 @@ class _EditTechnicianProfileSheetState
                       ),
                       validator: AppValidators.money,
                       decoration: const InputDecoration(
-                        labelText: 'Hourly rate',
+                        labelText: 'Rate per day job',
                         prefixText: 'KES ',
                       ),
                     ),

@@ -2,7 +2,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/app_providers.dart';
 import '../../core/cache/video_file_controller.dart';
+import '../../core/security/input_validators.dart';
 import '../../theme/app_tokens.dart';
 import '../../widgets/soft_surface.dart';
 import '../media/media_repository.dart';
@@ -790,21 +792,48 @@ class _AnalyticsStaffTabState extends ConsumerState<_AnalyticsStaffTab> {
   }
 
   Future<void> _invite() async {
-    final uid = _inviteIdCtrl.text.trim();
-    if (uid.length < 10) return;
+    final raw = _inviteIdCtrl.text.trim();
+    if (raw.isEmpty) return;
+    final messenger = ScaffoldMessenger.of(context);
     try {
+      String uid = raw;
+      final isUuid = RegExp(
+        r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+      ).hasMatch(raw);
+      if (!isUuid) {
+        final normalizedPhone = AppValidators.normalizeKenyanPhone(raw);
+        final res = await ref.read(safeDioProvider).get<Object?>(
+          '/users/lookup',
+          queryParameters: normalizedPhone != null
+              ? {'phone': normalizedPhone}
+              : {'username': raw},
+        );
+        final body = res.data;
+        final data = body is Map ? body['data'] : null;
+        final resolvedId = data is Map ? (data['user_id'] ?? '').toString() : '';
+        if (resolvedId.isEmpty) {
+          messenger.showSnackBar(
+            const SnackBar(
+              content: Text('No active ISPilo account found for that phone number or username.'),
+            ),
+          );
+          return;
+        }
+        uid = resolvedId;
+      }
       await ref.read(mallRepositoryProvider).inviteShopMember(
             shopId: widget.shop.id,
             identityUserId: uid,
             memberRole: _inviteRole,
           );
       _inviteIdCtrl.clear();
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Staff member invited successfully.')),
+      );
       await _load();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Invite failed: $e')));
+        messenger.showSnackBar(SnackBar(content: Text('Invite failed: $e')));
       }
     }
   }
@@ -865,8 +894,10 @@ class _AnalyticsStaffTabState extends ConsumerState<_AnalyticsStaffTab> {
               children: [
                 TextField(
                   controller: _inviteIdCtrl,
+                  keyboardType: TextInputType.text,
                   decoration: const InputDecoration(
-                    labelText: 'Staff User UUID',
+                    labelText: 'Staff Phone Number or Username',
+                    hintText: 'e.g. 0712345678 or jkamau',
                   ),
                 ),
                 const SizedBox(height: AppSpacing.sm),

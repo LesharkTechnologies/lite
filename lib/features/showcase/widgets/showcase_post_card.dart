@@ -209,8 +209,12 @@ class _ShowcasePostCardState extends ConsumerState<ShowcasePostCard> {
                   backgroundColor: scheme.primaryContainer,
                   child: widget.post.authorAvatar.isEmpty
                       ? Text(
-                          widget.post.authorName.isNotEmpty
-                              ? widget.post.authorName[0].toUpperCase()
+                          widget.post.displayHandle
+                                  .replaceFirst('@', '')
+                                  .isNotEmpty
+                              ? widget.post.displayHandle
+                                    .replaceFirst('@', '')[0]
+                                    .toUpperCase()
                               : 'P',
                           style: TextStyle(
                             color: scheme.onPrimaryContainer,
@@ -221,8 +225,12 @@ class _ShowcasePostCardState extends ConsumerState<ShowcasePostCard> {
                           url: widget.post.authorAvatar,
                           radius: 20,
                           fallback: Text(
-                            widget.post.authorName.isNotEmpty
-                                ? widget.post.authorName[0].toUpperCase()
+                            widget.post.displayHandle
+                                    .replaceFirst('@', '')
+                                    .isNotEmpty
+                                ? widget.post.displayHandle
+                                      .replaceFirst('@', '')[0]
+                                      .toUpperCase()
                                 : 'P',
                           ),
                         ),
@@ -236,7 +244,7 @@ class _ShowcasePostCardState extends ConsumerState<ShowcasePostCard> {
                         children: [
                           Flexible(
                             child: Text(
-                              widget.post.authorName,
+                              widget.post.displayHandle,
                               style: theme.textTheme.titleSmall?.copyWith(
                                 fontWeight: FontWeight.bold,
                               ),
@@ -703,8 +711,10 @@ class _CommentTile extends StatelessWidget {
           backgroundColor: scheme.primaryContainer,
           child: comment.authorAvatar.isEmpty
               ? Text(
-                  comment.authorName.isNotEmpty
-                      ? comment.authorName[0].toUpperCase()
+                  comment.displayHandle.replaceFirst('@', '').isNotEmpty
+                      ? comment.displayHandle
+                            .replaceFirst('@', '')[0]
+                            .toUpperCase()
                       : 'U',
                   style: TextStyle(
                     fontSize: 10,
@@ -736,7 +746,7 @@ class _CommentTile extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      comment.authorName,
+                      comment.displayHandle,
                       style: theme.textTheme.labelMedium?.copyWith(
                         fontWeight: FontWeight.bold,
                       ),

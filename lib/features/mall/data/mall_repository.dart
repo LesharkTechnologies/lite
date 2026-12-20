@@ -68,7 +68,7 @@ class MallRepository {
     final results = await Future.wait<Response<dynamic>>([
       _dio.get<dynamic>('/categories'),
       _dio.get<dynamic>('/shops', queryParameters: {...locParams, 'limit': 20}),
-      // Random products from random sellers (Jumia Just-for-You grid)
+      // Random products from random sellers (Just-for-You grid)
       _dio.get<dynamic>(
         '/listings',
         queryParameters: {
@@ -233,6 +233,16 @@ class MallRepository {
   Future<void> recordListingClick(String listingId) async {
     try {
       await _dio.post<dynamic>('/listings/$listingId/click');
+    } catch (_) {}
+  }
+
+  /// Records a sponsored ad click (best-effort, non-blocking).
+  Future<void> recordSponsorshipClick(String sponsorshipId) async {
+    if (sponsorshipId.trim().isEmpty) return;
+    try {
+      await _dio.post<dynamic>(
+        '/sponsored/${Uri.encodeComponent(sponsorshipId)}/click',
+      );
     } catch (_) {}
   }
 
@@ -630,6 +640,7 @@ class MallRepository {
     required String slot, // home_hero | flash_deals | category_top | search_boost
     required String headline,
     required int bidMinor,
+    String targetUrl = '',
     int durationDays = 7,
     String provider = 'mpesa',
     String phone = '',
@@ -642,6 +653,7 @@ class MallRepository {
         'target_id': targetId,
         'slot': slot,
         'headline': headline.trim(),
+        if (targetUrl.trim().isNotEmpty) 'target_url': targetUrl.trim(),
         'bid_minor': bidMinor,
         'duration_days': durationDays,
         'provider': provider,

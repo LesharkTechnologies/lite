@@ -5,11 +5,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/preferences/app_preferences.dart' as preferences;
 import '../../core/utils/live_refresh_timer.dart';
 import '../../theme/app_tokens.dart';
 import '../../widgets/app_back_button.dart';
 import '../../widgets/soft_surface.dart';
 import '../profile/providers.dart';
+import '../technician/providers.dart' as technician_state;
 import 'data/operations_repository.dart';
 
 class TechnicianOperationsScreen extends ConsumerStatefulWidget {
@@ -207,7 +209,9 @@ class _TechnicianOperationsScreenState
       ]);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Weekly availability saved to database.')),
+          const SnackBar(
+            content: Text('Weekly availability saved to database.'),
+          ),
         );
       }
       _hydratedFromServer = false;
@@ -219,7 +223,9 @@ class _TechnicianOperationsScreenState
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(_errorMessage(error, 'Could not save schedule. Try again.')),
+            content: Text(
+              _errorMessage(error, 'Could not save schedule. Try again.'),
+            ),
           ),
         );
       }
@@ -245,9 +251,8 @@ class _TechnicianOperationsScreenState
         if (!_addedExceptions.contains(iso)) _addedExceptions.add(iso);
         _selectedExceptionDate = null;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Day off added for $iso.')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Day off added for $iso.')));
       ref.invalidate(myAvailabilityScheduleProvider);
       if (userId.isNotEmpty) {
         ref.invalidate(technicianAvailabilityProvider(userId));
@@ -255,7 +260,9 @@ class _TechnicianOperationsScreenState
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_errorMessage(error, 'Could not add day off.'))),
+          SnackBar(
+            content: Text(_errorMessage(error, 'Could not add day off.')),
+          ),
         );
       }
     } finally {
@@ -271,9 +278,8 @@ class _TechnicianOperationsScreenState
           .deleteAvailabilityException(iso);
       if (!mounted) return;
       setState(() => _addedExceptions.remove(iso));
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Day off removed for $iso.')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Day off removed for $iso.')));
       ref.invalidate(myAvailabilityScheduleProvider);
       if (userId.isNotEmpty) {
         ref.invalidate(technicianAvailabilityProvider(userId));
@@ -281,7 +287,9 @@ class _TechnicianOperationsScreenState
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_errorMessage(error, 'Could not remove day off.'))),
+          SnackBar(
+            content: Text(_errorMessage(error, 'Could not remove day off.')),
+          ),
         );
       }
     } finally {
@@ -365,7 +373,9 @@ class _TechnicianOperationsScreenState
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_errorMessage(error, 'Could not create boost.'))),
+          SnackBar(
+            content: Text(_errorMessage(error, 'Could not create boost.')),
+          ),
         );
       }
     }
@@ -414,6 +424,8 @@ class _TechnicianOperationsScreenState
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.all(AppSpacing.lg),
                   children: [
+                    const _AvailabilityStatusControl(),
+                    const SizedBox(height: AppSpacing.md),
                     Container(
                       padding: const EdgeInsets.all(AppSpacing.md),
                       decoration: SoftSurface.cardDecoration(
@@ -440,13 +452,12 @@ class _TechnicianOperationsScreenState
                               ),
                               IconButton(
                                 tooltip: 'Refresh slots',
-                                onPressed: slotsAsync.isLoading || userId.isEmpty
+                                onPressed:
+                                    slotsAsync.isLoading || userId.isEmpty
                                     ? null
                                     : () => ref.invalidate(
-                                          technicianAvailabilityProvider(
-                                            userId,
-                                          ),
-                                        ),
+                                        technicianAvailabilityProvider(userId),
+                                      ),
                                 icon: const Icon(Icons.refresh_rounded),
                               ),
                             ],
@@ -718,30 +729,28 @@ class _TechnicianOperationsScreenState
                                                     .trim(),
                                               );
                                           if (context.mounted) {
-                                            ScaffoldMessenger.of(
-                                              context,
-                                            ).showSnackBar(
-                                              const SnackBar(
-                                                content: Text(
-                                                  'Application submitted.',
-                                                ),
-                                              ),
-                                            );
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(
+                                                  const SnackBar(
+                                                    content: Text(
+                                                      'Application submitted.',
+                                                    ),
+                                                  ),
+                                                );
                                           }
                                         } catch (error) {
                                           if (context.mounted) {
-                                            ScaffoldMessenger.of(
-                                              context,
-                                            ).showSnackBar(
-                                              SnackBar(
-                                                content: Text(
-                                                  _errorMessage(
-                                                    error,
-                                                    'Could not submit application.',
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(
+                                                      _errorMessage(
+                                                        error,
+                                                        'Could not submit application.',
+                                                      ),
+                                                    ),
                                                   ),
-                                                ),
-                                              ),
-                                            );
+                                                );
                                           }
                                         } finally {
                                           if (mounted) {
@@ -776,30 +785,28 @@ class _TechnicianOperationsScreenState
                                               )
                                               .withdrawVacancy(id);
                                           if (context.mounted) {
-                                            ScaffoldMessenger.of(
-                                              context,
-                                            ).showSnackBar(
-                                              const SnackBar(
-                                                content: Text(
-                                                  'Application withdrawn.',
-                                                ),
-                                              ),
-                                            );
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(
+                                                  const SnackBar(
+                                                    content: Text(
+                                                      'Application withdrawn.',
+                                                    ),
+                                                  ),
+                                                );
                                           }
                                         } catch (error) {
                                           if (context.mounted) {
-                                            ScaffoldMessenger.of(
-                                              context,
-                                            ).showSnackBar(
-                                              SnackBar(
-                                                content: Text(
-                                                  _errorMessage(
-                                                    error,
-                                                    'Could not withdraw application.',
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(
+                                                      _errorMessage(
+                                                        error,
+                                                        'Could not withdraw application.',
+                                                      ),
+                                                    ),
                                                   ),
-                                                ),
-                                              ),
-                                            );
+                                                );
                                           }
                                         } finally {
                                           if (mounted) {
@@ -919,5 +926,71 @@ class _TechnicianOperationsScreenState
       return DateFormat('EEE d MMM · h:mm a').format(dt);
     }
     return rawStart.isEmpty ? 'Open slot' : rawStart;
+  }
+}
+
+class _AvailabilityStatusControl extends ConsumerWidget {
+  const _AvailabilityStatusControl();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final current = ref.watch(technician_state.technicianAvailabilityProvider);
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: SoftSurface.cardDecoration(context, radius: AppRadius.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Taking new work',
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            current.subtitle,
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: scheme.onSurfaceVariant),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<preferences.TechnicianAvailabilityStatus>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(
+                  value: preferences.TechnicianAvailabilityStatus.available,
+                  label: Text('Available'),
+                ),
+                ButtonSegment(
+                  value: preferences.TechnicianAvailabilityStatus.busy,
+                  label: Text('Busy'),
+                ),
+                ButtonSegment(
+                  value: preferences.TechnicianAvailabilityStatus.offDuty,
+                  label: Text('Off-duty'),
+                ),
+              ],
+              selected: {current},
+              onSelectionChanged: (selection) async {
+                final ok = await ref
+                    .read(
+                      technician_state.technicianAvailabilityProvider.notifier,
+                    )
+                    .setStatus(selection.first);
+                if (!ok && context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Could not update availability status.'),
+                    ),
+                  );
+                }
+              },
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }

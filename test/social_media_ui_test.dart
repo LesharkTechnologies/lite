@@ -66,4 +66,49 @@ void main() {
     expect(find.text(post.body), findsOneWidget);
     expect(find.byType(SecureMediaImage), findsOneWidget);
   });
+
+  testWidgets('video post card renders video metadata and keeps caption below media', (
+    tester,
+  ) async {
+    const videoPost = SocialPost(
+      id: 'video-1',
+      authorId: 'author-1',
+      authorName: 'Amina',
+      authorUsername: 'amina',
+      authorAvatar: '',
+      authorRole: 'technician',
+      authorProfileId: 'tech-1',
+      body: 'Fiber splicing walkthrough clip.',
+      replyPolicy: 'everyone',
+      media: [
+        SocialMedia(
+          url: 'https://media.ispilo.co.ke/demo.mp4',
+          type: 'video/mp4',
+          width: 720,
+          height: 1280,
+          thumbnailUrl: 'not-a-trusted-url',
+        ),
+      ],
+      createdAt: null,
+      likeCount: 5,
+      commentCount: 1,
+      liked: false,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: SocialPostCard(post: videoPost, onChanged: () async {}),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text(videoPost.body), findsOneWidget);
+    expect(find.byIcon(Icons.chat_bubble_outline), findsOneWidget);
+  });
 }

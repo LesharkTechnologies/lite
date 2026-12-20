@@ -96,6 +96,7 @@ class DiscoveryRepository {
             .where((card) {
               return <String>[
                 card.name,
+                card.username,
                 card.county,
                 card.subCounty,
                 card.town,
@@ -135,6 +136,7 @@ class DiscoveryRepository {
   Map<String, Object?> _toJson(IspCard card) => {
     'id': card.id,
     'display_name': card.name,
+    'username': card.username,
     'icon_url': card.imageUrl,
     'rating': card.rating,
     'review_count': card.reviewCount,

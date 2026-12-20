@@ -20,6 +20,7 @@ import '../../widgets/entity_card.dart';
 import '../../widgets/skeletons.dart';
 import '../../widgets/soft_surface.dart';
 import '../auth/providers.dart';
+import '../market_summary/widgets/platform_stats_strip.dart';
 import 'data/isp_card.dart';
 import 'data/job_card.dart';
 import 'data/technician_card.dart';
@@ -175,6 +176,10 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
                 padding: EdgeInsets.fromLTRB(horizontal, 16, horizontal, 140),
                 sliver: SliverList.list(
                   children: [
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: PlatformStatsStrip(county: county),
+                    ),
                     if (!widget.showAppBar) ...[
                       Row(
                         children: [

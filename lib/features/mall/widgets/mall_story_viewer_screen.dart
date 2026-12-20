@@ -7,6 +7,7 @@ import '../../../app/app_providers.dart';
 import '../../../core/cache/media_local_store.dart';
 import '../../../core/network/media_url_policy.dart';
 import '../../../theme/app_tokens.dart';
+import '../../../widgets/ispilo_share_sheet.dart';
 import '../../media/widgets/secure_media_image.dart';
 import '../data/mall_models.dart';
 import '../data/mall_story_progress_store.dart';
@@ -63,10 +64,8 @@ class _MallStoryViewerScreenState extends ConsumerState<MallStoryViewerScreen>
     final maxIdx = _stories.isEmpty ? 0 : _stories.length - 1;
     _currentIndex = widget.initialIndex.clamp(0, maxIdx);
     _pageController = PageController(initialPage: _currentIndex);
-    _progress = AnimationController(
-      vsync: this,
-      duration: widget.imageDuration,
-    )..addStatusListener(_handleProgressStatus);
+    _progress = AnimationController(vsync: this, duration: widget.imageDuration)
+      ..addStatusListener(_handleProgressStatus);
 
     if (_stories.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -117,10 +116,9 @@ class _MallStoryViewerScreenState extends ConsumerState<MallStoryViewerScreen>
     if (_loadingMoreStories || !_hasMoreStories) return;
     _loadingMoreStories = true;
     try {
-      final fetched = await ref.read(mallRepositoryProvider).fetchActiveStories(
-            limit: 24,
-            offset: _stories.length,
-          );
+      final fetched = await ref
+          .read(mallRepositoryProvider)
+          .fetchActiveStories(limit: 24, offset: _stories.length);
       if (!mounted) return;
       if (fetched.isEmpty) {
         _hasMoreStories = false;
@@ -150,7 +148,8 @@ class _MallStoryViewerScreenState extends ConsumerState<MallStoryViewerScreen>
 
   void _onVideoReady(int storyIndex, Duration actualDuration) {
     if (!mounted || storyIndex != _currentIndex) return;
-    final capped = actualDuration > Duration.zero &&
+    final capped =
+        actualDuration > Duration.zero &&
             actualDuration < widget.maxVideoDuration
         ? actualDuration
         : widget.maxVideoDuration;
@@ -186,8 +185,8 @@ class _MallStoryViewerScreenState extends ConsumerState<MallStoryViewerScreen>
             final uri = parsed.access == MediaAccess.protected
                 ? (await tickets.resolveDetailed(parsed.original)).uri
                 : (parsed.access == MediaAccess.publicMedia
-                    ? MediaUrlPolicy.deliveryUri(parsed.objectKey!)
-                    : parsed.original);
+                      ? MediaUrlPolicy.deliveryUri(parsed.objectKey!)
+                      : parsed.original);
             await MediaLocalStore.instance.downloadToFile(
               rawUrl,
               uri,
@@ -199,7 +198,9 @@ class _MallStoryViewerScreenState extends ConsumerState<MallStoryViewerScreen>
         }());
       } else if (parsed.access == MediaAccess.protected) {
         unawaited(
-          tickets.fetchImage(parsed.original).then<void>((_) {}, onError: (_) {}),
+          tickets
+              .fetchImage(parsed.original)
+              .then<void>((_) {}, onError: (_) {}),
         );
       } else {
         final uri = parsed.access == MediaAccess.publicMedia
@@ -207,8 +208,10 @@ class _MallStoryViewerScreenState extends ConsumerState<MallStoryViewerScreen>
             : parsed.original;
         if (mounted) {
           unawaited(
-            precacheImage(NetworkImage(uri.toString()), context)
-                .catchError((_) {}),
+            precacheImage(
+              NetworkImage(uri.toString()),
+              context,
+            ).catchError((_) {}),
           );
         }
       }
@@ -285,6 +288,14 @@ class _MallStoryViewerScreenState extends ConsumerState<MallStoryViewerScreen>
     if (cb != null) cb(listing);
   }
 
+  String _formatStoryAge(DateTime publishedAt) {
+    final diff = DateTime.now().difference(publishedAt.toLocal());
+    if (diff.inSeconds < 60) return 'Just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
+    return '${diff.inDays}d ago';
+  }
+
   void _openShopStorefront(MallStory story) {
     _progress.stop();
     final nav = Navigator.of(context);
@@ -325,12 +336,13 @@ class _MallStoryViewerScreenState extends ConsumerState<MallStoryViewerScreen>
     final nextLabel = nextStory == null
         ? ''
         : (nextStory.listingTitle.isNotEmpty
-            ? nextStory.listingTitle
-            : (nextStory.shopName.isNotEmpty ? nextStory.shopName : 'Story'));
+              ? nextStory.listingTitle
+              : (nextStory.shopName.isNotEmpty ? nextStory.shopName : 'Story'));
 
-    // Group progress segments for the active shop so the bar feels crisp and WhatsApp-like.
-    final activeShopKey =
-        story.shopId.isNotEmpty ? story.shopId : story.shopName;
+    // Group progress segments for the active shop into one clear timeline.
+    final activeShopKey = story.shopId.isNotEmpty
+        ? story.shopId
+        : story.shopName;
     final shopIndices = <int>[];
     for (var i = 0; i < _stories.length; i++) {
       final s = _stories[i];
@@ -491,17 +503,34 @@ class _MallStoryViewerScreenState extends ConsumerState<MallStoryViewerScreen>
                           crossAxisAlignment: CrossAxisAlignment.start,
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(
-                              story.shopName.isNotEmpty
-                                  ? story.shopName
-                                  : 'Shop Story',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 15,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    story.shopName.isNotEmpty
+                                        ? story.shopName
+                                        : 'Shop Story',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 15,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                if (story.publishedAt != null) ...[
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    _formatStoryAge(story.publishedAt!),
+                                    style: const TextStyle(
+                                      color: Colors.white70,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w400,
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
                             if (story.listingTitle.isNotEmpty)
                               Text(
@@ -528,6 +557,33 @@ class _MallStoryViewerScreenState extends ConsumerState<MallStoryViewerScreen>
                           ),
                           tooltip: _muted ? 'Unmute' : 'Mute',
                         ),
+                      IconButton(
+                        onPressed: () {
+                          _pause();
+                          final slug = story.shopSlug.isNotEmpty
+                              ? story.shopSlug
+                              : story.shopId;
+                          IspiloShareSheet.show(
+                            context,
+                            category: 'PRODUCT STORY',
+                            title: story.shopName.isNotEmpty
+                                ? story.shopName
+                                : 'ISPilo Mall Story',
+                            subtitle: story.listingTitle.isNotEmpty
+                                ? story.listingTitle
+                                : story.caption,
+                            url:
+                                'https://mall.ispilo.co.ke/shops/${Uri.encodeComponent(slug)}',
+                            badge: 'ISPilo Mall',
+                          ).whenComplete(_resume);
+                        },
+                        icon: const Icon(
+                          Icons.share_outlined,
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                        tooltip: 'Share story',
+                      ),
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 8,
@@ -538,9 +594,7 @@ class _MallStoryViewerScreenState extends ConsumerState<MallStoryViewerScreen>
                           borderRadius: BorderRadius.circular(AppRadius.pill),
                         ),
                         child: Text(
-                          _paused
-                              ? 'Paused'
-                              : (story.isVideo ? 'VIDEO' : '5s'),
+                          _paused ? 'Paused' : (story.isVideo ? 'VIDEO' : '5s'),
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 11,
@@ -588,6 +642,52 @@ class _MallStoryViewerScreenState extends ConsumerState<MallStoryViewerScreen>
                         ),
                         const SizedBox(height: AppSpacing.sm),
                       ],
+                      // Quick reaction & reply bar
+                      Row(
+                        children: [
+                          for (final emoji in const ['❤️', '🔥', '👍', '💰'])
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(999),
+                                onTap: () {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      duration: const Duration(milliseconds: 900),
+                                      content: Text('Reacted $emoji to ${story.shopName}'),
+                                    ),
+                                  );
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.16),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    emoji,
+                                    style: const TextStyle(fontSize: 15),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          const Spacer(),
+                          TextButton.icon(
+                            style: TextButton.styleFrom(
+                              foregroundColor: Colors.white,
+                              backgroundColor: Colors.white.withValues(alpha: 0.16),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: () => _openShopStorefront(story),
+                            icon: const Icon(Icons.chat_bubble_outline, size: 15),
+                            label: const Text('Reply'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
                       if (nextStory != null) ...[
                         Row(
                           children: [
@@ -733,4 +833,3 @@ class _StoryMediaCanvas extends StatelessWidget {
     );
   }
 }
-

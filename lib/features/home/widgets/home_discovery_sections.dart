@@ -14,6 +14,8 @@ import '../../mall/providers.dart';
 import '../../mall/widgets/mall_inline_ad_card.dart';
 import '../../media/widgets/secure_media_image.dart';
 import '../../social/providers.dart';
+import '../../social/data/social_repository.dart';
+import '../../social/social_feed_screen.dart';
 import 'home_feed.dart';
 import 'home_kit.dart';
 
@@ -27,8 +29,9 @@ class HomeRefreshSeedNotifier extends Notifier<int> {
   void bump() => state = DateTime.now().microsecondsSinceEpoch;
 }
 
-final homeRefreshSeedProvider =
-    NotifierProvider<HomeRefreshSeedNotifier, int>(HomeRefreshSeedNotifier.new);
+final homeRefreshSeedProvider = NotifierProvider<HomeRefreshSeedNotifier, int>(
+  HomeRefreshSeedNotifier.new,
+);
 
 /// Deterministic shuffle seeded by refresh cycle so pull-to-refresh presents
 /// fresh ordering on every home page (except ISP Briefings).
@@ -59,7 +62,9 @@ class HomeStackQuestion {
 final homeStackQuestionsProvider =
     FutureProvider.autoDispose<List<HomeStackQuestion>>((ref) async {
       try {
-        final res = await ref.watch(safeDioProvider).get<Object?>(
+        final res = await ref
+            .watch(safeDioProvider)
+            .get<Object?>(
               '/stack/questions',
               queryParameters: const {'limit': 20},
             );
@@ -98,7 +103,9 @@ final homeStackQuestionsProvider =
 
 /// Shared prominent Universal Search bar shown on every workspace homepage.
 class HomeUniversalSearchBar extends ConsumerWidget {
-  const HomeUniversalSearchBar({super.key});
+  const HomeUniversalSearchBar({super.key, this.compact = false});
+
+  final bool compact;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -119,7 +126,7 @@ class HomeUniversalSearchBar extends ConsumerWidget {
           borderRadius: BorderRadius.circular(AppRadius.lg),
           borderSide: BorderSide(color: scheme.outlineVariant),
         ),
-        contentPadding: const EdgeInsets.symmetric(vertical: 11),
+        contentPadding: EdgeInsets.symmetric(vertical: compact ? 7 : 11),
       ),
     );
   }
@@ -149,10 +156,8 @@ class HomeSponsoredStrip extends ConsumerWidget {
           scrollDirection: Axis.horizontal,
           itemCount: items.length.clamp(0, 6),
           separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.sm),
-          itemBuilder: (context, index) => SizedBox(
-            width: 300,
-            child: MallInlineAdCard(ad: items[index]),
-          ),
+          itemBuilder: (context, index) =>
+              SizedBox(width: 300, child: MallInlineAdCard(ad: items[index])),
         ),
       ),
     );
@@ -202,10 +207,7 @@ class HomeMallProductsRail extends ConsumerWidget {
 }
 
 class _HomeMallProductCard extends StatelessWidget {
-  const _HomeMallProductCard({
-    required this.listing,
-    required this.onTap,
-  });
+  const _HomeMallProductCard({required this.listing, required this.onTap});
 
   final MallListingSummary listing;
   final VoidCallback onTap;
@@ -295,6 +297,7 @@ class _MixedCommunityItem {
     required this.subtitle,
     required this.route,
     required this.badge,
+    this.socialPost,
   });
 
   final bool isSocial;
@@ -302,6 +305,7 @@ class _MixedCommunityItem {
   final String subtitle;
   final String route;
   final String badge;
+  final SocialPost? socialPost;
 }
 
 /// Bottom mixed feed: 5 random Social posts + 5 random Stack questions shuffled
@@ -335,6 +339,7 @@ class HomeCommunityMixSection extends ConsumerWidget {
               : 'ISPilo Social member',
           badge: 'Social',
           route: '/social/posts/${Uri.encodeComponent(p.id)}',
+          socialPost: p,
         ),
       for (final q in stackQuestions)
         _MixedCommunityItem(
@@ -361,49 +366,57 @@ class HomeCommunityMixSection extends ConsumerWidget {
           ),
           const SizedBox(height: AppSpacing.sm),
           for (final item in mixed) ...[
-            RaisedPanel(
-              padding: EdgeInsets.zero,
-              child: ListTile(
-                leading: CircleAvatar(
-                  backgroundColor: item.isSocial
-                      ? scheme.secondaryContainer
-                      : scheme.primaryContainer,
-                  child: Icon(
-                    item.isSocial
-                        ? Icons.dynamic_feed_outlined
-                        : Icons.forum_outlined,
-                    size: 19,
-                    color: item.isSocial
-                        ? scheme.onSecondaryContainer
-                        : scheme.onPrimaryContainer,
+            if (item.socialPost != null)
+              SocialPostCard(
+                post: item.socialPost!,
+                onChanged: () async {
+                  ref.invalidate(socialFeedProvider('for_you'));
+                },
+              )
+            else
+              RaisedPanel(
+                padding: EdgeInsets.zero,
+                child: ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: item.isSocial
+                        ? scheme.secondaryContainer
+                        : scheme.primaryContainer,
+                    child: Icon(
+                      item.isSocial
+                          ? Icons.dynamic_feed_outlined
+                          : Icons.forum_outlined,
+                      size: 19,
+                      color: item.isSocial
+                          ? scheme.onSecondaryContainer
+                          : scheme.onPrimaryContainer,
+                    ),
                   ),
-                ),
-                title: Text(
-                  item.title.isNotEmpty ? item.title : item.badge,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
+                  title: Text(
+                    item.title.isNotEmpty ? item.title : item.badge,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                ),
-                subtitle: Text(
-                  item.subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
+                  subtitle: Text(
+                    item.subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
-                ),
-                trailing: Chip(
-                  label: Text(
-                    item.badge,
-                    style: const TextStyle(fontSize: 10.5),
+                  trailing: Chip(
+                    label: Text(
+                      item.badge,
+                      style: const TextStyle(fontSize: 10.5),
+                    ),
+                    visualDensity: VisualDensity.compact,
                   ),
-                  visualDensity: VisualDensity.compact,
+                  onTap: () => context.push(item.route),
                 ),
-                onTap: () => context.push(item.route),
               ),
-            ),
             const SizedBox(height: AppSpacing.sm),
           ],
         ],

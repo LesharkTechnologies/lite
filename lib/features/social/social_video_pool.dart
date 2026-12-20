@@ -10,7 +10,8 @@ import '../../core/network/media_ticket_manager.dart';
 import '../../core/network/media_url_policy.dart';
 
 const _kSavedPositionsKey = 'ispilo_video_positions_v1';
-const _kMaxPooledControllers = 3;
+const _kUserMutedKey = 'ispilo_video_user_muted_v1';
+const _kMaxPooledControllers = 7;
 
 class _PooledVideo {
   const _PooledVideo(this.controller, this.expiresAt);
@@ -30,6 +31,8 @@ class SocialVideoPool {
   final Map<String, VoidCallback> _listeners = {};
   List<String> _orderedFeedUrls = const [];
   bool _legacyPositionsRemoved = false;
+  bool _userMuted = false;
+  bool _mutedLoaded = false;
   int _sessionEpoch = 0;
 
   void setFeedOrder(List<String> urls) {
@@ -46,12 +49,31 @@ class SocialVideoPool {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_kSavedPositionsKey);
+      if (!_mutedLoaded) {
+        _mutedLoaded = true;
+        _userMuted = prefs.getBool(_kUserMutedKey) ?? false;
+      }
     } on Object {
       // Private playback history remains memory-only even if cleanup fails.
     }
   }
 
   Duration savedPosition(String url) => _positions[url] ?? Duration.zero;
+
+  /// Persistent sound preference shared by feed and profile videos. Videos
+  /// start with sound until the viewer explicitly mutes one.
+  bool get userMuted => _userMuted;
+
+  void setUserMuted(bool muted) {
+    _userMuted = muted;
+    _mutedLoaded = true;
+    unawaited(
+      SharedPreferences.getInstance().then(
+        (prefs) => prefs.setBool(_kUserMutedKey, muted),
+        onError: (_) {},
+      ),
+    );
+  }
 
   Future<VideoPlayerController> acquire(
     Uri originalUri,
@@ -223,14 +245,19 @@ class SocialVideoPool {
     String currentUrl,
     MediaTicketManager tickets,
   ) {
-    if (_pool.length + _inFlight.length >= _kMaxPooledControllers) return;
     final index = orderedFeedUrls.indexOf(currentUrl);
     if (index < 0 || index + 1 >= orderedFeedUrls.length) return;
-    final nextUrl = orderedFeedUrls[index + 1];
-    if (_pool.containsKey(nextUrl) || _inFlight.containsKey(nextUrl)) return;
-    final parsed = MediaUrlPolicy.parse(nextUrl);
-    if (parsed == null || parsed.access != MediaAccess.protected) return;
-    unawaited(acquire(parsed.original, tickets).then((_) {}, onError: (_) {}));
+    for (final nextUrl in orderedFeedUrls.skip(index + 1).take(5)) {
+      if (_pool.length + _inFlight.length >= _kMaxPooledControllers) break;
+      if (_pool.containsKey(nextUrl) || _inFlight.containsKey(nextUrl)) {
+        continue;
+      }
+      final parsed = MediaUrlPolicy.parse(nextUrl);
+      if (parsed == null) continue;
+      unawaited(
+        acquire(parsed.original, tickets).then((_) {}, onError: (_) {}),
+      );
+    }
   }
 
   Future<void> clearSession() async {

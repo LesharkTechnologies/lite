@@ -194,7 +194,7 @@ class _IspDetailScreenState extends ConsumerState<IspDetailScreen> {
                       const SizedBox(height: AppSpacing.xl),
 
                       // ══════════════════════════════════════════════════════════
-                      // CARD 4: Work Showcase & Installations Feed (Facebook-style)
+                      // CARD 4: Work showcase and installations feed
                       // ══════════════════════════════════════════════════════════
                       ShowcaseFeedView(
                         userId: widget.ispId,

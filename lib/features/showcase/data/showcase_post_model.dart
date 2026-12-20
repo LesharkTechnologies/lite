@@ -4,6 +4,7 @@ class ShowcasePost {
     required this.userId,
     required this.authorRole,
     required this.authorName,
+    this.authorUsername = '',
     required this.authorAvatar,
     required this.title,
     required this.description,
@@ -21,6 +22,10 @@ class ShowcasePost {
   final String userId;
   final String authorRole;
   final String authorName;
+  final String authorUsername;
+  String get displayHandle => authorUsername.trim().isNotEmpty
+      ? (authorUsername.startsWith('@') ? authorUsername : '@$authorUsername')
+      : authorName;
   final String authorAvatar;
   final String title;
   final String description;
@@ -38,6 +43,7 @@ class ShowcasePost {
     String? userId,
     String? authorRole,
     String? authorName,
+    String? authorUsername,
     String? authorAvatar,
     String? title,
     String? description,
@@ -55,6 +61,7 @@ class ShowcasePost {
       userId: userId ?? this.userId,
       authorRole: authorRole ?? this.authorRole,
       authorName: authorName ?? this.authorName,
+      authorUsername: authorUsername ?? this.authorUsername,
       authorAvatar: authorAvatar ?? this.authorAvatar,
       title: title ?? this.title,
       description: description ?? this.description,
@@ -85,7 +92,9 @@ class ShowcasePost {
     if (rawComments is List) {
       for (final item in rawComments) {
         if (item is Map) {
-          commentsList.add(PostComment.fromJson(Map<String, dynamic>.from(item)));
+          commentsList.add(
+            PostComment.fromJson(Map<String, dynamic>.from(item)),
+          );
         }
       }
     }
@@ -95,13 +104,21 @@ class ShowcasePost {
       userId: json['user_id']?.toString() ?? '',
       authorRole: json['author_role']?.toString() ?? 'isp',
       authorName: json['author_name']?.toString() ?? 'Provider',
+      authorUsername:
+          json['author_username']?.toString() ??
+          json['username']?.toString() ??
+          '',
       authorAvatar: json['author_avatar']?.toString() ?? '',
       title: json['title']?.toString() ?? '',
       description: json['description']?.toString() ?? '',
       mediaUrls: mediaList,
       status: json['status']?.toString() ?? 'published',
-      createdAt: DateTime.tryParse(json['created_at']?.toString() ?? '') ?? DateTime.now(),
-      updatedAt: DateTime.tryParse(json['updated_at']?.toString() ?? '') ?? DateTime.now(),
+      createdAt:
+          DateTime.tryParse(json['created_at']?.toString() ?? '') ??
+          DateTime.now(),
+      updatedAt:
+          DateTime.tryParse(json['updated_at']?.toString() ?? '') ??
+          DateTime.now(),
       likeCount: (json['like_count'] as num?)?.toInt() ?? 0,
       commentCount: (json['comment_count'] as num?)?.toInt() ?? 0,
       hasLiked: json['has_liked'] == true,
@@ -114,6 +131,7 @@ class ShowcasePost {
     'user_id': userId,
     'author_role': authorRole,
     'author_name': authorName,
+    'author_username': authorUsername,
     'author_avatar': authorAvatar,
     'title': title,
     'description': description,
@@ -133,6 +151,7 @@ class PostComment {
     required this.postId,
     required this.userId,
     required this.authorName,
+    this.authorUsername = '',
     required this.authorAvatar,
     required this.content,
     required this.createdAt,
@@ -143,6 +162,10 @@ class PostComment {
   final String postId;
   final String userId;
   final String authorName;
+  final String authorUsername;
+  String get displayHandle => authorUsername.trim().isNotEmpty
+      ? (authorUsername.startsWith('@') ? authorUsername : '@$authorUsername')
+      : authorName;
   final String authorAvatar;
   final String content;
   final DateTime createdAt;
@@ -154,10 +177,18 @@ class PostComment {
       postId: json['post_id']?.toString() ?? '',
       userId: json['user_id']?.toString() ?? '',
       authorName: json['author_name']?.toString() ?? 'User',
+      authorUsername:
+          json['author_username']?.toString() ??
+          json['username']?.toString() ??
+          '',
       authorAvatar: json['author_avatar']?.toString() ?? '',
       content: json['content']?.toString() ?? '',
-      createdAt: DateTime.tryParse(json['created_at']?.toString() ?? '') ?? DateTime.now(),
-      updatedAt: DateTime.tryParse(json['updated_at']?.toString() ?? '') ?? DateTime.now(),
+      createdAt:
+          DateTime.tryParse(json['created_at']?.toString() ?? '') ??
+          DateTime.now(),
+      updatedAt:
+          DateTime.tryParse(json['updated_at']?.toString() ?? '') ??
+          DateTime.now(),
     );
   }
 
@@ -166,6 +197,7 @@ class PostComment {
     'post_id': postId,
     'user_id': userId,
     'author_name': authorName,
+    'author_username': authorUsername,
     'author_avatar': authorAvatar,
     'content': content,
     'created_at': createdAt.toIso8601String(),

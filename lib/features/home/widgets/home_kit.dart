@@ -78,6 +78,7 @@ class HomeTopBar extends ConsumerWidget {
     this.avatarUrl,
     this.showSettings = true,
     this.trailing,
+    this.center,
   });
 
   final String title;
@@ -86,6 +87,7 @@ class HomeTopBar extends ConsumerWidget {
   final String? avatarUrl;
   final bool showSettings;
   final Widget? trailing;
+  final Widget? center;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -93,76 +95,102 @@ class HomeTopBar extends ConsumerWidget {
     final scheme = theme.colorScheme;
     final avatar = UrlAllowlist.parse(avatarUrl ?? '');
     final unreadMessages = ref.watch(unreadChatCountProvider);
-    return Row(
-      children: [
-        Container(
-          width: AppSizes.avatarSm,
-          height: AppSizes.avatarSm,
-          clipBehavior: Clip.antiAlias,
-          decoration: const BoxDecoration(shape: BoxShape.circle),
-          child: avatar != null
-              ? SecureMediaImage(
-                  url: avatar.toString(),
-                  width: AppSizes.avatarSm,
-                  height: AppSizes.avatarSm,
-                  fit: BoxFit.cover,
-                  error: const BrandMark(size: AppSizes.avatarSm),
-                )
-              : const BrandMark(size: AppSizes.avatarSm),
-        ),
-        const SizedBox(width: AppSpacing.md),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w800,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final centerInHeader = center != null && constraints.maxWidth >= 720;
+        final header = Row(
+          children: [
+            Container(
+              width: AppSizes.avatarSm,
+              height: AppSizes.avatarSm,
+              clipBehavior: Clip.antiAlias,
+              decoration: const BoxDecoration(shape: BoxShape.circle),
+              child: avatar != null
+                  ? SecureMediaImage(
+                      url: avatar.toString(),
+                      width: AppSizes.avatarSm,
+                      height: AppSizes.avatarSm,
+                      fit: BoxFit.cover,
+                      error: const BrandMark(size: AppSizes.avatarSm),
+                    )
+                  : const BrandMark(size: AppSizes.avatarSm),
+            ),
+            const SizedBox(width: AppSpacing.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (centerInHeader) ...[
+              const SizedBox(width: AppSpacing.md),
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 360),
+                  child: center!,
                 ),
               ),
-              Text(
-                subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
+              const SizedBox(width: AppSpacing.sm),
             ],
-          ),
-        ),
-        ?trailing,
-        const ThemeModeToggleButton(),
-        IconButton(
-          tooltip: 'Chats',
-          onPressed: () => context.push('/chats'),
-          icon: unreadMessages > 0
-              ? Badge(
-                  label: Text(unreadMessages > 99 ? '99+' : '$unreadMessages'),
-                  child: const Icon(Icons.forum_outlined),
-                )
-              : const Icon(Icons.forum_outlined),
-        ),
-        IconButton(
-          tooltip: 'Notifications',
-          onPressed: () => context.push('/notifications'),
-          icon: unreadCount > 0
-              ? Badge(
-                  label: Text(unreadCount > 9 ? '9+' : '$unreadCount'),
-                  child: const Icon(Icons.notifications_outlined),
-                )
-              : const Icon(Icons.notifications_outlined),
-        ),
-        if (showSettings)
-          IconButton(
-            tooltip: 'Settings',
-            onPressed: () => context.push('/settings'),
-            icon: const Icon(Icons.settings_outlined),
-          ),
-      ],
+            ?trailing,
+            const ThemeModeToggleButton(),
+            IconButton(
+              tooltip: 'Chats',
+              onPressed: () => context.push('/chats'),
+              icon: unreadMessages > 0
+                  ? Badge(
+                      label: Text(
+                        unreadMessages > 99 ? '99+' : '$unreadMessages',
+                      ),
+                      child: const Icon(Icons.forum_outlined),
+                    )
+                  : const Icon(Icons.forum_outlined),
+            ),
+            IconButton(
+              tooltip: 'Notifications',
+              onPressed: () => context.push('/notifications'),
+              icon: unreadCount > 0
+                  ? Badge(
+                      label: Text(unreadCount > 9 ? '9+' : '$unreadCount'),
+                      child: const Icon(Icons.notifications_outlined),
+                    )
+                  : const Icon(Icons.notifications_outlined),
+            ),
+            if (showSettings)
+              IconButton(
+                tooltip: 'Settings',
+                onPressed: () => context.push('/settings'),
+                icon: const Icon(Icons.settings_outlined),
+              ),
+          ],
+        );
+        if (center == null || centerInHeader) return header;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            header,
+            const SizedBox(height: AppSpacing.sm),
+            center!,
+          ],
+        );
+      },
     );
   }
 }

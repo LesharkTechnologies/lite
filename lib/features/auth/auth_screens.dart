@@ -14,6 +14,7 @@ import '../../core/utils/seo_meta.dart';
 import '../../theme/app_tokens.dart';
 import '../../widgets/county_picker_sheet.dart';
 import '../profile/providers.dart';
+import '../market_summary/widgets/platform_stats_strip.dart';
 import 'data/auth_repository.dart';
 import 'providers.dart';
 import 'widgets/auth_split_shell.dart';
@@ -237,6 +238,8 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen>
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          const PlatformStatsStrip(compact: true),
+          const SizedBox(height: 14),
           // ROLE SELECTOR TABS
           Container(
             decoration: BoxDecoration(

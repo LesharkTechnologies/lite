@@ -11,7 +11,7 @@ import 'providers.dart';
 import 'widgets/mall_responsive_frame.dart';
 import 'widgets/mall_shop_location_card.dart';
 
-/// Customer-facing Individual Shop Storefront (Jumia Official Store style).
+/// Customer-facing Individual Shop Storefront.
 /// Accessible from any shop card or product detail screen across ISPilo Mall.
 class MallShopStorefrontScreen extends ConsumerStatefulWidget {
   const MallShopStorefrontScreen({
@@ -153,7 +153,7 @@ class _MallShopStorefrontScreenState
             child: ListView(
               padding: const EdgeInsets.all(AppSpacing.lg),
               children: [
-                // Jumia-style Shop Hero Banner
+                // Shop Hero Banner
                 Container(
                   padding: const EdgeInsets.all(AppSpacing.lg),
                   decoration: BoxDecoration(

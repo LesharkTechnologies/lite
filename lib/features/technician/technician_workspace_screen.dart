@@ -44,7 +44,9 @@ import '../media/media_repository.dart';
 import '../billing/billing_repository.dart';
 
 class TechnicianWorkspaceScreen extends ConsumerStatefulWidget {
-  const TechnicianWorkspaceScreen({super.key});
+  const TechnicianWorkspaceScreen({super.key, this.initialTab = 0});
+
+  final int initialTab;
 
   @override
   ConsumerState<TechnicianWorkspaceScreen> createState() =>
@@ -55,7 +57,7 @@ class _TechnicianWorkspaceScreenState
     extends ConsumerState<TechnicianWorkspaceScreen>
     with WidgetsBindingObserver {
   // 0=Home 1=Explore 2=Profile 3=Available 4=My work 5=Earnings
-  int _tab = 0;
+  late int _tab;
   String _exploreKind = 'jobs';
   Timer? _homeTimer;
   Timer? _openJobsTimer;
@@ -63,6 +65,7 @@ class _TechnicianWorkspaceScreenState
   @override
   void initState() {
     super.initState();
+    _tab = widget.initialTab.clamp(0, 5);
     WidgetsBinding.instance.addObserver(this);
     // Home refreshes every 1 minute while visible.
     _homeTimer = startLiveRefreshTimer(const Duration(minutes: 1), () {
@@ -164,6 +167,7 @@ class _TechnicianWorkspaceScreenState
 
     final providerAccess = ref.watch(providerAccessProvider).asData?.value;
     final wide = MediaQuery.sizeOf(context).width >= 900;
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
 
     Widget body = switch (_tab) {
       0 => _TechHomeTab(onNavigate: _selectTab, providerAccess: providerAccess),
@@ -271,7 +275,7 @@ class _TechnicianWorkspaceScreenState
             ],
           ),
         ),
-        bottomNavigationBar: wide
+        bottomNavigationBar: wide || keyboardOpen
             ? null
             : NavigationBar(
                 selectedIndex: _tab > 2 ? 0 : _tab,
@@ -428,16 +432,13 @@ class _TechHomeTab extends ConsumerWidget {
                 : ref.strings.techWorkspaceSubtitle,
             unreadCount: unreadCount,
             avatarUrl: currentProfile?.avatarUrl,
+            center: const HomeUniversalSearchBar(compact: true),
           ),
 
-          const SizedBox(height: AppSpacing.md),
-          const HomeUniversalSearchBar(),
-          const SizedBox(height: AppSpacing.md),
+          // Optional in-app promotions are omitted completely when empty.
+          HomeSponsoredStrip(seed: seed),
 
-          // ── Availability Toggle & Today's Schedule ───────────────────
-          const _TechnicianAvailabilityAndScheduleCard(),
-
-          const SizedBox(height: AppSpacing.lg),
+          const SizedBox(height: AppSpacing.md),
 
           // ── Work Performance & Live Metrics (Top of Home) ────────────
           ref
@@ -467,7 +468,7 @@ class _TechHomeTab extends ConsumerWidget {
                       )
                       .length;
                   return Padding(
-                    padding: const EdgeInsets.only(bottom: AppSpacing.lg),
+                    padding: const EdgeInsets.only(bottom: AppSpacing.md),
                     child: _WorkPerformanceCard(
                       completedCount: completed,
                       activeCount: active,
@@ -486,7 +487,6 @@ class _TechHomeTab extends ConsumerWidget {
           ),
           const SizedBox(height: AppSpacing.md),
           HomeQuickGrid(items: quickItems),
-          HomeSponsoredStrip(seed: seed),
 
           const SizedBox(height: AppSpacing.lg),
 
@@ -805,10 +805,10 @@ class _AvailableJobCard extends ConsumerWidget {
             ],
             const SizedBox(height: AppSpacing.md),
 
-          // ── Availability Toggle & Today's Schedule ───────────────────
-          const _TechnicianAvailabilityAndScheduleCard(),
+            // ── Availability Toggle & Today's Schedule ───────────────────
+            const _TechnicianAvailabilityAndScheduleCard(),
 
-          const SizedBox(height: AppSpacing.lg),
+            const SizedBox(height: AppSpacing.lg),
             Row(
               children: [
                 Expanded(
@@ -829,11 +829,7 @@ class _AvailableJobCard extends ConsumerWidget {
                 FilledButton.icon(
                   onPressed: () async {
                     final currentUserId =
-                        ref
-                            .read(currentProfileProvider)
-                            .asData
-                            ?.value
-                            .userId ??
+                        ref.read(currentProfileProvider).asData?.value.userId ??
                         '';
                     if (currentUserId.isNotEmpty &&
                         job.customerId == currentUserId) {
@@ -943,10 +939,10 @@ class _ApplyOfferSheetState extends ConsumerState<_ApplyOfferSheet> {
               ),
               const SizedBox(height: AppSpacing.md),
 
-          // ── Availability Toggle & Today's Schedule ───────────────────
-          const _TechnicianAvailabilityAndScheduleCard(),
+              // ── Availability Toggle & Today's Schedule ───────────────────
+              const _TechnicianAvailabilityAndScheduleCard(),
 
-          const SizedBox(height: AppSpacing.lg),
+              const SizedBox(height: AppSpacing.lg),
               TextFormField(
                 controller: _message,
                 minLines: 2,
@@ -997,10 +993,10 @@ class _ApplyOfferSheetState extends ConsumerState<_ApplyOfferSheet> {
               ],
               const SizedBox(height: AppSpacing.md),
 
-          // ── Availability Toggle & Today's Schedule ───────────────────
-          const _TechnicianAvailabilityAndScheduleCard(),
+              // ── Availability Toggle & Today's Schedule ───────────────────
+              const _TechnicianAvailabilityAndScheduleCard(),
 
-          const SizedBox(height: AppSpacing.lg),
+              const SizedBox(height: AppSpacing.lg),
               SizedBox(
                 height: AppSizes.primaryButton,
                 child: FilledButton(
@@ -1179,10 +1175,10 @@ class _MyTechnicianJobsViewState extends ConsumerState<_MyTechnicianJobsView> {
                         ),
                         const SizedBox(height: AppSpacing.md),
 
-          // ── Availability Toggle & Today's Schedule ───────────────────
-          const _TechnicianAvailabilityAndScheduleCard(),
+                        // ── Availability Toggle & Today's Schedule ───────────────────
+                        const _TechnicianAvailabilityAndScheduleCard(),
 
-          const SizedBox(height: AppSpacing.lg),
+                        const SizedBox(height: AppSpacing.lg),
                         if (items.isEmpty)
                           const _NoAssignedJobs()
                         else if (filteredItems.isEmpty)
@@ -1365,11 +1361,7 @@ class _MyJobCard extends ConsumerWidget {
                 child: FilledButton.tonal(
                   onPressed: () async {
                     final currentUserId =
-                        ref
-                            .read(currentProfileProvider)
-                            .asData
-                            ?.value
-                            .userId ??
+                        ref.read(currentProfileProvider).asData?.value.userId ??
                         '';
                     if (currentUserId.isNotEmpty &&
                         job.customerId == currentUserId &&
@@ -1558,11 +1550,7 @@ class _MyJobCard extends ConsumerWidget {
                 FilledButton.tonalIcon(
                   onPressed: () async {
                     final currentUserId =
-                        ref
-                            .read(currentProfileProvider)
-                            .asData
-                            ?.value
-                            .userId ??
+                        ref.read(currentProfileProvider).asData?.value.userId ??
                         '';
                     if (currentUserId.isNotEmpty &&
                         job.customerId == currentUserId &&
@@ -1700,7 +1688,8 @@ class _MyJobCard extends ConsumerWidget {
                       ),
                     ),
                   ),
-                  if ((double.tryParse(speedController.text.trim()) ?? 0) > 0) ...[
+                  if ((double.tryParse(speedController.text.trim()) ?? 0) >
+                      0) ...[
                     const SizedBox(height: 8),
                     Align(
                       alignment: Alignment.centerLeft,
@@ -1749,14 +1738,14 @@ class _MyJobCard extends ConsumerWidget {
                                     if (sheetContext.mounted) {
                                       ScaffoldMessenger.of(sheetContext)
                                           .showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                            error is MediaUploadFailure
-                                                ? error.message
-                                                : 'Could not upload before photo.',
-                                          ),
-                                        ),
-                                      );
+                                            SnackBar(
+                                              content: Text(
+                                                error is MediaUploadFailure
+                                                    ? error.message
+                                                    : 'Could not upload before photo.',
+                                              ),
+                                            ),
+                                          );
                                     }
                                   } finally {
                                     if (sheetContext.mounted) {
@@ -1804,14 +1793,14 @@ class _MyJobCard extends ConsumerWidget {
                                     if (sheetContext.mounted) {
                                       ScaffoldMessenger.of(sheetContext)
                                           .showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                            error is MediaUploadFailure
-                                                ? error.message
-                                                : 'Could not upload after photo.',
-                                          ),
-                                        ),
-                                      );
+                                            SnackBar(
+                                              content: Text(
+                                                error is MediaUploadFailure
+                                                    ? error.message
+                                                    : 'Could not upload after photo.',
+                                              ),
+                                            ),
+                                          );
                                     }
                                   } finally {
                                     if (sheetContext.mounted) {
@@ -2121,7 +2110,7 @@ class _EarningsChart extends StatelessWidget {
       (maxValue, point) => point.amount > maxValue ? point.amount : maxValue,
     );
     return Container(
-      padding: const EdgeInsets.all(AppSpacing.lg),
+      padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
         color: scheme.surface,
         borderRadius: BorderRadius.circular(AppRadius.lg),
@@ -2131,7 +2120,7 @@ class _EarningsChart extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('Settled earnings', style: theme.textTheme.titleSmall),
-          const SizedBox(height: AppSpacing.md),
+          const SizedBox(height: AppSpacing.sm),
 
           // ── Availability Toggle & Today's Schedule ───────────────────
           const _TechnicianAvailabilityAndScheduleCard(),
@@ -2588,7 +2577,7 @@ class _MetricTile extends StatelessWidget {
     final theme = Theme.of(context);
 
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+      padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 6),
       decoration: BoxDecoration(
         color: isWarning
             ? color.withValues(alpha: 0.08)
@@ -2602,8 +2591,8 @@ class _MetricTile extends StatelessWidget {
       ),
       child: Column(
         children: [
-          Icon(icon, size: 18, color: color),
-          const SizedBox(height: 4),
+          Icon(icon, size: 16, color: color),
+          const SizedBox(height: 2),
           Text(
             value,
             style: theme.textTheme.titleMedium?.copyWith(
@@ -2611,7 +2600,7 @@ class _MetricTile extends StatelessWidget {
               color: isWarning ? color : null,
             ),
           ),
-          const SizedBox(height: 2),
+          const SizedBox(height: 1),
           Text(
             label,
             style: theme.textTheme.labelSmall?.copyWith(

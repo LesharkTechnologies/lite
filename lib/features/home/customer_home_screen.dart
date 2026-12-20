@@ -100,6 +100,7 @@ class _CustomerHomeScreenState extends ConsumerState<CustomerHomeScreen>
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 900;
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     const destinations = [
       NavigationDestination(
         icon: Icon(Icons.home_outlined),
@@ -197,7 +198,7 @@ class _CustomerHomeScreenState extends ConsumerState<CustomerHomeScreen>
             ],
           ),
         ),
-        bottomNavigationBar: wide
+        bottomNavigationBar: wide || keyboardOpen
             ? null
             : NavigationBar(
                 selectedIndex: _tab > 2 ? 0 : _tab,

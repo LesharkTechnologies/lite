@@ -35,7 +35,8 @@ class _FollowFavoriteBarState extends ConsumerState<FollowFavoriteBar> {
     final statsAsync = ref.watch(followStatsProvider(widget.targetUserId));
     final favsAsync = hasSession ? ref.watch(myFavoritesProvider) : null;
 
-    final isFavFromServer = favsAsync?.asData?.value.any(
+    final isFavFromServer =
+        favsAsync?.asData?.value.any(
           (f) => f.targetId == widget.entityId && f.type == widget.entityType,
         ) ??
         false;
@@ -76,7 +77,9 @@ class _FollowFavoriteBarState extends ConsumerState<FollowFavoriteBar> {
                   }
                 },
           icon: Icon(
-            isFollowing ? Icons.person_remove_outlined : Icons.person_add_alt_1_outlined,
+            isFollowing
+                ? Icons.person_remove_outlined
+                : Icons.person_add_alt_1_outlined,
             size: 18,
           ),
           label: Text(
@@ -92,17 +95,25 @@ class _FollowFavoriteBarState extends ConsumerState<FollowFavoriteBar> {
                   try {
                     final repo = ref.read(socialRepositoryProvider);
                     if (isFav) {
-                      await repo.removeFavorite(widget.entityType, widget.entityId);
+                      await repo.removeFavorite(
+                        widget.entityType,
+                        widget.entityId,
+                      );
                       _localFav = false;
                     } else {
-                      await repo.addFavorite(widget.entityType, widget.entityId);
+                      await repo.addFavorite(
+                        widget.entityType,
+                        widget.entityId,
+                      );
                       _localFav = true;
                     }
                     ref.invalidate(myFavoritesProvider);
                   } catch (e) {
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Could not update favorite: $e')),
+                        SnackBar(
+                          content: Text('Could not update favorite: $e'),
+                        ),
                       );
                     }
                   } finally {
@@ -179,9 +190,9 @@ class _EntityReviewsSectionState extends ConsumerState<EntityReviewsSection> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not submit review: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not submit review: $e')));
       }
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -224,9 +235,8 @@ class _EntityReviewsSectionState extends ConsumerState<EntityReviewsSection> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Report failed: $e')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Report failed: $e')));
       }
     }
   }
@@ -263,7 +273,9 @@ class _EntityReviewsSectionState extends ConsumerState<EntityReviewsSection> {
                       visualDensity: VisualDensity.compact,
                       onPressed: () => setState(() => _rating = star),
                       icon: Icon(
-                        star <= _rating ? Icons.star_rounded : Icons.star_outline_rounded,
+                        star <= _rating
+                            ? Icons.star_rounded
+                            : Icons.star_outline_rounded,
                         color: Colors.amber.shade700,
                       ),
                     ),
@@ -316,13 +328,21 @@ class _EntityReviewsSectionState extends ConsumerState<EntityReviewsSection> {
                         contentPadding: EdgeInsets.zero,
                         leading: CircleAvatar(
                           child: Text(
-                            r.authorName.isNotEmpty ? r.authorName[0].toUpperCase() : 'C',
+                            r.displayHandle.replaceFirst('@', '').isNotEmpty
+                                ? r.displayHandle
+                                      .replaceFirst('@', '')[0]
+                                      .toUpperCase()
+                                : 'C',
                           ),
                         ),
                         title: Row(
                           children: [
-                            Expanded(child: Text(r.authorName)),
-                            Icon(Icons.star_rounded, size: 16, color: Colors.amber.shade700),
+                            Expanded(child: Text(r.displayHandle)),
+                            Icon(
+                              Icons.star_rounded,
+                              size: 16,
+                              color: Colors.amber.shade700,
+                            ),
                             const SizedBox(width: 2),
                             Text(r.rating.toStringAsFixed(1)),
                           ],
@@ -358,9 +378,13 @@ class _EntityReviewsSectionState extends ConsumerState<EntityReviewsSection> {
                             } else if (action == 'delete') {
                               await repo.deleteReview(r.id);
                               if (widget.entityType == 'isp') {
-                                ref.invalidate(ispReviewsProvider(widget.entityId));
+                                ref.invalidate(
+                                  ispReviewsProvider(widget.entityId),
+                                );
                               } else {
-                                ref.invalidate(technicianReviewsProvider(widget.entityId));
+                                ref.invalidate(
+                                  technicianReviewsProvider(widget.entityId),
+                                );
                               }
                             } else if (action == 'report') {
                               await _reportReview(r);

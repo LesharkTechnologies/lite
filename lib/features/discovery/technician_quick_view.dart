@@ -23,9 +23,10 @@ class TechnicianQuickView extends ConsumerWidget {
     final isOwner =
         currentProfile != null && currentProfile.userId == technician.id;
 
-    final initials = technician.name.trim().isEmpty
+    final initials = technician.publicName.replaceFirst('@', '').trim().isEmpty
         ? 'T'
-        : technician.name
+        : technician.publicName
+              .replaceFirst('@', '')
               .trim()
               .split(RegExp(r'\s+'))
               .take(2)
@@ -87,7 +88,7 @@ class TechnicianQuickView extends ConsumerWidget {
                         children: [
                           Flexible(
                             child: Text(
-                              technician.name,
+                              technician.publicName,
                               style: theme.textTheme.titleLarge?.copyWith(
                                 fontWeight: FontWeight.bold,
                               ),
@@ -175,7 +176,7 @@ class TechnicianQuickView extends ConsumerWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Hourly Rate',
+                          'Rate / Day Job',
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: scheme.onSurfaceVariant,
                           ),
@@ -183,7 +184,7 @@ class TechnicianQuickView extends ConsumerWidget {
                         const SizedBox(height: 2),
                         Text(
                           technician.pricePerHour > 0
-                              ? 'KES ${technician.pricePerHour.toStringAsFixed(0)}/hr'
+                              ? 'KES ${technician.pricePerHour.toStringAsFixed(0)}/day'
                               : 'Contact for quote',
                           style: theme.textTheme.titleSmall?.copyWith(
                             fontWeight: FontWeight.bold,
@@ -297,7 +298,7 @@ class TechnicianQuickView extends ConsumerWidget {
                 const SizedBox(width: 4),
                 Expanded(
                   child: Text(
-                    'Contact: 2547956XXXX254 (Masked for customer & tech security until request is accepted)',
+                    'Contact shared after request acceptance',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                       fontSize: 11,

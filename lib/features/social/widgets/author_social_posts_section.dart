@@ -1,13 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:video_player/video_player.dart';
 
+import '../../../app/app_providers.dart';
+import '../../../core/network/media_url_policy.dart';
 import '../../../core/security/url_allowlist.dart';
 import '../../../theme/app_tokens.dart';
 import '../../../widgets/soft_surface.dart';
 import '../../media/widgets/secure_media_image.dart';
 import '../data/social_repository.dart';
 import '../providers.dart';
+import '../social_video_pool.dart';
 
 /// Displays recent Social Feed posts authored by a specific ISP or Technician
 /// on their profile detail page. Clicking any post opens `/social?post_id=<id>`
@@ -68,6 +74,12 @@ class _AuthorSocialPostsSectionState
         _posts = filtered;
         _loaded = true;
       });
+      final videos = filtered
+          .expand((post) => post.media)
+          .where((media) => media.isVideo && media.url.isNotEmpty)
+          .map((media) => media.url)
+          .toList(growable: false);
+      if (videos.isNotEmpty) SocialVideoPool.instance.setFeedOrder(videos);
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -134,12 +146,8 @@ class _AuthorSocialPostsSectionState
     ColorScheme scheme,
   ) {
     final firstMedia = post.media.isNotEmpty ? post.media.first : null;
-    final thumbUrl = firstMedia != null
-        ? UrlAllowlist.parse(
-            firstMedia.isVideo
-                ? (firstMedia.thumbnailUrl ?? '')
-                : firstMedia.url,
-          )
+    final thumbUrl = firstMedia != null && !firstMedia.isVideo
+        ? UrlAllowlist.parse(firstMedia.url)
         : null;
 
     return Material(
@@ -190,7 +198,10 @@ class _AuthorSocialPostsSectionState
                   style: theme.textTheme.bodyMedium,
                 ),
               ],
-              if (thumbUrl != null) ...[
+              if (firstMedia != null && firstMedia.isVideo) ...[
+                const SizedBox(height: 8),
+                _ProfileAutoPlayVideo(media: firstMedia),
+              ] else if (thumbUrl != null) ...[
                 const SizedBox(height: 8),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(12),
@@ -202,25 +213,6 @@ class _AuthorSocialPostsSectionState
                       error: const SizedBox.shrink(),
                     ),
                   ),
-                ),
-              ] else if (firstMedia != null && firstMedia.isVideo) ...[
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Icon(
-                      Icons.play_circle_outline_rounded,
-                      size: 18,
-                      color: scheme.primary,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      'Video post · Tap to watch',
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        color: scheme.primary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
                 ),
               ],
               const SizedBox(height: 8),
@@ -261,6 +253,226 @@ class _AuthorSocialPostsSectionState
                   ),
                 ],
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Inline profile video that starts once most of it reaches the central
+/// viewport and pauses as soon as the user scrolls it away.
+class _ProfileAutoPlayVideo extends ConsumerStatefulWidget {
+  const _ProfileAutoPlayVideo({required this.media});
+
+  final SocialMedia media;
+
+  @override
+  ConsumerState<_ProfileAutoPlayVideo> createState() =>
+      _ProfileAutoPlayVideoState();
+}
+
+class _ProfileAutoPlayVideoState extends ConsumerState<_ProfileAutoPlayVideo> {
+  VideoPlayerController? _controller;
+  ScrollPosition? _scrollPosition;
+  Object? _error;
+  bool _shouldPlay = false;
+  bool _muted = SocialVideoPool.instance.userMuted;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final next = Scrollable.maybeOf(context)?.position;
+    if (!identical(next, _scrollPosition)) {
+      _scrollPosition?.removeListener(_updatePlaybackForViewport);
+      _scrollPosition = next;
+      _scrollPosition?.addListener(_updatePlaybackForViewport);
+    }
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _updatePlaybackForViewport(),
+    );
+  }
+
+  Future<void> _load({bool recover = false}) async {
+    final parsed = MediaUrlPolicy.parse(widget.media.url);
+    if (parsed == null) {
+      if (mounted) setState(() => _error = 'Video unavailable');
+      return;
+    }
+    try {
+      final controller = recover
+          ? await SocialVideoPool.instance.recover(
+              parsed.original,
+              ref.read(mediaTicketManagerProvider),
+            )
+          : await SocialVideoPool.instance.acquire(
+              parsed.original,
+              ref.read(mediaTicketManagerProvider),
+            );
+      if (!mounted) return;
+      _controller?.removeListener(_playerChanged);
+      controller.addListener(_playerChanged);
+      setState(() {
+        _controller = controller;
+        _error = null;
+      });
+      await _syncPlayback();
+    } catch (error) {
+      if (mounted) setState(() => _error = error);
+    }
+  }
+
+  void _playerChanged() {
+    if (!mounted) return;
+    final value = _controller?.value;
+    if (value?.hasError == true && _error == null) {
+      setState(() => _error = value?.errorDescription ?? 'Playback error');
+    } else {
+      setState(() {});
+    }
+  }
+
+  void _updatePlaybackForViewport() {
+    if (!mounted) return;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.attached || box.size.height <= 0) return;
+    final top = box.localToGlobal(Offset.zero).dy;
+    final bottom = top + box.size.height;
+    final viewportHeight = MediaQuery.sizeOf(context).height;
+    final visibleHeight =
+        (bottom.clamp(0.0, viewportHeight) - top.clamp(0.0, viewportHeight))
+            .clamp(0.0, box.size.height);
+    final visibleFraction = visibleHeight / box.size.height;
+    final center = top + box.size.height / 2;
+    final shouldPlay =
+        visibleFraction >= .60 &&
+        center >= viewportHeight * .22 &&
+        center <= viewportHeight * .78;
+    if (_shouldPlay == shouldPlay) return;
+    _shouldPlay = shouldPlay;
+    _syncPlayback();
+  }
+
+  Future<void> _syncPlayback() async {
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) return;
+    if (_shouldPlay) {
+      SocialVideoPool.instance.pauseAllExcept(widget.media.url);
+      await controller.setVolume(_muted ? 0 : 1);
+      await controller.play();
+      SocialVideoPool.instance.preloadNextFor(
+        widget.media.url,
+        ref.read(mediaTicketManagerProvider),
+      );
+    } else if (controller.value.isPlaying) {
+      await controller.pause();
+    }
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _scrollPosition?.removeListener(_updatePlaybackForViewport);
+    final controller = _controller;
+    controller?.removeListener(_playerChanged);
+    if (controller?.value.isPlaying == true) controller?.pause();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _controller;
+    final ratio = widget.media.width > 0 && widget.media.height > 0
+        ? (widget.media.width / widget.media.height).clamp(.75, 1.78)
+        : 16 / 9;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: AspectRatio(
+        aspectRatio: ratio.toDouble(),
+        child: ColoredBox(
+          color: Colors.black,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if ((widget.media.thumbnailUrl ?? '').isNotEmpty)
+                SecureMediaImage(
+                  url: widget.media.thumbnailUrl!,
+                  fit: BoxFit.cover,
+                  error: const SizedBox.shrink(),
+                ),
+              if (_error != null)
+                Center(
+                  child: FilledButton.tonalIcon(
+                    onPressed: () => _load(recover: true),
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: const Text('Retry video'),
+                  ),
+                )
+              else if (controller == null || !controller.value.isInitialized)
+                const Center(child: CircularProgressIndicator(strokeWidth: 2))
+              else ...[
+                Center(
+                  child: AspectRatio(
+                    aspectRatio: controller.value.aspectRatio > 0
+                        ? controller.value.aspectRatio
+                        : ratio.toDouble(),
+                    child: VideoPlayer(controller),
+                  ),
+                ),
+                if (controller.value.isBuffering)
+                  const Center(
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                Center(
+                  child: IconButton.filled(
+                    tooltip: controller.value.isPlaying
+                        ? 'Pause video'
+                        : 'Play video',
+                    style: IconButton.styleFrom(
+                      backgroundColor: Colors.black45,
+                    ),
+                    onPressed: () {
+                      _shouldPlay = !controller.value.isPlaying;
+                      _syncPlayback();
+                    },
+                    icon: Icon(
+                      controller.value.isPlaying
+                          ? Icons.pause_rounded
+                          : Icons.play_arrow_rounded,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                Positioned(
+                  right: 8,
+                  bottom: 8,
+                  child: IconButton.filled(
+                    tooltip: _muted ? 'Unmute video' : 'Mute video',
+                    style: IconButton.styleFrom(
+                      backgroundColor: Colors.black54,
+                    ),
+                    onPressed: () {
+                      setState(() => _muted = !_muted);
+                      SocialVideoPool.instance.setUserMuted(_muted);
+                      controller.setVolume(_muted ? 0 : 1);
+                    },
+                    icon: Icon(
+                      _muted
+                          ? Icons.volume_off_rounded
+                          : Icons.volume_up_rounded,
+                      color: Colors.white,
+                      size: 19,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),

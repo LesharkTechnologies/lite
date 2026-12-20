@@ -246,8 +246,8 @@ class MallListingSummary {
 
   String get formattedPrice => formatMinorMoney(priceMinor, currency);
 
-  String? get formattedCompareAtPrice => compareAtPriceMinor != null &&
-          compareAtPriceMinor! > priceMinor
+  String? get formattedCompareAtPrice =>
+      compareAtPriceMinor != null && compareAtPriceMinor! > priceMinor
       ? formatMinorMoney(compareAtPriceMinor!, currency)
       : null;
 
@@ -276,9 +276,9 @@ class MallListingSummary {
     final rawMedia = json['media'];
     final media = rawMedia is List
         ? rawMedia
-            .whereType<Map<String, dynamic>>()
-            .map(MallListingMedia.fromJson)
-            .toList(growable: false)
+              .whereType<Map<String, dynamic>>()
+              .map(MallListingMedia.fromJson)
+              .toList(growable: false)
         : const <MallListingMedia>[];
     return MallListingSummary(
       id: (json['id'] ?? '').toString(),
@@ -368,9 +368,9 @@ class MallListingDetail {
       ),
       competingOffers: offersRaw is List
           ? offersRaw
-              .whereType<Map<String, dynamic>>()
-              .map(MallCompetingOffer.fromJson)
-              .toList(growable: false)
+                .whereType<Map<String, dynamic>>()
+                .map(MallCompetingOffer.fromJson)
+                .toList(growable: false)
           : const [],
     );
   }
@@ -416,6 +416,7 @@ class MallSponsoredItem {
     required this.id,
     required this.targetType,
     required this.targetId,
+    this.targetUrl = '',
     required this.slot,
     required this.headline,
   });
@@ -423,6 +424,7 @@ class MallSponsoredItem {
   final String id;
   final String targetType;
   final String targetId;
+  final String targetUrl;
   final String slot;
   final String headline;
 
@@ -431,6 +433,8 @@ class MallSponsoredItem {
       id: (json['id'] ?? '').toString(),
       targetType: (json['target_type'] ?? 'listing').toString(),
       targetId: (json['target_id'] ?? '').toString(),
+      targetUrl: (json['target_url'] ?? json['destination_url'] ?? '')
+          .toString(),
       slot: (json['slot'] ?? 'home_hero').toString(),
       headline: (json['headline'] ?? 'Sponsored Deal').toString(),
     );
@@ -491,21 +495,21 @@ class MallMarketTrends {
       openDemandCount: (json['open_demand_count'] as num?)?.toInt() ?? 0,
       trendingCategories: cats is List
           ? cats
-              .whereType<Map<String, dynamic>>()
-              .map(MallCategoryTrend.fromJson)
-              .toList(growable: false)
+                .whereType<Map<String, dynamic>>()
+                .map(MallCategoryTrend.fromJson)
+                .toList(growable: false)
           : const [],
       topShops: shops is List
           ? shops
-              .whereType<Map<String, dynamic>>()
-              .map(MallShopSummary.fromJson)
-              .toList(growable: false)
+                .whereType<Map<String, dynamic>>()
+                .map(MallShopSummary.fromJson)
+                .toList(growable: false)
           : const [],
       hotDeals: deals is List
           ? deals
-              .whereType<Map<String, dynamic>>()
-              .map(MallListingSummary.fromJson)
-              .toList(growable: false)
+                .whereType<Map<String, dynamic>>()
+                .map(MallListingSummary.fromJson)
+                .toList(growable: false)
           : const [],
     );
   }
@@ -1065,15 +1069,15 @@ class MallProductPriceHistory {
       currency: (json['currency'] ?? 'KES').toString(),
       byCondition: condRaw is List
           ? condRaw
-              .whereType<Map<String, dynamic>>()
-              .map(MallConditionPriceSummary.fromJson)
-              .toList(growable: false)
+                .whereType<Map<String, dynamic>>()
+                .map(MallConditionPriceSummary.fromJson)
+                .toList(growable: false)
           : const [],
       months: monthsRaw is List
           ? monthsRaw
-              .whereType<Map<String, dynamic>>()
-              .map(MallMonthlyPricePoint.fromJson)
-              .toList(growable: false)
+                .whereType<Map<String, dynamic>>()
+                .map(MallMonthlyPricePoint.fromJson)
+                .toList(growable: false)
           : const [],
     );
   }
@@ -1177,9 +1181,8 @@ class MallBuyerRequest {
   final String state;
   final DateTime? createdAt;
 
-  String? get formattedMaxBudget => maxBudgetMinor != null
-      ? formatMinorMoney(maxBudgetMinor!, 'KES')
-      : null;
+  String? get formattedMaxBudget =>
+      maxBudgetMinor != null ? formatMinorMoney(maxBudgetMinor!, 'KES') : null;
 
   factory MallBuyerRequest.fromJson(Map<String, dynamic> json) {
     return MallBuyerRequest(

@@ -1152,10 +1152,6 @@ class _CreateQuotationScreenState extends ConsumerState<CreateQuotationScreen> {
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
-    if (!_isEditing && (_requestId == null || _customerId == null)) {
-      setState(() => _error = 'Choose the customer request to quote.');
-      return;
-    }
     final items = <QuotationDraftItem>[];
     for (final draft in _items) {
       final quantity = double.tryParse(draft.quantity.text.replaceAll(',', ''));
@@ -1209,8 +1205,8 @@ class _CreateQuotationScreenState extends ConsumerState<CreateQuotationScreen> {
               topology: _topology,
             )
           : await repo.create(
-              customerId: _customerId!,
-              requestId: _requestId!,
+              customerId: _customerId ?? '',
+              requestId: _requestId ?? '',
               idempotencyKey: _idempotencyKey ??= const Uuid().v4(),
               items: items,
               companyLogoUrl: companyLogoUrl,

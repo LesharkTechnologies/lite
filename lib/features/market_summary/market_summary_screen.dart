@@ -11,6 +11,7 @@ import '../../widgets/app_back_button.dart';
 import '../../widgets/county_picker_sheet.dart';
 import 'data/market_summary.dart';
 import 'data/market_summary_repository.dart';
+import 'widgets/platform_stats_strip.dart';
 
 class MarketSummaryScreen extends ConsumerStatefulWidget {
   const MarketSummaryScreen({super.key});
@@ -249,6 +250,10 @@ class _SummaryBody extends StatelessWidget {
               ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
         const SizedBox(height: AppSpacing.sm),
+        PlatformStatsStrip(
+          county: summary.county.isEmpty ? null : summary.county,
+        ),
+        const SizedBox(height: AppSpacing.md),
         _OverviewGrid(overview: summary.overview),
         const SizedBox(height: AppSpacing.xxl),
         _Section(

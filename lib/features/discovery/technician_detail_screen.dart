@@ -506,7 +506,7 @@ class _TechnicianIdentityCard extends StatelessWidget {
                     child: _TechOverviewCell(
                       label: 'Rate',
                       value: tech.pricePerHour > 0
-                          ? 'KES ${tech.pricePerHour.toStringAsFixed(0)}/hr'
+                          ? 'KES ${tech.pricePerHour.toStringAsFixed(0)}/day'
                           : 'Quote',
                     ),
                   ),

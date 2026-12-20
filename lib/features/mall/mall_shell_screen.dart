@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/network/connectivity_service.dart';
+import '../../core/utils/external_url_opener.dart';
 import '../../core/utils/live_refresh_timer.dart';
 import '../../theme/app_tokens.dart';
 import '../../widgets/soft_surface.dart';
@@ -18,7 +19,7 @@ import 'providers.dart';
 import 'widgets/mall_responsive_frame.dart';
 import 'widgets/mall_story_rings_rail.dart';
 
-/// Jumia / Kilimall-style marketplace entry shell for ISPilo Mall.
+/// Marketplace entry shell for ISPilo Mall.
 ///
 /// Shows system-wide product rails:
 /// - 24h Product Stories (circular rings)
@@ -26,7 +27,7 @@ import 'widgets/mall_story_rings_rail.dart';
 /// - Recently Uploaded (newest across all shops)
 /// - Highest Views (most popular across all shops)
 /// - Verified Shops & Official Stores (tappable to enter each shop)
-/// - Random Products from Random Sellers (Just-for-You Jumia grid)
+/// - Random Products from Random Sellers (Just-for-You grid)
 class MallShellScreen extends ConsumerStatefulWidget {
   const MallShellScreen({super.key});
 
@@ -83,8 +84,7 @@ class _MallShellScreenState extends ConsumerState<MallShellScreen>
       return;
     }
     try {
-      final items =
-          await ref.read(mallRepositoryProvider).suggestSearch(query);
+      final items = await ref.read(mallRepositoryProvider).suggestSearch(query);
       if (mounted) {
         setState(() => _suggestions = items);
       }
@@ -95,7 +95,8 @@ class _MallShellScreenState extends ConsumerState<MallShellScreen>
     final q = (overrideQuery ?? _searchCtrl.text).trim();
     final county = _countyCtrl.text.trim();
     final town = _townCtrl.text.trim();
-    final activeCategoryId = _selectedSubCategoryId ?? _selectedParentCategoryId;
+    final activeCategoryId =
+        _selectedSubCategoryId ?? _selectedParentCategoryId;
     if (q.isEmpty &&
         county.isEmpty &&
         town.isEmpty &&
@@ -112,7 +113,9 @@ class _MallShellScreenState extends ConsumerState<MallShellScreen>
       _suggestions = const [];
     });
     try {
-      final result = await ref.read(mallRepositoryProvider).searchListings(
+      final result = await ref
+          .read(mallRepositoryProvider)
+          .searchListings(
             query: q,
             categoryId: activeCategoryId,
             countyCode: county,
@@ -178,14 +181,14 @@ class _MallShellScreenState extends ConsumerState<MallShellScreen>
       );
     }
 
-    ref.listen<int>(
-      connectivityStateProvider.select((s) => s.recoveryTick),
-      (prev, next) {
-        if (prev != null && next != prev && mounted) {
-          unawaited(_refreshAll());
-        }
-      },
-    );
+    ref.listen<int>(connectivityStateProvider.select((s) => s.recoveryTick), (
+      prev,
+      next,
+    ) {
+      if (prev != null && next != prev && mounted) {
+        unawaited(_refreshAll());
+      }
+    });
     final discovery = ref.watch(mallDiscoveryProvider);
     final myAccount = ref.watch(mallMyAccountProvider).asData?.value;
     final isSeller = myAccount?.isSeller == true;
@@ -221,9 +224,8 @@ class _MallShellScreenState extends ConsumerState<MallShellScreen>
             onPressed: () {
               Navigator.of(context).push(
                 MaterialPageRoute<void>(
-                  builder: (_) => MallSellerStudioScreen(
-                    initialTab: isSeller ? 0 : 1,
-                  ),
+                  builder: (_) =>
+                      MallSellerStudioScreen(initialTab: isSeller ? 0 : 1),
                 ),
               );
             },
@@ -244,116 +246,118 @@ class _MallShellScreenState extends ConsumerState<MallShellScreen>
         maxWidth: 1280,
         child: Column(
           children: [
-          _SearchHeader(
-            controller: _searchCtrl,
-            countyController: _countyCtrl,
-            townController: _townCtrl,
-            selectedSort: _selectedSort,
-            searching: _searching,
-            suggestions: _suggestions,
-            onChanged: _loadSuggestions,
-            onSuggestionTap: (s) {
-              _searchCtrl.text = s.title;
-              _runSearch(s.title);
-            },
-            onSubmit: _runSearch,
-            onSortChanged: (sort) {
-              setState(() {
-                _selectedSort = sort;
-                if (sort == 'randomized') {
-                  _randomSeed =
-                      DateTime.now().millisecondsSinceEpoch.toString();
-                }
-              });
-              _runSearch();
-            },
-          ),
-          Expanded(
-            child: discovery.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (err, _) => Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(AppSpacing.xxl),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.cloud_off_outlined, size: 40),
-                      const SizedBox(height: AppSpacing.md),
-                      Text(
-                        'Unable to reach ISPilo Mall right now.',
-                        style: Theme.of(context).textTheme.titleSmall,
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: AppSpacing.md),
-                      FilledButton(
-                        onPressed: _refreshAll,
-                        child: const Text('Retry'),
-                      ),
-                    ],
+            _SearchHeader(
+              controller: _searchCtrl,
+              countyController: _countyCtrl,
+              townController: _townCtrl,
+              selectedSort: _selectedSort,
+              searching: _searching,
+              suggestions: _suggestions,
+              onChanged: _loadSuggestions,
+              onSuggestionTap: (s) {
+                _searchCtrl.text = s.title;
+                _runSearch(s.title);
+              },
+              onSubmit: _runSearch,
+              onSortChanged: (sort) {
+                setState(() {
+                  _selectedSort = sort;
+                  if (sort == 'randomized') {
+                    _randomSeed = DateTime.now().millisecondsSinceEpoch
+                        .toString();
+                  }
+                });
+                _runSearch();
+              },
+            ),
+            Expanded(
+              child: discovery.when(
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (err, _) => Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppSpacing.xxl),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.cloud_off_outlined, size: 40),
+                        const SizedBox(height: AppSpacing.md),
+                        Text(
+                          'Unable to reach ISPilo Mall right now.',
+                          style: Theme.of(context).textTheme.titleSmall,
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: AppSpacing.md),
+                        FilledButton(
+                          onPressed: _refreshAll,
+                          child: const Text('Retry'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                data: (snapshot) => RefreshIndicator(
+                  onRefresh: _refreshAll,
+                  child: _MallMarketplaceBody(
+                    snapshot: snapshot,
+                    searchResult: _searchResult,
+                    selectedParentCategoryId: _selectedParentCategoryId,
+                    selectedSubCategoryId: _selectedSubCategoryId,
+                    onCategorySelected: (parentId, subId) {
+                      setState(() {
+                        _selectedParentCategoryId = parentId;
+                        _selectedSubCategoryId = subId;
+                      });
+                      _runSearch();
+                    },
+                    onOpenListing: (item) {
+                      ref
+                          .read(mallRepositoryProvider)
+                          .recordListingClick(item.id);
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              MallProductDetailScreen(initialListing: item),
+                        ),
+                      );
+                    },
+                    onOpenShop: (slug, name) {
+                      if (slug.isEmpty) return;
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => MallShopStorefrontScreen(
+                            shopSlug: slug,
+                            shopName: name,
+                          ),
+                        ),
+                      );
+                    },
+                    onAddToCart: (item) async {
+                      try {
+                        await ref
+                            .read(mallRepositoryProvider)
+                            .addToCart(listingId: item.id);
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Added "${item.title}" to cart'),
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Sign in to add to cart: $e'),
+                            ),
+                          );
+                        }
+                      }
+                    },
                   ),
                 ),
               ),
-              data: (snapshot) => RefreshIndicator(
-                onRefresh: _refreshAll,
-                child: _JumiaMarketplaceBody(
-                  snapshot: snapshot,
-                  searchResult: _searchResult,
-                  selectedParentCategoryId: _selectedParentCategoryId,
-                  selectedSubCategoryId: _selectedSubCategoryId,
-                  onCategorySelected: (parentId, subId) {
-                    setState(() {
-                      _selectedParentCategoryId = parentId;
-                      _selectedSubCategoryId = subId;
-                    });
-                    _runSearch();
-                  },
-                  onOpenListing: (item) {
-                    ref
-                        .read(mallRepositoryProvider)
-                        .recordListingClick(item.id);
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) =>
-                            MallProductDetailScreen(initialListing: item),
-                      ),
-                    );
-                  },
-                  onOpenShop: (slug, name) {
-                    if (slug.isEmpty) return;
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => MallShopStorefrontScreen(
-                          shopSlug: slug,
-                          shopName: name,
-                        ),
-                      ),
-                    );
-                  },
-                  onAddToCart: (item) async {
-                    try {
-                      await ref
-                          .read(mallRepositoryProvider)
-                          .addToCart(listingId: item.id);
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text('Added "${item.title}" to cart'),
-                          ),
-                        );
-                      }
-                    } catch (e) {
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('Sign in to add to cart: $e')),
-                        );
-                      }
-                    }
-                  },
-                ),
-              ),
             ),
-          ),
-        ],
+          ],
         ),
       ),
     );
@@ -406,7 +410,8 @@ class _SearchHeader extends StatelessWidget {
             decoration: InputDecoration(
               filled: true,
               fillColor: scheme.surface,
-              hintText: 'Search on ISPilo Mall — routers, ONUs, fiber, shops...',
+              hintText:
+                  'Search on ISPilo Mall — routers, ONUs, fiber, shops...',
               prefixIcon: const Icon(Icons.search),
               suffixIcon: searching
                   ? const Padding(
@@ -527,8 +532,8 @@ class _SearchHeader extends StatelessWidget {
   }
 }
 
-class _JumiaMarketplaceBody extends StatelessWidget {
-  const _JumiaMarketplaceBody({
+class _MallMarketplaceBody extends ConsumerWidget {
+  const _MallMarketplaceBody({
     required this.snapshot,
     required this.searchResult,
     required this.selectedParentCategoryId,
@@ -549,7 +554,7 @@ class _JumiaMarketplaceBody extends StatelessWidget {
   final ValueChanged<MallListingSummary> onAddToCart;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final textTheme = theme.textTheme;
     final scheme = theme.colorScheme;
@@ -558,7 +563,7 @@ class _JumiaMarketplaceBody extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(AppSpacing.lg),
       children: [
-        // 1. 24h Product Stories (WhatsApp-style Circular Green Shop Rings)
+        // 1. 24-hour product stories
         if (snapshot.stories.isNotEmpty) ...[
           Text('24h Product Stories', style: textTheme.titleMedium),
           const SizedBox(height: AppSpacing.sm),
@@ -570,9 +575,9 @@ class _JumiaMarketplaceBody extends StatelessWidget {
           const SizedBox(height: AppSpacing.lg),
         ],
 
-        // 2. Jumia-style Sponsored Flash Deals Banner Strip
+        // 2. Sponsored Flash Deals Banner Strip
         if (snapshot.sponsored.isNotEmpty) ...[
-          _JumiaSectionHeader(
+          _MallSectionHeader(
             title: 'Flash Deals & Sponsored',
             badge: 'SPONSORED',
             bannerColor: Colors.deepOrange,
@@ -588,36 +593,102 @@ class _JumiaMarketplaceBody extends StatelessWidget {
                 final sp = snapshot.sponsored[index];
                 return SizedBox(
                   width: 260,
-                  child: SoftSurface(
-                    padding: const EdgeInsets.all(AppSpacing.md),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(AppRadius.md),
+                    onTap: () async {
+                      final destination = sp.targetUrl.trim();
+                      final uri = Uri.tryParse(destination);
+                      if ((sp.targetType == 'url' ||
+                              sp.targetType == 'external') &&
+                          uri?.scheme == 'https') {
+                        await openExternalShareUrl(destination);
+                        return;
+                      }
+                      if (sp.targetType == 'listing' &&
+                          sp.targetId.isNotEmpty) {
+                        try {
+                          await ref
+                              .read(mallRepositoryProvider)
+                              .recordListingClick(sp.targetId);
+                          final detail = await ref
+                              .read(mallRepositoryProvider)
+                              .fetchListingDetail(sp.targetId);
+                          if (context.mounted) {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => MallProductDetailScreen(
+                                  initialListing: detail.listing,
+                                ),
+                              ),
+                            );
+                          }
+                        } catch (_) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'This promoted product is unavailable.',
+                                ),
+                              ),
+                            );
+                          }
+                        }
+                        return;
+                      }
+                      if (context.mounted) {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const MallShellScreen(),
                           ),
-                          decoration: BoxDecoration(
-                            color: Colors.deepOrange.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            'SPONSORED DEAL',
-                            style: textTheme.labelSmall?.copyWith(
-                              color: Colors.deepOrange,
-                              fontWeight: FontWeight.w800,
+                        );
+                      }
+                    },
+                    child: SoftSurface(
+                      padding: const EdgeInsets.all(AppSpacing.md),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.deepOrange.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              'SPONSORED DEAL',
+                              style: textTheme.labelSmall?.copyWith(
+                                color: Colors.deepOrange,
+                                fontWeight: FontWeight.w800,
+                              ),
                             ),
                           ),
-                        ),
-                        Text(
-                          sp.headline,
-                          style: textTheme.titleSmall,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
+                          Text(
+                            sp.headline,
+                            style: textTheme.titleSmall,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Row(
+                            children: [
+                              const Icon(Icons.open_in_new_rounded, size: 14),
+                              const SizedBox(width: 4),
+                              Text(
+                                sp.targetType == 'listing'
+                                    ? 'View product & message seller'
+                                    : 'View shop',
+                                style: textTheme.labelSmall?.copyWith(
+                                  color: scheme.primary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 );
@@ -629,7 +700,7 @@ class _JumiaMarketplaceBody extends StatelessWidget {
 
         // 3. Recently Uploaded across the whole system
         if (searchResult == null && snapshot.recentlyUploaded.isNotEmpty) ...[
-          const _JumiaSectionHeader(
+          const _MallSectionHeader(
             title: 'Recently Uploaded',
             badge: 'NEW ARRIVALS',
             bannerColor: Colors.teal,
@@ -645,7 +716,7 @@ class _JumiaMarketplaceBody extends StatelessWidget {
                 final item = snapshot.recentlyUploaded[idx];
                 return SizedBox(
                   width: 136,
-                  child: _JumiaProductCard(
+                  child: _MallProductCard(
                     item: item,
                     onTap: () => onOpenListing(item),
                     onShopTap: () => onOpenShop(item.shopSlug, item.shopName),
@@ -660,7 +731,7 @@ class _JumiaMarketplaceBody extends StatelessWidget {
 
         // 4. Highest Views / Most Popular across the whole system
         if (searchResult == null && snapshot.mostViewed.isNotEmpty) ...[
-          const _JumiaSectionHeader(
+          const _MallSectionHeader(
             title: 'Highest Views & Trending',
             badge: 'POPULAR',
             bannerColor: Colors.indigo,
@@ -676,7 +747,7 @@ class _JumiaMarketplaceBody extends StatelessWidget {
                 final item = snapshot.mostViewed[idx];
                 return SizedBox(
                   width: 136,
-                  child: _JumiaProductCard(
+                  child: _MallProductCard(
                     item: item,
                     highlightViews: true,
                     onTap: () => onOpenListing(item),
@@ -692,7 +763,10 @@ class _JumiaMarketplaceBody extends StatelessWidget {
 
         // 5. Verified Shops & Official Stores (tap to enter each shop)
         if (snapshot.shops.isNotEmpty) ...[
-          Text('Official Stores & Verified Shops', style: textTheme.titleMedium),
+          Text(
+            'Official Stores & Verified Shops',
+            style: textTheme.titleMedium,
+          ),
           const SizedBox(height: AppSpacing.sm),
           SizedBox(
             height: 118,
@@ -745,12 +819,16 @@ class _JumiaMarketplaceBody extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                           ),
                           Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text(
-                                '★ ${shop.averageRating.toStringAsFixed(1)} · ${shop.totalListings} items',
-                                style: textTheme.labelSmall,
+                              Expanded(
+                                child: Text(
+                                  '★ ${shop.averageRating.toStringAsFixed(1)} · ${shop.totalListings} items',
+                                  style: textTheme.labelSmall,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
+                              const SizedBox(width: 6),
                               Text(
                                 'Visit →',
                                 style: textTheme.labelSmall?.copyWith(
@@ -831,8 +909,8 @@ class _JumiaMarketplaceBody extends StatelessWidget {
           const SizedBox(height: AppSpacing.xl),
         ],
 
-        // 7. Random Products from Random Sellers (Jumia Responsive Grid)
-        _JumiaSectionHeader(
+        // 7. Random Products from Random Sellers (Responsive Grid)
+        _MallSectionHeader(
           title: searchResult != null
               ? 'Search Results (${searchResult!.total} via ${searchResult!.engine})'
               : 'Recommended & Random Picks from All Sellers',
@@ -858,7 +936,7 @@ class _JumiaMarketplaceBody extends StatelessWidget {
             itemCount: randomListings.length,
             itemBuilder: (context, index) {
               final item = randomListings[index];
-              return _JumiaProductCard(
+              return _MallProductCard(
                 item: item,
                 onTap: () => onOpenListing(item),
                 onShopTap: () => onOpenShop(item.shopSlug, item.shopName),
@@ -871,8 +949,8 @@ class _JumiaMarketplaceBody extends StatelessWidget {
   }
 }
 
-class _JumiaSectionHeader extends StatelessWidget {
-  const _JumiaSectionHeader({
+class _MallSectionHeader extends StatelessWidget {
+  const _MallSectionHeader({
     required this.title,
     required this.badge,
     required this.bannerColor,
@@ -926,8 +1004,8 @@ class _JumiaSectionHeader extends StatelessWidget {
   }
 }
 
-class _JumiaProductCard extends StatelessWidget {
-  const _JumiaProductCard({
+class _MallProductCard extends StatelessWidget {
+  const _MallProductCard({
     required this.item,
     required this.onTap,
     required this.onShopTap,
@@ -987,8 +1065,9 @@ class _JumiaProductCard extends StatelessWidget {
                             child: Icon(
                               Icons.router_outlined,
                               size: 32,
-                              color: scheme.onSurfaceVariant
-                                  .withValues(alpha: 0.6),
+                              color: scheme.onSurfaceVariant.withValues(
+                                alpha: 0.6,
+                              ),
                             ),
                           ),
                   ),
@@ -1020,7 +1099,7 @@ class _JumiaProductCard extends StatelessWidget {
                         ),
                       ),
                     ),
-                  // Circular quick-add "+" button (matches Jumia compact card)
+                  // Circular quick-add "+" button
                   Positioned(
                     top: 5,
                     right: 5,

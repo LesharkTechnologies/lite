@@ -258,23 +258,27 @@ class QuotationSummary {
     }
     return d.isNotEmpty
         ? '${d.substring(0, d.length ~/ 2)}XXXX'
-        : '2547956XXXX254';
+        : '';
   }
 
   String get displayCustomerPhone {
     if (isAccepted) {
       return customerPhone.isNotEmpty ? customerPhone : 'N/A';
     }
-    return customerPhone.isNotEmpty
-        ? maskPhone(customerPhone)
-        : '2547956XXXX254';
+    final masked = maskPhone(customerPhone);
+    return masked.isNotEmpty
+        ? masked
+        : 'Contact shared after request acceptance';
   }
 
   String get displayCompanyPhone {
     if (isAccepted) {
       return companyPhone.isNotEmpty ? companyPhone : 'N/A';
     }
-    return companyPhone.isNotEmpty ? maskPhone(companyPhone) : '2547956XXXX254';
+    final masked = maskPhone(companyPhone);
+    return masked.isNotEmpty
+        ? masked
+        : 'Contact shared after request acceptance';
   }
 
   String get shareUrl {

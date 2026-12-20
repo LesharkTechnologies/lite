@@ -24,7 +24,6 @@ import '../isp/data/isp_providers.dart';
 import '../mall/mall_seller_studio_screen.dart';
 import '../mall/providers.dart';
 import '../showcase/widgets/showcase_feed_view.dart';
-import '../social/providers.dart';
 
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key, required this.onSettings});
@@ -656,7 +655,11 @@ class _SignedInProfile extends ConsumerWidget {
                     subtitle: 'Upload or replace verification images',
                     onTap: () => context.push('/profile/identity'),
                   ),
-                  if (!(ref.watch(mallMyAccountProvider).asData?.value.isSeller ??
+                  if (!(ref
+                          .watch(mallMyAccountProvider)
+                          .asData
+                          ?.value
+                          .isSeller ??
                       false)) ...[
                     Divider(height: 1, color: scheme.outlineVariant),
                     TactileActionTile(
@@ -718,34 +721,20 @@ class _SignedInProfile extends ConsumerWidget {
                       color: scheme.onSurfaceVariant,
                     ),
                     onTap: () async {
-                      try {
-                        final url = await ref
-                            .read(socialRepositoryProvider)
-                            .myPublicProfileUrl();
-                        if (url.isNotEmpty) {
-                          await Clipboard.setData(ClipboardData(text: url));
-                        }
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                url.isNotEmpty
-                                    ? 'Copied public profile link: $url'
-                                    : 'Public profile link unavailable.',
-                              ),
-                            ),
-                          );
-                        }
-                      } catch (_) {
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Could not fetch public profile link. Please try again.',
-                              ),
-                            ),
-                          );
-                        }
+                      final role = user.role.toLowerCase();
+                      final route = role == 'isp'
+                          ? '/isps/${Uri.encodeComponent(user.userId)}'
+                          : role == 'technician'
+                          ? '/technicians/${Uri.encodeComponent(user.userId)}'
+                          : '/social/user/${Uri.encodeComponent(user.userId)}?name=${Uri.encodeQueryComponent(user.username.isNotEmpty ? '@${user.username}' : user.name)}&role=${Uri.encodeQueryComponent(user.role)}';
+                      final url = 'https://ispilo.co.ke$route';
+                      await Clipboard.setData(ClipboardData(text: url));
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Copied public profile link: $url'),
+                          ),
+                        );
                       }
                     },
                   ),
