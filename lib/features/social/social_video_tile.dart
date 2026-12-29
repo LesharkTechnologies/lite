@@ -60,6 +60,10 @@ class _SocialVideoTileState extends ConsumerState<SocialVideoTile>
   int _lastScrollSampleMs = 0;
   double _lastScrollPixels = 0;
   bool _showControls = true;
+  bool _recovering = false;
+  bool _autoRecoveryUsed = false;
+  int _loadGeneration = 0;
+  Duration _recoveryBaselinePosition = Duration.zero;
   late final String _tileId;
   String? _poolKey;
 
@@ -257,25 +261,41 @@ class _SocialVideoTileState extends ConsumerState<SocialVideoTile>
     if (mounted) setState(() {});
   }
 
-  Future<void> _load({bool recover = false}) async {
+  Future<void> _load({bool recover = false, bool manualRetry = false}) async {
+    if (recover && _recovering && !manualRetry) return;
+    if (manualRetry) {
+      _autoRecoveryUsed = false;
+    }
     final media = MediaUrlPolicy.parse(widget.media.url);
     if (media == null) {
       if (mounted) setState(() => _error = 'unavailable');
       return;
     }
+    final gen = ++_loadGeneration;
+    if (recover) {
+      _recovering = true;
+    }
     final pool = SocialVideoPool.instance;
     try {
       final tickets = ref.read(mediaTicketManagerProvider);
+      final shouldPlayNow = _wantPlaying && _screenActive;
       final controller = recover
-          ? await pool.recover(media.original, tickets, surface: widget.surface)
+          ? await pool.recover(
+              media.original,
+              tickets,
+              surface: widget.surface,
+              wantPlaying: shouldPlayNow,
+              muted: _muted,
+            )
           : await pool.acquire(
               media.original,
               tickets,
               surface: widget.surface,
             );
-      if (!mounted) return;
+      if (!mounted || gen != _loadGeneration) return;
       _controller?.removeListener(_onPlayerUpdate);
       controller.addListener(_onPlayerUpdate);
+      _recoveryBaselinePosition = controller.value.position;
       setState(() {
         _controller = controller;
         _error = null;
@@ -293,23 +313,54 @@ class _SocialVideoTileState extends ConsumerState<SocialVideoTile>
       }
       pool.preloadNextFor(widget.media.url, tickets, surface: widget.surface);
     } catch (e) {
-      if (mounted) setState(() => _error = e);
+      if (mounted && gen == _loadGeneration) {
+        setState(() => _error = e);
+      }
+    } finally {
+      if (gen == _loadGeneration) {
+        _recovering = false;
+      }
     }
   }
 
   void _onPlayerUpdate() {
-    if (!mounted) return;
+    if (!mounted || _recovering) return;
     final c = _controller;
     if (c == null) return;
-    if (c.value.hasError && _error == null) {
-      setState(() => _error = c.value.errorDescription ?? 'Playback error');
-    } else if (c.value.isBuffering && _wantPlaying) {
-      _bufferTimer ??= Timer(const Duration(seconds: 8), () {
-        _bufferTimer = null;
-        if (mounted && (_controller?.value.isBuffering ?? false)) {
-          _load(recover: true);
-        }
-      });
+    if (c.value.hasError) {
+      _bufferTimer?.cancel();
+      _bufferTimer = null;
+      if (_error != null) return;
+      if (!_autoRecoveryUsed) {
+        _autoRecoveryUsed = true;
+        unawaited(_load(recover: true));
+      } else {
+        setState(() => _error = c.value.errorDescription ?? 'Playback error');
+      }
+      return;
+    }
+
+    if (_autoRecoveryUsed &&
+        c.value.isInitialized &&
+        c.value.isPlaying &&
+        c.value.position >=
+            _recoveryBaselinePosition + const Duration(seconds: 2)) {
+      _autoRecoveryUsed = false;
+    }
+
+    if (c.value.isBuffering && _wantPlaying) {
+      if (!_autoRecoveryUsed) {
+        _bufferTimer ??= Timer(const Duration(seconds: 8), () {
+          _bufferTimer = null;
+          if (mounted &&
+              !_recovering &&
+              !_autoRecoveryUsed &&
+              (_controller?.value.isBuffering ?? false)) {
+            _autoRecoveryUsed = true;
+            unawaited(_load(recover: true));
+          }
+        });
+      }
     } else {
       _bufferTimer?.cancel();
       _bufferTimer = null;
@@ -368,6 +419,7 @@ class _SocialVideoTileState extends ConsumerState<SocialVideoTile>
 
   @override
   void dispose() {
+    ++_loadGeneration;
     WidgetsBinding.instance.removeObserver(this);
     _bufferTimer?.cancel();
     _controlsTimer?.cancel();
@@ -413,7 +465,7 @@ class _SocialVideoTileState extends ConsumerState<SocialVideoTile>
       return _VideoUnavailable(
         onRetry: () {
           setState(() => _error = null);
-          _load(recover: true);
+          _load(recover: true, manualRetry: true);
         },
       );
     }
@@ -678,7 +730,11 @@ class _VideoCover extends StatelessWidget {
 }
 
 class _PlayBadge extends StatelessWidget {
-  const _PlayBadge({this.playing = false, this.loading = false, this.size = 56});
+  const _PlayBadge({
+    this.playing = false,
+    this.loading = false,
+    this.size = 56,
+  });
 
   final bool playing;
   final bool loading;

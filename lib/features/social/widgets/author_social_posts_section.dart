@@ -278,6 +278,10 @@ class _ProfileAutoPlayVideoState extends ConsumerState<_ProfileAutoPlayVideo> {
   ScrollPosition? _scrollPosition;
   Object? _error;
   bool _shouldPlay = false;
+  bool _recovering = false;
+  bool _autoRecoveryUsed = false;
+  int _loadGeneration = 0;
+  Duration _recoveryBaselinePosition = Duration.zero;
   bool _muted = SocialVideoPool.instance.userMuted;
 
   @override
@@ -300,41 +304,72 @@ class _ProfileAutoPlayVideoState extends ConsumerState<_ProfileAutoPlayVideo> {
     );
   }
 
-  Future<void> _load({bool recover = false}) async {
+  Future<void> _load({bool recover = false, bool manualRetry = false}) async {
+    if (recover && _recovering && !manualRetry) return;
+    if (manualRetry) {
+      _autoRecoveryUsed = false;
+    }
     final parsed = MediaUrlPolicy.parse(widget.media.url);
     if (parsed == null) {
       if (mounted) setState(() => _error = 'Video unavailable');
       return;
+    }
+    final gen = ++_loadGeneration;
+    if (recover) {
+      _recovering = true;
     }
     try {
       final controller = recover
           ? await SocialVideoPool.instance.recover(
               parsed.original,
               ref.read(mediaTicketManagerProvider),
+              wantPlaying: _shouldPlay,
+              muted: _muted,
             )
           : await SocialVideoPool.instance.acquire(
               parsed.original,
               ref.read(mediaTicketManagerProvider),
             );
-      if (!mounted) return;
+      if (!mounted || gen != _loadGeneration) return;
       _controller?.removeListener(_playerChanged);
       controller.addListener(_playerChanged);
+      _recoveryBaselinePosition = controller.value.position;
       setState(() {
         _controller = controller;
         _error = null;
       });
       await _syncPlayback();
     } catch (error) {
-      if (mounted) setState(() => _error = error);
+      if (mounted && gen == _loadGeneration) {
+        setState(() => _error = error);
+      }
+    } finally {
+      if (gen == _loadGeneration) {
+        _recovering = false;
+      }
     }
   }
 
   void _playerChanged() {
-    if (!mounted) return;
+    if (!mounted || _recovering) return;
     final value = _controller?.value;
-    if (value?.hasError == true && _error == null) {
-      setState(() => _error = value?.errorDescription ?? 'Playback error');
+    if (value?.hasError == true) {
+      if (_error != null) return;
+      if (!_autoRecoveryUsed) {
+        _autoRecoveryUsed = true;
+        unawaited(_load(recover: true));
+      } else {
+        setState(() => _error = value?.errorDescription ?? 'Playback error');
+      }
     } else {
+      if (_autoRecoveryUsed &&
+          value != null &&
+          value.isInitialized &&
+          value.isPlaying &&
+          value.position >=
+              _recoveryBaselinePosition + const Duration(seconds: 2)) {
+        _autoRecoveryUsed = false;
+      }
       setState(() {});
     }
   }
@@ -379,6 +414,7 @@ class _ProfileAutoPlayVideoState extends ConsumerState<_ProfileAutoPlayVideo> {
 
   @override
   void dispose() {
+    ++_loadGeneration;
     _scrollPosition?.removeListener(_updatePlaybackForViewport);
     final controller = _controller;
     controller?.removeListener(_playerChanged);
@@ -410,7 +446,10 @@ class _ProfileAutoPlayVideoState extends ConsumerState<_ProfileAutoPlayVideo> {
               if (_error != null)
                 Center(
                   child: FilledButton.tonalIcon(
-                    onPressed: () => _load(recover: true),
+                    onPressed: () {
+                      setState(() => _error = null);
+                      _load(recover: true, manualRetry: true);
+                    },
                     icon: const Icon(Icons.refresh_rounded),
                     label: const Text('Retry video'),
                   ),

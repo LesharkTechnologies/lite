@@ -12,8 +12,12 @@ class _WebMediaLocalStore implements MediaLocalStore {
   static const int _maxEphemeralMemBytes = 32 * 1024 * 1024;
   static const int _maxChatMemBytes = 48 * 1024 * 1024;
 
+  static const int _maxUnplayableEntries = 200;
+  static const Duration _unplayableCooldown = Duration(minutes: 15);
+
   final LinkedHashMap<String, Uint8List> _ephemeral = LinkedHashMap();
   final LinkedHashMap<String, Uint8List> _chat = LinkedHashMap();
+  final LinkedHashMap<String, DateTime> _unplayableUntil = LinkedHashMap();
   int _ephemeralBytes = 0;
   int _chatBytes = 0;
 
@@ -80,8 +84,45 @@ class _WebMediaLocalStore implements MediaLocalStore {
   }) async => null;
 
   @override
+  Future<void> invalidate(
+    String canonicalUrl, {
+    MediaStorageTier? tier,
+    bool markUnplayable = false,
+  }) async {
+    final key = _key(canonicalUrl);
+    if (markUnplayable) {
+      _unplayableUntil.remove(key);
+      _unplayableUntil[key] = DateTime.now().toUtc().add(_unplayableCooldown);
+      while (_unplayableUntil.length > _maxUnplayableEntries) {
+        _unplayableUntil.remove(_unplayableUntil.keys.first);
+      }
+    }
+    if (tier == null || tier == MediaStorageTier.ephemeralCache) {
+      final removed = _ephemeral.remove(key);
+      if (removed != null) _ephemeralBytes -= removed.length;
+    }
+    if (tier == null || tier == MediaStorageTier.permanentChat) {
+      final removed = _chat.remove(key);
+      if (removed != null) _chatBytes -= removed.length;
+    }
+  }
+
+  @override
+  bool isMarkedUnplayable(String canonicalUrl) {
+    final key = _key(canonicalUrl);
+    final until = _unplayableUntil[key];
+    if (until == null) return false;
+    if (!until.isAfter(DateTime.now().toUtc())) {
+      _unplayableUntil.remove(key);
+      return false;
+    }
+    return true;
+  }
+
+  @override
   Future<void> clearEphemeralCache() async {
     _ephemeral.clear();
     _ephemeralBytes = 0;
+    _unplayableUntil.clear();
   }
 }
