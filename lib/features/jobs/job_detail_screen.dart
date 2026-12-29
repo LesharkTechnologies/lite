@@ -80,10 +80,13 @@ class _JobDetailBody extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final role = ref.watch(sessionRoleProvider).asData?.value;
     final hasSession = ref.watch(hasSessionProvider).asData?.value ?? false;
-    final currentUserId =
-        ref.watch(currentProfileProvider).asData?.value.userId ?? '';
+    final role = hasSession
+        ? ref.watch(sessionRoleProvider).asData?.value
+        : null;
+    final currentUserId = hasSession
+        ? ref.watch(currentProfileProvider).asData?.value.userId ?? ''
+        : '';
     final isSelfRequested =
         currentUserId.isNotEmpty &&
         job.requesterId.isNotEmpty &&

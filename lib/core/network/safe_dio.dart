@@ -14,6 +14,7 @@ import '../system/app_runtime_status.dart';
 import 'auth_interceptor.dart';
 import 'connectivity_service.dart';
 import 'offline_outbox.dart';
+import 'session_token_refresher.dart';
 
 /// Builds the only HTTP client the app should use.
 abstract final class SafeDio {
@@ -21,6 +22,7 @@ abstract final class SafeDio {
     required TokenStore tokens,
     required AuthSessionCoordinator sessions,
     required TokenRefresher refresh,
+    SessionTokenRefresher? refresher,
     required DiagnosticQueue diagnostics,
     SessionExpiredCallback? onSessionExpired,
   }) {
@@ -52,6 +54,7 @@ abstract final class SafeDio {
         tokens: tokens,
         sessions: sessions,
         refresh: refresh,
+        refresher: refresher,
         apiOrigin: Uri.parse(ApiConfig.baseUrl),
         onSessionExpired: onSessionExpired,
       ),
@@ -90,8 +93,7 @@ class _DeviceFingerprintInterceptor extends Interceptor {
       final lowerMsg = msg.toLowerCase();
       if (code == 'device_blocked') {
         final reason =
-            data['block_reason']?.toString() ??
-            (msg.isNotEmpty ? msg : '');
+            data['block_reason']?.toString() ?? (msg.isNotEmpty ? msg : '');
         AppRuntimeGuard.markDeviceBlocked(reason);
       } else if (code == 'account_suspended' ||
           lowerMsg.contains('account is suspended') ||
@@ -107,10 +109,7 @@ class _DeviceFingerprintInterceptor extends Interceptor {
             (data['retry_after'] as num?)?.toInt() ??
             int.tryParse(res?.headers.value('retry-after') ?? '') ??
             120;
-        AppRuntimeGuard.markMaintenance(
-          message,
-          retryAfterSeconds: retryAfter,
-        );
+        AppRuntimeGuard.markMaintenance(message, retryAfterSeconds: retryAfter);
       }
     }
     handler.next(err);

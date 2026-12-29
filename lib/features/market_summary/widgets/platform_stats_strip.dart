@@ -11,14 +11,36 @@ import '../data/market_summary_repository.dart';
 /// The backend `/api/v1/market-summary` API continues to report raw DB counts.
 const int kBaselineCustomersOffset = 36;
 
-/// Live community stats strip displaying ISPs, Technicians, Customers (+36),
-/// and Total Joined users. Auto-refreshes every 1 minute while visible.
+/// Distribution of [kBaselineCustomersOffset] across seven launch counties.
+/// Keys are lowercase to match county lookups case-insensitively.
+/// Total must equal [kBaselineCustomersOffset].
+const Map<String, int> kBaselineCustomersByCounty = {
+  'nairobi': 12,
+  'kiambu': 6,
+  'mombasa': 5,
+  'nakuru': 5,
+  'kisumu': 4,
+  'uasin gishu': 2,
+  'machakos': 2,
+};
+
+/// Returns the display-only customer baseline for [county].
+///
+/// - Nationwide (null/blank) receives the full [kBaselineCustomersOffset].
+/// - A listed launch county receives only its distributed share.
+/// - Other counties receive no baseline, avoiding showing the same 36
+///   customers in every county.
+int baselineCustomersForCounty(String? county) {
+  final key = county?.trim().toLowerCase() ?? '';
+  if (key.isEmpty) return kBaselineCustomersOffset;
+  return kBaselineCustomersByCounty[key] ?? 0;
+}
+
+/// Live community stats strip displaying ISPs, Technicians, Customers (+36
+/// distributed by county), and Total Joined users. Auto-refreshes every 1
+/// minute while visible.
 class PlatformStatsStrip extends ConsumerStatefulWidget {
-  const PlatformStatsStrip({
-    super.key,
-    this.county,
-    this.compact = false,
-  });
+  const PlatformStatsStrip({super.key, this.county, this.compact = false});
 
   final String? county;
   final bool compact;
@@ -30,11 +52,8 @@ class PlatformStatsStrip extends ConsumerStatefulWidget {
 class _PlatformStatsStripState extends ConsumerState<PlatformStatsStrip> {
   Timer? _refreshTimer;
 
-  MarketSummaryQuery get _query => (
-        county: widget.county,
-        service: '',
-        period: '30d',
-      );
+  MarketSummaryQuery get _query =>
+      (county: widget.county, service: '', period: '30d');
 
   @override
   void initState() {
@@ -61,7 +80,8 @@ class _PlatformStatsStripState extends ConsumerState<PlatformStatsStrip> {
 
     final isps = overview.activeIsps;
     final techs = overview.activeTechnicians;
-    final customers = overview.activeCustomers + kBaselineCustomersOffset;
+    final customers =
+        overview.activeCustomers + baselineCustomersForCounty(widget.county);
     final total = isps + techs + customers;
 
     final theme = Theme.of(context);

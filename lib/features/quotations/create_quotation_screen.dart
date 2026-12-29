@@ -409,7 +409,7 @@ class _CreateQuotationScreenState extends ConsumerState<CreateQuotationScreen> {
           const Scaffold(body: Center(child: CircularProgressIndicator())),
       error: (_, _) => const _CreateQuotationDenied(),
       data: (role) {
-        if (role != 'isp' && role != 'technician') {
+        if (role != 'isp' && role != 'technician' && role != 'customer') {
           return const _CreateQuotationDenied();
         }
         final units = ref.watch(quotationUnitsProvider);
@@ -441,7 +441,7 @@ class _CreateQuotationScreenState extends ConsumerState<CreateQuotationScreen> {
                       statusLabel: 'Editing unavailable',
                       title: 'This quotation can no longer be edited',
                       body: existing.issuerId != currentUserId
-                          ? 'Only the issuing ISP or technician can edit this quotation.'
+                          ? 'Only the quotation creator can edit this quotation.'
                           : 'Accepted, rejected, and expired quotations cannot be modified.',
                       primaryLabel: 'Back to quotation',
                       onPrimary: () => context.go(
@@ -464,26 +464,25 @@ class _CreateQuotationScreenState extends ConsumerState<CreateQuotationScreen> {
           );
         }
 
-        final targets = ref.watch(quotationTargetsProvider(role!));
+        final targets = role == 'customer'
+            ? const AsyncValue<List<QuotationTarget>>.data(<QuotationTarget>[])
+            : ref.watch(quotationTargetsProvider(role!));
         return Scaffold(
           appBar: AppBar(
             leading: const AppBackButton(fallback: '/quotations'),
             title: const Text('Create quotation'),
           ),
           body: ResponsivePageFrame(
-            child: targets.when(
+            child: units.when(
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (_, _) => _LoadFailure(
-                title: 'We can’t load eligible requests',
-                onRetry: () => ref.invalidate(quotationTargetsProvider(role)),
+                title: 'We can’t load quotation units',
+                onRetry: () => ref.invalidate(quotationUnitsProvider),
               ),
-              data: (targets) => units.when(
-                loading: () => const Center(child: CircularProgressIndicator()),
-                error: (_, _) => _LoadFailure(
-                  title: 'We can’t load quotation units',
-                  onRetry: () => ref.invalidate(quotationUnitsProvider),
-                ),
-                data: (units) => _buildForm(role, targets, units),
+              data: (units) => _buildForm(
+                role!,
+                targets.asData?.value ?? const <QuotationTarget>[],
+                units,
               ),
             ),
           ),
@@ -518,29 +517,22 @@ class _CreateQuotationScreenState extends ConsumerState<CreateQuotationScreen> {
               )
               .take(5)
               .toList(growable: false);
-    if (!_isEditing && targets.isEmpty) {
-      return SystemStateView(
-        variant: SystemStateVariant.launch,
-        statusLabel: 'No eligible requests',
-        title: 'There is nothing to quote yet',
-        body: 'A customer request must be directed, assigned, or applied to your account before you can create a quotation.',
-        primaryLabel: role == 'technician'
-            ? 'Open technician workspace'
-            : 'Back to quotations',
-        onPrimary: () =>
-            context.go(role == 'technician' ? '/technician' : '/quotations'),
-      );
-    }
-
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final wide = MediaQuery.sizeOf(context).width >= 760;
     final profile = ref.watch(currentProfileProvider).asData?.value;
     final hasUsername = profile != null && profile.username.trim().isNotEmpty;
+    final selfHandle = profile != null && profile.displayHandle.trim().isNotEmpty
+        ? profile.displayHandle.trim()
+        : 'Me';
     final issuerDisplayName =
-        (hasUsername && profile.displayName.trim().isNotEmpty)
+        (role == 'isp' &&
+            profile != null &&
+            profile.displayName.trim().isNotEmpty)
         ? profile.displayName.trim()
-        : (profile?.name.trim() ?? '');
+        : (hasUsername
+              ? '@${profile.username.trim().replaceFirst('@', '')}'
+              : (profile?.name.trim() ?? ''));
     final issuerLogoUrl = profile?.avatarUrl.trim() ?? '';
     return Form(
       key: _formKey,
@@ -685,64 +677,74 @@ class _CreateQuotationScreenState extends ConsumerState<CreateQuotationScreen> {
               ),
               const SizedBox(height: AppSpacing.md),
             ],
-            Text('Customer and job', style: theme.textTheme.titleMedium),
+            Text('Recipient & job', style: theme.textTheme.titleMedium),
             const SizedBox(height: AppSpacing.sm),
-            TextFormField(
-              controller: _jobId,
-              enabled: !_busy,
-              textInputAction: TextInputAction.search,
-              inputFormatters: [LengthLimitingTextInputFormatter(160)],
-              decoration: InputDecoration(
-                labelText: 'Search by customer name or Job ref',
-                hintText: 'Example: Customer name or 10-char Job prefix',
-                helperText:
-                    'Type a customer name or 10-character job prefix to select.',
-                prefixIcon: const Icon(Icons.person_search_rounded),
-                suffixIcon: IconButton(
-                  tooltip: 'Paste Job ref',
-                  onPressed: _busy ? null : () => _pasteJobId(targets),
-                  icon: const Icon(Icons.content_paste_rounded),
+            if (targets.isNotEmpty) ...[
+              TextFormField(
+                controller: _jobId,
+                enabled: !_busy,
+                textInputAction: TextInputAction.search,
+                inputFormatters: [LengthLimitingTextInputFormatter(160)],
+                decoration: InputDecoration(
+                  labelText: 'Search by @username or Job ref (optional)',
+                  hintText: 'Leave blank to create a quotation for yourself',
+                  helperText:
+                      'Pick a customer request or keep Personal / self quotation below.',
+                  prefixIcon: const Icon(Icons.person_search_rounded),
+                  suffixIcon: IconButton(
+                    tooltip: 'Paste Job ref',
+                    onPressed: _busy ? null : () => _pasteJobId(targets),
+                    icon: const Icon(Icons.content_paste_rounded),
+                  ),
                 ),
+                onChanged: (value) => _applyJobQuery(value, targets),
               ),
-              onChanged: (value) => _applyJobQuery(value, targets),
-            ),
-            if (suggestions.isNotEmpty && selectedTarget == null) ...[
-              const SizedBox(height: AppSpacing.sm),
-              Container(
-                decoration: BoxDecoration(
-                  color: scheme.surfaceContainerLow,
-                  borderRadius: BorderRadius.circular(AppRadius.md),
-                  border: Border.all(color: scheme.outlineVariant),
-                ),
-                child: Column(
-                  children: [
-                    for (final target in suggestions)
-                      ListTile(
-                        leading: const Icon(Icons.person_search_outlined),
-                        title: Text(target.displayCustomer),
-                        subtitle: Text(
-                          '${target.serviceType} · Job #${target.shortRequestId}',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
+              if (suggestions.isNotEmpty && selectedTarget == null) ...[
+                const SizedBox(height: AppSpacing.sm),
+                Container(
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(AppRadius.md),
+                    border: Border.all(color: scheme.outlineVariant),
+                  ),
+                  child: Column(
+                    children: [
+                      for (final target in suggestions)
+                        ListTile(
+                          leading: const Icon(Icons.person_search_outlined),
+                          title: Text(target.displayCustomer),
+                          subtitle: Text(
+                            '${target.serviceType} · Job #${target.shortRequestId}',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          onTap: _busy ? null : () => _selectTarget(target),
                         ),
-                        onTap: _busy ? null : () => _selectTarget(target),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
+              ],
+              const SizedBox(height: AppSpacing.md),
             ],
-            const SizedBox(height: AppSpacing.md),
             DropdownButtonFormField<String>(
               key: ValueKey(
-                'quotation-target-${selectedTarget?.requestId}-${targets.length}',
+                'quotation-target-${selectedTarget?.requestId ?? '__self__'}-${targets.length}',
               ),
-              initialValue: selectedTarget?.requestId,
+              initialValue: selectedTarget?.requestId ?? '__self__',
               isExpanded: true,
               decoration: const InputDecoration(
-                labelText: 'Choose customer request',
-                prefixIcon: Icon(Icons.assignment_outlined),
+                labelText: 'Quotation recipient',
+                prefixIcon: Icon(Icons.assignment_ind_outlined),
               ),
               items: [
+                DropdownMenuItem(
+                  value: '__self__',
+                  child: Text(
+                    'Personal / self quotation · You ($selfHandle)',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
                 for (final target in targets)
                   DropdownMenuItem(
                     value: target.requestId,
@@ -753,16 +755,64 @@ class _CreateQuotationScreenState extends ConsumerState<CreateQuotationScreen> {
                     ),
                   ),
               ],
-              validator: (value) => value == null ? 'Choose a request' : null,
               onChanged: _busy
                   ? null
                   : (value) {
+                      if (value == null || value == '__self__') {
+                        setState(() {
+                          _requestId = null;
+                          _customerId = null;
+                          _jobId.clear();
+                          _error = null;
+                        });
+                        return;
+                      }
                       final target = targets.firstWhere(
                         (item) => item.requestId == value,
                       );
                       _selectTarget(target);
                     },
             ),
+            if (selectedTarget == null) ...[
+              const SizedBox(height: AppSpacing.md),
+              Container(
+                padding: const EdgeInsets.all(AppSpacing.md),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  border: Border.all(color: scheme.outlineVariant),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.bookmark_added_outlined,
+                      color: scheme.primary,
+                    ),
+                    const SizedBox(width: AppSpacing.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Prepared for You ($selfHandle)',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Personal quotation draft — save items, generate a branded PDF, or share the quotation link anytime without needing an active request.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             if (selectedTarget != null) ...[
               const SizedBox(height: AppSpacing.md),
               Container(
@@ -1187,13 +1237,17 @@ class _CreateQuotationScreenState extends ConsumerState<CreateQuotationScreen> {
           .where((term) => term.isNotEmpty)
           .toList(growable: false);
       final expiresAt = DateTime.now().add(Duration(days: _validityDays));
-      final companyLogoUrl =
-          ref.read(currentProfileProvider).asData?.value.avatarUrl.trim() ?? '';
+      final currentProfile = ref.read(currentProfileProvider).asData?.value;
+      final companyLogoUrl = currentProfile?.avatarUrl.trim() ?? '';
+      final effectiveRequestId = (_requestId ?? '').trim();
+      final effectiveCustomerId = effectiveRequestId.isEmpty
+          ? (currentProfile?.userId.trim() ?? '')
+          : (_customerId ?? '').trim();
       final quotation = _isEditing
           ? await repo.update(
               id: widget.quotationId!,
-              customerId: _customerId ?? '',
-              requestId: _requestId ?? '',
+              customerId: (_customerId ?? '').trim(),
+              requestId: effectiveRequestId,
               items: items,
               companyLogoUrl: companyLogoUrl,
               transportAmount: parsedTransport,
@@ -1205,8 +1259,8 @@ class _CreateQuotationScreenState extends ConsumerState<CreateQuotationScreen> {
               topology: _topology,
             )
           : await repo.create(
-              customerId: _customerId ?? '',
-              requestId: _requestId ?? '',
+              customerId: effectiveCustomerId,
+              requestId: effectiveRequestId,
               idempotencyKey: _idempotencyKey ??= const Uuid().v4(),
               items: items,
               companyLogoUrl: companyLogoUrl,

@@ -185,6 +185,8 @@ class MallListingSummary {
     this.compareAtPriceMinor,
     this.shopName = '',
     this.shopSlug = '',
+    this.shopLogoUrl = '',
+    this.shopOwnerAvatarUrl = '',
     this.catalogueProductId,
     this.description = '',
     this.currency = 'KES',
@@ -210,6 +212,8 @@ class MallListingSummary {
   final String shopId;
   final String shopName;
   final String shopSlug;
+  final String shopLogoUrl;
+  final String shopOwnerAvatarUrl;
   final String? catalogueProductId;
   final String title;
   final String description;
@@ -285,6 +289,8 @@ class MallListingSummary {
       shopId: (json['shop_id'] ?? '').toString(),
       shopName: (json['shop_name'] ?? '').toString(),
       shopSlug: (json['shop_slug'] ?? '').toString(),
+      shopLogoUrl: (json['shop_logo_url'] ?? '').toString(),
+      shopOwnerAvatarUrl: (json['shop_owner_avatar_url'] ?? '').toString(),
       catalogueProductId: json['catalogue_product_id']?.toString(),
       title: (json['title'] ?? '').toString(),
       description: (json['description'] ?? '').toString(),
@@ -411,6 +417,49 @@ class MallPlan {
   }
 }
 
+class MallSponsorshipPlan {
+  const MallSponsorshipPlan({
+    required this.id,
+    required this.code,
+    required this.displayName,
+    required this.durationDays,
+    required this.durationWeeks,
+    required this.priceMinor,
+    this.currency = 'KES',
+    this.active = true,
+  });
+
+  final String id;
+  final String code;
+  final String displayName;
+  final int durationDays;
+  final int durationWeeks;
+  final int priceMinor;
+  final String currency;
+  final bool active;
+
+  String get formattedPrice => formatMinorMoney(priceMinor, currency);
+
+  String get durationLabel =>
+      '$durationWeeks ${durationWeeks == 1 ? 'week' : 'weeks'} · $durationDays days';
+
+  factory MallSponsorshipPlan.fromJson(Map<String, dynamic> json) {
+    final days = (json['duration_days'] as num?)?.toInt() ?? 7;
+    final weeks =
+        (json['duration_weeks'] as num?)?.toInt() ?? (days / 7).round();
+    return MallSponsorshipPlan(
+      id: (json['id'] ?? '').toString(),
+      code: (json['code'] ?? '').toString(),
+      displayName: (json['display_name'] ?? '').toString(),
+      durationDays: days,
+      durationWeeks: weeks < 1 ? 1 : weeks,
+      priceMinor: (json['price_minor'] as num?)?.toInt() ?? 0,
+      currency: (json['currency'] ?? 'KES').toString(),
+      active: json['active'] != false,
+    );
+  }
+}
+
 class MallSponsoredItem {
   const MallSponsoredItem({
     required this.id,
@@ -419,6 +468,21 @@ class MallSponsoredItem {
     this.targetUrl = '',
     required this.slot,
     required this.headline,
+    this.shopId = '',
+    this.bidMinor = 0,
+    this.currency = 'KES',
+    this.planId = '',
+    this.durationDays = 7,
+    this.state = 'active',
+    this.adminNote = '',
+    this.paymentIntentId = '',
+    this.paymentState = '',
+    this.paymentReference = '',
+    this.payerPhone = '',
+    this.startsAt,
+    this.endsAt,
+    this.impressions = 0,
+    this.clicks = 0,
   });
 
   final String id;
@@ -427,16 +491,104 @@ class MallSponsoredItem {
   final String targetUrl;
   final String slot;
   final String headline;
+  final String shopId;
+  final int bidMinor;
+  final String currency;
+  final String planId;
+  final int durationDays;
+  final String state;
+  final String adminNote;
+  final String paymentIntentId;
+  final String paymentState;
+  final String paymentReference;
+  final String payerPhone;
+  final DateTime? startsAt;
+  final DateTime? endsAt;
+  final int impressions;
+  final int clicks;
+
+  bool get isActive => state == 'active';
 
   factory MallSponsoredItem.fromJson(Map<String, dynamic> json) {
+    String text(String key) => (json[key] ?? '').toString();
+    int number(String key) => (json[key] as num?)?.toInt() ?? 0;
+    DateTime? date(String key) => DateTime.tryParse(text(key))?.toLocal();
     return MallSponsoredItem(
-      id: (json['id'] ?? '').toString(),
-      targetType: (json['target_type'] ?? 'listing').toString(),
-      targetId: (json['target_id'] ?? '').toString(),
-      targetUrl: (json['target_url'] ?? json['destination_url'] ?? '')
-          .toString(),
-      slot: (json['slot'] ?? 'home_hero').toString(),
-      headline: (json['headline'] ?? 'Sponsored Deal').toString(),
+      id: text('id'),
+      targetType: text('target_type').isEmpty ? 'listing' : text('target_type'),
+      targetId: text('target_id'),
+      targetUrl: text('target_url').isNotEmpty
+          ? text('target_url')
+          : text('destination_url'),
+      slot: text('slot').isEmpty ? 'home_hero' : text('slot'),
+      headline: text('headline').isEmpty ? 'Sponsored Deal' : text('headline'),
+      shopId: text('shop_id'),
+      bidMinor: number('bid_minor'),
+      currency: text('currency').isEmpty ? 'KES' : text('currency'),
+      planId: text('plan_id'),
+      durationDays: number('duration_days') < 7 ? 7 : number('duration_days'),
+      state: text('state').isEmpty ? 'active' : text('state'),
+      adminNote: text('admin_note'),
+      paymentIntentId: text('payment_intent_id'),
+      paymentState: text('payment_state'),
+      paymentReference: text('payment_reference'),
+      payerPhone: text('payer_phone'),
+      startsAt: date('starts_at'),
+      endsAt: date('ends_at'),
+      impressions: number('impressions'),
+      clicks: number('clicks'),
+    );
+  }
+}
+
+class MallSponsorshipCreateResult {
+  const MallSponsorshipCreateResult({
+    required this.sponsorship,
+    this.paymentIntentId = '',
+    this.paymentState = '',
+    this.providerReference = '',
+    this.stkPushTriggered = false,
+    this.providerTransactionId = '',
+    this.providerCheckoutId = '',
+    this.payerPhone = '',
+    this.promptMessage = '',
+    this.paymentError = '',
+    this.retryAvailable = false,
+  });
+
+  final MallSponsoredItem sponsorship;
+  final String paymentIntentId;
+  final String paymentState;
+  final String providerReference;
+  final bool stkPushTriggered;
+  final String providerTransactionId;
+  final String providerCheckoutId;
+  final String payerPhone;
+  final String promptMessage;
+  final String paymentError;
+  final bool retryAvailable;
+
+  factory MallSponsorshipCreateResult.fromJson(Map<String, dynamic> json) {
+    final spMap = json['sponsorship'] is Map
+        ? Map<String, dynamic>.from(json['sponsorship'] as Map)
+        : <String, dynamic>{};
+    final piMap = json['payment_intent'] is Map
+        ? Map<String, dynamic>.from(json['payment_intent'] as Map)
+        : <String, dynamic>{};
+    String text(Map<String, dynamic> source, String key) =>
+        (source[key] ?? '').toString();
+    return MallSponsorshipCreateResult(
+      sponsorship: MallSponsoredItem.fromJson(spMap),
+      paymentIntentId: text(piMap, 'id'),
+      paymentState: text(piMap, 'state'),
+      providerReference: text(piMap, 'provider_reference'),
+      stkPushTriggered: json['stk_push_triggered'] == true,
+      providerTransactionId: text(json, 'provider_transaction_id'),
+      providerCheckoutId: text(json, 'provider_checkout_id'),
+      payerPhone: text(json, 'payer_phone'),
+      promptMessage: text(json, 'prompt_message'),
+      paymentError: text(json, 'payment_error'),
+      retryAvailable: json['retry_available'] == true,
     );
   }
 }

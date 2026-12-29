@@ -312,10 +312,15 @@ class _IspHomeOverview extends ConsumerWidget {
     final techniciansAsync = ref.watch(allTechniciansProvider(county));
 
     final ispName =
-        profile?['name']?.toString() ??
-        currentProfile?.name.trim() ??
-        'ISP workspace';
-    final firstName = currentProfile?.name.trim().split(' ').first ?? '';
+        profile?['display_name']?.toString().trim().isNotEmpty == true
+        ? profile!['display_name'].toString().trim()
+        : (profile?['name']?.toString() ??
+              currentProfile?.name.trim() ??
+              'ISP workspace');
+    final handleLabel = currentProfile != null &&
+            currentProfile.username.trim().isNotEmpty
+        ? currentProfile.displayHandle
+        : '';
     final rawCoverage = profile?['coverage_areas'];
     final coverageCount = rawCoverage is List
         ? rawCoverage.whereType<String>().length
@@ -457,8 +462,8 @@ class _IspHomeOverview extends ConsumerWidget {
         children: [
           HomeTopBar(
             title: ref.strings.welcomeToIspilo,
-            subtitle: firstName.isNotEmpty
-                ? '${ref.strings.isSw ? 'Habari' : 'Hello'}, $firstName · $ispName'
+            subtitle: handleLabel.isNotEmpty && handleLabel != ispName
+                ? '${ref.strings.isSw ? 'Habari' : 'Hello'}, $handleLabel · $ispName'
                 : ispName,
             avatarUrl: currentProfile?.avatarUrl,
             unreadCount: unreadCount,

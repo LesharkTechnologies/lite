@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/app_providers.dart';
+import 'data/customer_cards_repository.dart';
+import 'data/customer_with_jobs_card.dart';
 import 'data/discovery_repository.dart';
 import 'data/isp_details.dart';
 import 'data/isp_details_repository.dart';
@@ -102,6 +104,18 @@ final allPublicJobsProvider = FutureProvider.autoDispose
     .family<List<PublicJobCard>, String?>(
       (ref, county) => ref
           .watch(publicJobCardsRepositoryProvider)
+          .load(county: county, limit: 100),
+    );
+
+final publicCustomerCardsRepositoryProvider =
+    Provider<PublicCustomerCardsRepository>(
+      (ref) => PublicCustomerCardsRepository(ref.watch(safeDioProvider)),
+    );
+
+final allCustomersWithJobsProvider = FutureProvider.autoDispose
+    .family<List<CustomerWithJobsCard>, String?>(
+      (ref, county) => ref
+          .watch(publicCustomerCardsRepositoryProvider)
           .load(county: county, limit: 100),
     );
 

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -5,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/location/live_location_service.dart';
 import '../../../theme/app_tokens.dart';
 import '../../media/media_repository.dart';
+import '../../profile/providers.dart';
 import '../data/mall_models.dart';
 import '../providers.dart';
 import 'mall_story_rings_rail.dart';
@@ -41,6 +44,7 @@ class _MallEditShopSheetState extends ConsumerState<MallEditShopSheet> {
   double? _lat;
   double? _lng;
   XFile? _newLogoFile;
+  Uint8List? _newLogoBytes;
   bool _locating = false;
   bool _saving = false;
 
@@ -66,7 +70,12 @@ class _MallEditShopSheetState extends ConsumerState<MallEditShopSheet> {
       imageQuality: 85,
     );
     if (file != null && mounted) {
-      setState(() => _newLogoFile = file);
+      final bytes = await file.readAsBytes();
+      if (!mounted) return;
+      setState(() {
+        _newLogoFile = file;
+        _newLogoBytes = bytes;
+      });
     }
   }
 
@@ -113,6 +122,9 @@ class _MallEditShopSheetState extends ConsumerState<MallEditShopSheet> {
             .read(mediaRepositoryProvider)
             .upload(_newLogoFile!, MediaKind.mallLogo);
       }
+      final ownerAvatar =
+          ref.read(currentProfileProvider).asData?.value.avatarUrl.trim() ??
+          widget.shop.ownerAvatarUrl;
       final updated = await ref.read(mallRepositoryProvider).updateShop(
             shopId: widget.shop.id,
             name: name,
@@ -122,9 +134,13 @@ class _MallEditShopSheetState extends ConsumerState<MallEditShopSheet> {
             latitude: _lat,
             longitude: _lng,
             logoUrl: logoUrl,
+            ownerAvatarUrl: ownerAvatar,
           );
       ref.invalidate(mallMyShopsProvider);
       ref.invalidate(mallDiscoveryProvider);
+      if (widget.shop.slug.isNotEmpty) {
+        ref.invalidate(mallShopStorefrontProvider(widget.shop.slug));
+      }
       if (mounted) {
         Navigator.of(context).pop(updated);
       }
@@ -156,13 +172,41 @@ class _MallEditShopSheetState extends ConsumerState<MallEditShopSheet> {
           children: [
             Row(
               children: [
-                MallShopProfileAvatar(
-                  shopName: _nameCtrl.text.isNotEmpty
-                      ? _nameCtrl.text
-                      : widget.shop.name,
-                  shopAvatarUrl: widget.shop.logoUrl,
-                  ownerAvatarUrl: widget.shop.ownerAvatarUrl,
-                  radius: 24,
+                GestureDetector(
+                  onTap: _saving ? null : _pickLogo,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      _newLogoBytes != null
+                          ? CircleAvatar(
+                              radius: 26,
+                              backgroundImage: MemoryImage(_newLogoBytes!),
+                            )
+                          : MallShopProfileAvatar(
+                              shopName: _nameCtrl.text.isNotEmpty
+                                  ? _nameCtrl.text
+                                  : widget.shop.name,
+                              shopAvatarUrl: widget.shop.logoUrl,
+                              ownerAvatarUrl: widget.shop.ownerAvatarUrl,
+                              radius: 26,
+                            ),
+                      Positioned(
+                        right: -2,
+                        bottom: -2,
+                        child: CircleAvatar(
+                          radius: 10,
+                          backgroundColor: Theme.of(
+                            context,
+                          ).colorScheme.primary,
+                          child: Icon(
+                            Icons.camera_alt_rounded,
+                            size: 12,
+                            color: Theme.of(context).colorScheme.onPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(width: AppSpacing.md),
                 Expanded(
@@ -170,13 +214,13 @@ class _MallEditShopSheetState extends ConsumerState<MallEditShopSheet> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Edit Shop Profile',
+                        'Edit Shop Profile & Picture',
                         style: Theme.of(context).textTheme.titleMedium?.copyWith(
                               fontWeight: FontWeight.w700,
                             ),
                       ),
                       Text(
-                        'Update logo, details, address & map pin',
+                        'Update shop profile picture, details, address & map pin',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
@@ -190,8 +234,8 @@ class _MallEditShopSheetState extends ConsumerState<MallEditShopSheet> {
               icon: const Icon(Icons.photo_camera_outlined, size: 18),
               label: Text(
                 _newLogoFile == null
-                    ? 'Change Shop Logo'
-                    : 'New logo: ${_newLogoFile!.name}',
+                    ? 'Change Shop Profile Picture / Logo'
+                    : 'Selected picture: ${_newLogoFile!.name}',
               ),
             ),
             const SizedBox(height: AppSpacing.sm),

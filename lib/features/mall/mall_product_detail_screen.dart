@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../theme/app_tokens.dart';
 import '../../widgets/media_viewer_sheet.dart';
 import '../../widgets/soft_surface.dart';
+import '../auth/providers.dart';
+import '../auth/widgets/guest_browse_overlay.dart';
 import '../media/widgets/secure_media_image.dart';
 import 'data/mall_models.dart';
 import 'mall_shop_chat_screen.dart';
@@ -13,13 +15,19 @@ import 'widgets/mall_cached_video_player.dart';
 import 'widgets/mall_price_trend_chart.dart';
 import 'widgets/mall_responsive_frame.dart';
 import 'widgets/mall_shop_location_card.dart';
+import 'widgets/mall_story_rings_rail.dart';
 
 /// Product detail view showing up to 6 images + 1 video slots, delivery mode,
 /// warranty, shop summary, and competing multi-vendor prices.
 class MallProductDetailScreen extends ConsumerStatefulWidget {
-  const MallProductDetailScreen({super.key, required this.initialListing});
+  const MallProductDetailScreen({super.key, required this.initialListing})
+    : listingId = null;
 
-  final MallListingSummary initialListing;
+  const MallProductDetailScreen.byId({super.key, required this.listingId})
+    : initialListing = null;
+
+  final MallListingSummary? initialListing;
+  final String? listingId;
 
   @override
   ConsumerState<MallProductDetailScreen> createState() =>
@@ -35,6 +43,12 @@ class _MallProductDetailScreenState
   int _galleryIndex = 0;
   int _selectedYear = DateTime.now().year;
   String _selectedCondition = 'all';
+  bool _loadFailed = false;
+
+  String get _listingId => widget.listingId ?? widget.initialListing!.id;
+
+  String get _productRoute =>
+      '/mall/listing/${Uri.encodeComponent(_listingId)}';
 
   @override
   void initState() {
@@ -42,9 +56,15 @@ class _MallProductDetailScreenState
     _loadDetail();
   }
 
+  Future<void> _retryDetail() async {
+    if (!mounted) return;
+    setState(() => _loadFailed = false);
+    await _loadDetail();
+  }
+
   Future<void> _loadDetail() async {
     final repo = ref.read(mallRepositoryProvider);
-    final listingId = widget.initialListing.id;
+    final listingId = _listingId;
     try {
       final results = await Future.wait<Object?>([
         repo.fetchListingDetail(listingId),
@@ -63,11 +83,12 @@ class _MallProductDetailScreenState
           _detail = d;
           _peopleAlsoViewed = pav;
           _youMayAlsoLike = ymal;
+          _loadFailed = false;
         });
       }
       final catId =
           d.listing.catalogueProductId ??
-          widget.initialListing.catalogueProductId;
+          widget.initialListing?.catalogueProductId;
       if (catId != null && catId.isNotEmpty) {
         await _loadPriceHistory(catId, _selectedYear, _selectedCondition);
       }
@@ -89,6 +110,9 @@ class _MallProductDetailScreenState
           });
         }
       } catch (_) {}
+      if (mounted && _detail == null && widget.initialListing == null) {
+        setState(() => _loadFailed = true);
+      }
     }
   }
 
@@ -114,84 +138,168 @@ class _MallProductDetailScreenState
   @override
   Widget build(BuildContext context) {
     final listing = _detail?.listing ?? widget.initialListing;
+    final textTheme = Theme.of(context).textTheme;
+    if (listing == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Product')),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(AppSpacing.xl),
+            child: _loadFailed
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.cloud_off_outlined, size: 42),
+                      const SizedBox(height: AppSpacing.md),
+                      Text(
+                        'This product is unavailable right now.',
+                        style: textTheme.titleSmall,
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                      FilledButton(
+                        onPressed: _retryDetail,
+                        child: const Text('Try again'),
+                      ),
+                    ],
+                  )
+                : const CircularProgressIndicator(),
+          ),
+        ),
+      );
+    }
+
+    final signedIn = ref.watch(hasSessionProvider).asData?.value ?? false;
     final shop = _detail?.shop;
     final offers = _detail?.competingOffers ?? const <MallCompetingOffer>[];
-    final textTheme = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
       appBar: AppBar(
         title: Text(listing.title),
         actions: [
-          IconButton(
-            tooltip: 'Save to Wishlist',
-            icon: const Icon(Icons.favorite_border),
-            onPressed: () async {
-              try {
-                await ref
-                    .read(mallRepositoryProvider)
-                    .addToWishlist(listing.id);
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        'Saved to Wishlist (price-drop alerts active)',
-                      ),
-                    ),
-                  );
-                }
-              } catch (_) {}
-            },
-          ),
-          if (listing.shopSlug.isNotEmpty)
+          if (signedIn) ...[
             IconButton(
-              tooltip: 'Ask Seller for Quotation',
-              icon: const Icon(Icons.chat_bubble_outline),
+              tooltip: 'Save to Wishlist',
+              icon: const Icon(Icons.favorite_border),
               onPressed: () async {
+                final allowed = await requireSignedIn(
+                  context,
+                  ref,
+                  next: _productRoute,
+                  reason: 'Sign in to save this product to your wishlist and return to it.',
+                );
+                if (!allowed) return;
                 try {
                   await ref
                       .read(mallRepositoryProvider)
-                      .openShopChatAndRequestQuote(
-                        shopSlug: listing.shopSlug,
-                        listingId: listing.id,
-                        productTitle: listing.title,
-                      );
+                      .addToWishlist(listing.id);
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
-                        content: Text('Quotation request sent to seller chat!'),
+                        content: Text(
+                          'Saved to Wishlist (price-drop alerts active)',
+                        ),
                       ),
                     );
                   }
-                } catch (_) {}
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Could not save product: $e')),
+                    );
+                  }
+                }
               },
             ),
+            if (listing.shopSlug.isNotEmpty)
+              IconButton(
+                tooltip: 'Ask Seller for Quotation',
+                icon: const Icon(Icons.chat_bubble_outline),
+                onPressed: () async {
+                  final allowed = await requireSignedIn(
+                    context,
+                    ref,
+                    next: _productRoute,
+                    reason: 'Sign in to ask the seller about this product and return to it.',
+                  );
+                  if (!allowed) return;
+                  try {
+                    await ref
+                        .read(mallRepositoryProvider)
+                        .openShopChatAndRequestQuote(
+                          shopSlug: listing.shopSlug,
+                          listingId: listing.id,
+                          productTitle: listing.title,
+                        );
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Quotation request sent to seller chat!',
+                          ),
+                        ),
+                      );
+                    }
+                  } catch (e) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Could not contact seller: $e')),
+                      );
+                    }
+                  }
+                },
+              ),
+          ],
         ],
       ),
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(AppSpacing.md),
-          child: FilledButton.icon(
-            onPressed: () async {
-              try {
-                await ref
-                    .read(mallRepositoryProvider)
-                    .addToCart(listingId: listing.id, quantity: 1);
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Added to your Mall cart')),
-                  );
-                }
-              } catch (e) {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Could not add to cart: $e')),
-                  );
-                }
-              }
-            },
-            icon: const Icon(Icons.add_shopping_cart),
-            label: Text('Add to Cart · ${listing.formattedPrice}'),
-          ),
+          child: signedIn
+              ? FilledButton.icon(
+                  onPressed: () async {
+                    final allowed = await requireSignedIn(
+                      context,
+                      ref,
+                      next: _productRoute,
+                      reason: 'Sign in to add this product to your cart and return to it.',
+                    );
+                    if (!allowed) return;
+                    try {
+                      await ref
+                          .read(mallRepositoryProvider)
+                          .addToCart(listingId: listing.id, quantity: 1);
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Added to your Mall cart'),
+                          ),
+                        );
+                      }
+                    } catch (e) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Could not add to cart: $e')),
+                        );
+                      }
+                    }
+                  },
+                  icon: const Icon(Icons.add_shopping_cart),
+                  label: Text('Add to Cart · ${listing.formattedPrice}'),
+                )
+              : OutlinedButton.icon(
+                  onPressed: () => requireSignedIn(
+                    context,
+                    ref,
+                    next: _productRoute,
+                    reason: 'Sign in to save, chat, or buy this product and return to it.',
+                  ),
+                  icon: const Icon(Icons.lock_open_rounded),
+                  label: Text(
+                    'Read-only · Sign in to buy ${listing.formattedPrice}',
+                  ),
+                ),
         ),
       ),
       body: MallResponsiveFrame(
@@ -199,6 +307,38 @@ class _MallProductDetailScreenState
         child: ListView(
           padding: const EdgeInsets.all(AppSpacing.lg),
           children: [
+            if (!signedIn) ...[
+              Container(
+                padding: const EdgeInsets.all(AppSpacing.md),
+                decoration: BoxDecoration(
+                  color: scheme.primaryContainer.withValues(alpha: 0.55),
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  border: Border.all(
+                    color: scheme.primary.withValues(alpha: 0.18),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.visibility_outlined,
+                      size: 18,
+                      color: scheme.primary,
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: Text(
+                        'Read-only product view. Explore specs, prices, shop, and reviews. Sign in to save, chat, or add to cart.',
+                        style: textTheme.bodySmall?.copyWith(
+                          color: scheme.onPrimaryContainer,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+            ],
             SoftSurface(
               padding: const EdgeInsets.all(AppSpacing.lg),
               child: Column(
@@ -501,19 +641,44 @@ class _MallProductDetailScreenState
                       ],
                     ),
                     const SizedBox(height: AppSpacing.xs),
-                    Text(shop.name, style: textTheme.titleSmall),
-                    const SizedBox(height: AppSpacing.xs),
-                    Text(
-                      '${shop.totalListings} products · ${shop.inStockListings} in stock · '
-                      'Rating ${shop.averageRating.toStringAsFixed(1)} (${shop.reviewCount})',
-                      style: textTheme.bodySmall,
+                    Row(
+                      children: [
+                        MallShopProfileAvatar(
+                          shopName: shop.name,
+                          shopAvatarUrl: shop.logoUrl,
+                          ownerAvatarUrl: shop.ownerAvatarUrl,
+                          radius: 20,
+                        ),
+                        const SizedBox(width: AppSpacing.sm),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(shop.name, style: textTheme.titleSmall),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${shop.totalListings} products · ${shop.inStockListings} in stock · '
+                                'Rating ${shop.averageRating.toStringAsFixed(1)} (${shop.reviewCount})',
+                                style: textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
-                    if (shop.slug.isNotEmpty) ...[
+                    if (signedIn && shop.slug.isNotEmpty) ...[
                       const SizedBox(height: AppSpacing.md),
                       SizedBox(
                         width: double.infinity,
                         child: FilledButton.icon(
-                          onPressed: () {
+                          onPressed: () async {
+                            final allowed = await requireSignedIn(
+                              context,
+                              ref,
+                              next: _productRoute,
+                              reason: 'Sign in to chat with this seller and return to this product.',
+                            );
+                            if (!allowed || !context.mounted) return;
                             Navigator.of(context).push(
                               MaterialPageRoute<void>(
                                 builder: (_) => MallShopChatScreen(
@@ -584,7 +749,9 @@ class _MallProductDetailScreenState
               _RecommendationRail(
                 items: _peopleAlsoViewed,
                 onTap: (rec) {
-                  ref.read(mallRepositoryProvider).recordListingClick(rec.id);
+                  if (signedIn) {
+                    ref.read(mallRepositoryProvider).recordListingClick(rec.id);
+                  }
                   Navigator.of(context).push(
                     MaterialPageRoute<void>(
                       builder: (_) =>
@@ -601,7 +768,9 @@ class _MallProductDetailScreenState
               _RecommendationRail(
                 items: _youMayAlsoLike,
                 onTap: (rec) {
-                  ref.read(mallRepositoryProvider).recordListingClick(rec.id);
+                  if (signedIn) {
+                    ref.read(mallRepositoryProvider).recordListingClick(rec.id);
+                  }
                   Navigator.of(context).push(
                     MaterialPageRoute<void>(
                       builder: (_) =>

@@ -12,6 +12,7 @@ import '../profile/providers.dart';
 import 'data/auth_repository.dart';
 import 'providers.dart';
 import 'widgets/auth_split_shell.dart';
+import 'widgets/guest_browse_overlay.dart';
 
 /// Unified sign-in screen using ISPilo's responsive TalkSasa-style split-screen
 /// layout across desktop/web and mobile views.
@@ -362,7 +363,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               visualDensity: VisualDensity.compact,
               foregroundColor: scheme.onSurfaceVariant,
             ),
-            onPressed: _busy ? null : () => context.go('/'),
+            onPressed: _busy
+                ? null
+                : () => continueBrowsingAsGuest(
+                    context,
+                    ref,
+                    next: ref.read(authContinuationProvider.notifier).peek(),
+                    alreadyOnSignIn: true,
+                  ),
             icon: Icon(Icons.explore_outlined, size: 17, color: scheme.primary),
             label: const Text(
               'Keep browsing as guest',
@@ -373,7 +381,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       ),
       child: AutofillGroup(
         key: const ValueKey('ispilo-login-autofill'),
-        onDisposeAction: AutofillContextAction.cancel,
         child: Form(
           key: _form,
           child: Column(
@@ -474,13 +481,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 controller: _identifier,
                 enabled: !_busy && !_isLockedOut,
                 keyboardType: TextInputType.text,
-                autofillHints: const [
-                  AutofillHints.username,
-                  AutofillHints.telephoneNumber,
-                ],
+                autofillHints: const [AutofillHints.username],
                 textInputAction: TextInputAction.next,
                 autocorrect: false,
-                enableSuggestions: false,
                 style: const TextStyle(fontSize: 14.5),
                 validator: (value) => value == null || value.trim().isEmpty
                     ? 'Enter your phone number or username'
@@ -530,12 +533,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 controller: _password,
                 enabled: !_busy && !_isLockedOut,
                 obscureText: _obscure,
-                keyboardType: TextInputType.visiblePassword,
                 autofillHints: const [AutofillHints.password],
                 textInputAction: TextInputAction.done,
                 autocorrect: false,
                 enableSuggestions: false,
-                enableIMEPersonalizedLearning: false,
                 onFieldSubmitted: (_) => _signIn(),
                 style: const TextStyle(fontSize: 14.5),
                 validator: (value) => value == null || value.isEmpty

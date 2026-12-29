@@ -72,6 +72,61 @@ void main() {
     manager.dispose();
   });
 
+  test('token rotation invalidates cached tickets', () async {
+    final adapter = _TicketAdapter(key);
+    final dio = Dio(BaseOptions(baseUrl: 'https://lite.ispilo.co.ke/api/v1'))
+      ..httpClientAdapter = adapter;
+    final store = _MemoryStore(
+      const TokenPair(accessToken: 'access', refreshToken: 'refresh'),
+    );
+    final sessions = AuthSessionCoordinator(store);
+    final manager = MediaTicketManager(api: dio, sessions: sessions);
+
+    await manager.resolve(original);
+    expect(adapter.calls, 1);
+
+    final rotated = await sessions.rotate(
+      expectedGeneration: sessions.generation,
+      expectedRefreshToken: 'refresh',
+      tokens: const TokenPair(
+        accessToken: 'access-2',
+        refreshToken: 'refresh-2',
+      ),
+    );
+    expect(rotated, isTrue);
+    expect(sessions.tokenRevision, 1);
+
+    await manager.resolve(original);
+    expect(adapter.calls, 2);
+    manager.dispose();
+  });
+
+  test('fetchImage retries once when a cached ticket is rejected', () async {
+    final apiAdapter = _TicketAdapter(key);
+    final apiDio = Dio(BaseOptions(baseUrl: 'https://lite.ispilo.co.ke/api/v1'))
+      ..httpClientAdapter = apiAdapter;
+    final deliveryAdapter = _ImageAdapter();
+    final deliveryDio = Dio()..httpClientAdapter = deliveryAdapter;
+    final manager = MediaTicketManager(
+      api: apiDio,
+      delivery: deliveryDio,
+      sessions: AuthSessionCoordinator(_MemoryStore(null)),
+    );
+
+    final bytes = await manager.fetchImage(original);
+
+    expect(bytes, [1, 2, 3]);
+    expect(apiAdapter.calls, 2);
+    expect(deliveryAdapter.calls, 2);
+    expect(
+      deliveryAdapter.requestedUris.every(
+        (uri) => uri.queryParameters['mt'] == token64,
+      ),
+      isTrue,
+    );
+    manager.dispose();
+  });
+
   test('public Stack bypasses issuance', () async {
     final adapter = _TicketAdapter(key);
     final dio = Dio(BaseOptions(baseUrl: 'https://lite.ispilo.co.ke/api/v1'))
@@ -99,6 +154,34 @@ class _MemoryStore implements TokenStore {
   Future<TokenPair?> read() async => value;
   @override
   Future<void> write(TokenPair tokens) async => value = tokens;
+}
+
+class _ImageAdapter implements HttpClientAdapter {
+  int calls = 0;
+  final List<Uri> requestedUris = [];
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    calls++;
+    requestedUris.add(options.uri);
+    if (calls == 1) {
+      return ResponseBody.fromString('', 401, headers: const {});
+    }
+    return ResponseBody.fromBytes(
+      [1, 2, 3],
+      200,
+      headers: const {
+        Headers.contentTypeHeader: ['image/jpeg'],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
 }
 
 class _TicketAdapter implements HttpClientAdapter {

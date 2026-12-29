@@ -123,11 +123,16 @@ class PublicJobCard {
         : (text('customer_phone').isNotEmpty
             ? maskPhone(text('customer_phone'))
             : '');
-    final custName = text('customer_primary_name').isNotEmpty
-        ? text('customer_primary_name')
-        : (text('customer_display_name').isNotEmpty
-            ? text('customer_display_name')
-            : text('customer_name'));
+    final rawCustUsername = text('customer_username')
+        .replaceFirst('@', '')
+        .trim();
+    final custName = rawCustUsername.isNotEmpty
+        ? '@$rawCustUsername'
+        : (text('customer_primary_name').isNotEmpty
+              ? text('customer_primary_name')
+              : (text('customer_display_name').isNotEmpty
+                    ? text('customer_display_name')
+                    : text('customer_name')));
     return PublicJobCard(
       id: text('id'),
       title: title.isNotEmpty ? title : service,

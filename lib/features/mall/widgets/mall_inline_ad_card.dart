@@ -6,22 +6,42 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/utils/external_url_opener.dart';
 import '../../../theme/app_tokens.dart';
+import '../../auth/providers.dart';
 import '../data/mall_models.dart';
+import '../mall_product_detail_screen.dart';
 import '../mall_shell_screen.dart';
 import '../mall_shop_storefront_screen.dart';
 import '../providers.dart';
 
 /// Compact native-style sponsored ad card injected inline while scrolling
 /// Social posts and ISPilo Stack questions.
-class MallInlineAdCard extends ConsumerWidget {
+class MallInlineAdCard extends ConsumerStatefulWidget {
   const MallInlineAdCard({super.key, required this.ad});
 
   final MallSponsoredItem ad;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MallInlineAdCard> createState() => _MallInlineAdCardState();
+}
+
+class _MallInlineAdCardState extends ConsumerState<MallInlineAdCard> {
+  bool _impressionRecorded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final ad = widget.ad;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final signedIn = ref.watch(hasSessionProvider).asData?.value ?? false;
+    if (!_impressionRecorded && signedIn && ad.id.isNotEmpty) {
+      _impressionRecorded = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(
+          ref.read(mallRepositoryProvider).recordSponsorshipImpression(ad.id),
+        );
+      });
+    }
 
     return Padding(
       padding: const EdgeInsets.symmetric(
@@ -31,7 +51,7 @@ class MallInlineAdCard extends ConsumerWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(AppRadius.lg),
         onTap: () async {
-          if (ad.id.isNotEmpty) {
+          if (signedIn && ad.id.isNotEmpty) {
             unawaited(
               ref.read(mallRepositoryProvider).recordSponsorshipClick(ad.id),
             );
@@ -40,12 +60,17 @@ class MallInlineAdCard extends ConsumerWidget {
           final target = ad.targetId.trim();
           final urlCandidate = targetUrl.isNotEmpty ? targetUrl : target;
           final targetUri = Uri.tryParse(urlCandidate);
-          final isExternal =
-              targetUrl.isNotEmpty ||
-              ad.targetType.toLowerCase() == 'external' ||
-              ad.targetType.toLowerCase() == 'url' ||
-              targetUri?.scheme == 'https';
-          if (isExternal && targetUri?.scheme == 'https') {
+          if (targetUrl.isNotEmpty && targetUri?.scheme == 'https') {
+            await openExternalShareUrl(targetUrl);
+            return;
+          }
+          if (targetUrl.startsWith('/')) {
+            if (context.mounted) context.push(targetUrl);
+            return;
+          }
+          if ((ad.targetType.toLowerCase() == 'external' ||
+                  ad.targetType.toLowerCase() == 'url') &&
+              targetUri?.scheme == 'https') {
             await openExternalShareUrl(urlCandidate);
             return;
           }
@@ -55,16 +80,71 @@ class MallInlineAdCard extends ConsumerWidget {
           }
           if (!context.mounted) return;
           if (ad.targetType.toLowerCase() == 'shop' && target.isNotEmpty) {
-            Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => MallShopStorefrontScreen(
-                  shopSlug: target,
-                  shopName: ad.headline.isNotEmpty ? ad.headline : 'Shop',
+            MallShopSummary? shop;
+            Future<MallDiscoverySnapshot?> loadSnapshot() async {
+              try {
+                return await ref.read(mallDiscoveryProvider.future);
+              } catch (_) {
+                return null;
+              }
+            }
+
+            MallShopSummary? findShop(MallDiscoverySnapshot? snapshot) {
+              if (snapshot == null) return null;
+              for (final candidate in snapshot.shops) {
+                if (candidate.id == target || candidate.slug == target) {
+                  return candidate;
+                }
+              }
+              return null;
+            }
+
+            shop = findShop(await loadSnapshot());
+            if (shop == null) {
+              try {
+                final fresh = await ref
+                    .read(mallRepositoryProvider)
+                    .fetchDiscovery();
+                shop = findShop(fresh);
+              } catch (_) {}
+            }
+            if (!context.mounted) return;
+            final looksLikeUuid = RegExp(r'^[0-9a-fA-F-]{36}$')
+                .hasMatch(target);
+            if (shop != null || !looksLikeUuid) {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => MallShopStorefrontScreen(
+                    shopSlug: shop?.slug ?? target,
+                    shopName: shop?.name ?? ad.headline,
+                  ),
                 ),
-              ),
-            );
+              );
+            } else {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('This promoted shop is unavailable.'),
+                ),
+              );
+            }
             return;
           }
+          if (ad.targetType.toLowerCase() == 'listing' && target.isNotEmpty) {
+            try {
+              final detail = await ref
+                  .read(mallRepositoryProvider)
+                  .fetchListingDetail(target);
+              if (!context.mounted) return;
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) =>
+                      MallProductDetailScreen(initialListing: detail.listing),
+                ),
+              );
+              return;
+            } catch (_) {}
+          }
+          if (!context.mounted) return;
           Navigator.of(context).push(
             MaterialPageRoute<void>(builder: (_) => const MallShellScreen()),
           );

@@ -1,8 +1,9 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/app_providers.dart';
 import '../../core/config/mall_config.dart';
-import '../../core/security/secure_token_store.dart';
+import '../../core/network/auth_interceptor.dart';
 import 'data/mall_models.dart';
 import 'data/mall_repository.dart';
 
@@ -26,51 +27,50 @@ final mallEnabledProvider = Provider<bool>((ref) => MallConfig.enabled);
 
 final mallRepositoryProvider = Provider<MallRepository>((ref) {
   final tokens = ref.watch(secureTokenStoreProvider);
-  final authApi = ref.watch(authApiProvider);
   final sessions = ref.watch(authSessionCoordinatorProvider);
-  return MallRepository(
-    tokens: tokens,
-    onRefreshAccessToken: () async {
-      final snap = await sessions.snapshot();
-      final refresh = snap.tokens?.refreshToken;
-      if (refresh == null || refresh.isEmpty) return null;
-      try {
-        final next = await authApi.refresh(refresh);
-        if (next == null) return null;
-        await sessions.rotate(
-          expectedGeneration: snap.generation,
-          expectedRefreshToken: refresh,
-          tokens: TokenPair(
-            accessToken: next.accessToken,
-            refreshToken: next.refreshToken ?? refresh,
-            expiresAt: next.expiresAt,
-            role: snap.tokens?.role,
-          ),
-        );
-        return next.accessToken;
-      } catch (_) {
-        return null;
-      }
-    },
+  final dio = Dio(
+    BaseOptions(
+      baseUrl: MallConfig.baseUrl,
+      connectTimeout: const Duration(seconds: 10),
+      receiveTimeout: const Duration(seconds: 15),
+      headers: const {
+        'Accept': 'application/json',
+        'Cache-Control': 'no-cache, no-store',
+        'Pragma': 'no-cache',
+      },
+    ),
   );
+  dio.interceptors.add(
+    AuthInterceptor(
+      dio: dio,
+      tokens: tokens,
+      sessions: sessions,
+      refresh: ref.watch(authApiProvider).refresh,
+      refresher: ref.watch(sessionTokenRefresherProvider),
+      apiOrigin: Uri.parse(MallConfig.baseUrl),
+    ),
+  );
+  ref.onDispose(dio.close);
+  return MallRepository(tokens: tokens, dio: dio);
 });
 
-final mallDiscoveryProvider =
-    FutureProvider.autoDispose<MallDiscoverySnapshot>((ref) async {
-      final county = ref.watch(selectedCountyProvider);
-      final cacheKey = county?.trim().toLowerCase() ?? '_all_';
-      try {
-        final fresh = await ref.watch(mallRepositoryProvider).fetchDiscovery(
-          countyCode: county,
-        );
-        _mallCache.discovery[cacheKey] = fresh;
-        return fresh;
-      } catch (_) {
-        final cached = _mallCache.discovery[cacheKey];
-        if (cached != null) return cached;
-        rethrow;
-      }
-    });
+final mallDiscoveryProvider = FutureProvider.autoDispose<MallDiscoverySnapshot>(
+  (ref) async {
+    final county = ref.watch(selectedCountyProvider);
+    final cacheKey = county?.trim().toLowerCase() ?? '_all_';
+    try {
+      final fresh = await ref
+          .watch(mallRepositoryProvider)
+          .fetchDiscovery(countyCode: county);
+      _mallCache.discovery[cacheKey] = fresh;
+      return fresh;
+    } catch (_) {
+      final cached = _mallCache.discovery[cacheKey];
+      if (cached != null) return cached;
+      rethrow;
+    }
+  },
+);
 
 final mallPlansProvider = FutureProvider.autoDispose<List<MallPlan>>((
   ref,
@@ -85,6 +85,28 @@ final mallPlansProvider = FutureProvider.autoDispose<List<MallPlan>>((
     rethrow;
   }
 });
+
+final mallSponsorshipPlansProvider =
+    FutureProvider.autoDispose<List<MallSponsorshipPlan>>((ref) async {
+      return ref.watch(mallRepositoryProvider).fetchSponsorshipPlans();
+    });
+
+final mallAdminSponsorshipPlansProvider =
+    FutureProvider.autoDispose<List<MallSponsorshipPlan>>((ref) async {
+      return ref.watch(mallRepositoryProvider).adminListSponsorshipPlans();
+    });
+
+/// Admin sponsorship queue. Key format: `state|slot|shopId` (empty = all).
+final mallAdminSponsorshipsProvider = FutureProvider.autoDispose
+    .family<List<MallSponsoredItem>, String>((ref, key) async {
+      final parts = key.split('|');
+      final state = parts.isNotEmpty ? parts[0] : '';
+      final slot = parts.length > 1 ? parts[1] : '';
+      final shopId = parts.length > 2 ? parts[2] : '';
+      return ref
+          .watch(mallRepositoryProvider)
+          .adminListSponsorships(state: state, slot: slot, shopId: shopId);
+    });
 
 final mallMyAccountProvider = FutureProvider.autoDispose<MallAccountProfile>((
   ref,

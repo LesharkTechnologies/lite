@@ -24,6 +24,7 @@ import 'data/job_chat_repository.dart';
 import 'data/chat_realtime.dart';
 import 'data/chat_outbox.dart';
 import 'providers.dart';
+import 'widgets/forward_message_sheet.dart';
 import '../media/media_repository.dart';
 import '../media/widgets/secure_media_image.dart';
 import '../../core/security/url_allowlist.dart';
@@ -508,6 +509,13 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (message.id.isNotEmpty && !message.id.startsWith('pending-'))
+              ListTile(
+                leading: const Icon(Icons.shortcut_rounded),
+                title: const Text('Forward'),
+                subtitle: const Text('Reshare without re-uploading media'),
+                onTap: () => Navigator.pop(sheetCtx, 'forward'),
+              ),
             ListTile(
               leading: const Icon(Icons.checklist_rounded),
               title: const Text('Select messages'),
@@ -546,7 +554,17 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
         ),
       ),
     );
-    if (!mounted || action == null) return;
+    if (!mounted || !context.mounted || action == null) return;
+    if (action == 'forward') {
+      await ChatForwardSheet.show(
+        context,
+        sourceType: 'job',
+        sourceMessageId: message.id,
+        previewText: message.body,
+        attachmentCount: message.attachmentUrls.length,
+      );
+      return;
+    }
     if (action == 'select') {
       setState(() => _selectedIds.add(message.id));
       return;
@@ -779,19 +797,30 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
         _peerRecording || _peerTyping || presence == 'Online';
     final wide = MediaQuery.sizeOf(context).width >= 760;
     final scheme = Theme.of(context).colorScheme;
-    final currentUserId = ref
-        .watch(currentProfileProvider)
-        .asData
-        ?.value
-        .userId;
-    final peerTitle = currentConversation == null
-        ? 'Job messages'
-        : (currentConversation.peerName.isNotEmpty
-              ? currentConversation.peerName
-              : (currentConversation.title.isNotEmpty
+    final myProfile = ref.watch(currentProfileProvider).asData?.value;
+    final currentUserId = myProfile?.userId;
+    final loadedMessages = messages.asData?.value ?? const <JobChatMessage>[];
+    JobChatMessage? peerSampleMessage;
+    for (final m in loadedMessages) {
+      if (currentUserId == null || m.senderId != currentUserId) {
+        peerSampleMessage = m;
+        break;
+      }
+    }
+    final peerTitle =
+        (currentConversation != null && currentConversation.peerName.isNotEmpty)
+        ? currentConversation.peerName
+        : (peerSampleMessage != null && peerSampleMessage.senderName.isNotEmpty
+              ? peerSampleMessage.senderName
+              : (currentConversation != null &&
+                        currentConversation.title.isNotEmpty
                     ? currentConversation.title
                     : 'Job messages'));
-    final loadedMessages = messages.asData?.value ?? const <JobChatMessage>[];
+    final resolvedPeerAvatar =
+        (currentConversation != null &&
+            currentConversation.peerAvatar.isNotEmpty)
+        ? currentConversation.peerAvatar
+        : (peerSampleMessage?.senderAvatar ?? '');
     final selectedMessages = loadedMessages
         .where((m) => _selectedIds.contains(m.id))
         .toList(growable: false);
@@ -820,17 +849,64 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
             )
           : AppBar(
               leading: const AppBackButton(fallback: '/?tab=requests'),
-              title: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(peerTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  Text(
-                    statusText,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: isActiveStatus ? scheme.primary : null,
-                    ),
-                  ),
-                ],
+              titleSpacing: 0,
+              title: Builder(
+                builder: (context) {
+                  final peerAvatarUri = UrlAllowlist.parse(resolvedPeerAvatar);
+                  final cleanInitial = peerTitle.replaceFirst('@', '').trim();
+                  final initialChar = cleanInitial.isEmpty
+                      ? '?'
+                      : cleanInitial[0].toUpperCase();
+                  return Row(
+                    children: [
+                      CircleAvatar(
+                        radius: 18,
+                        backgroundColor: scheme.primaryContainer,
+                        foregroundColor: scheme.onPrimaryContainer,
+                        child: peerAvatarUri == null
+                            ? Text(
+                                initialChar,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              )
+                            : SecureMediaAvatar(
+                                url: peerAvatarUri.toString(),
+                                radius: 18,
+                                fallback: Text(
+                                  initialChar,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              peerTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            Text(
+                              statusText,
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(
+                                    color: isActiveStatus
+                                        ? scheme.primary
+                                        : null,
+                                  ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
               actions: [
                 IconButton(
@@ -995,6 +1071,9 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
                                   child: _ChatBubble(
                                     message: message,
                                     mine: isMine,
+                                    peerFallbackAvatar: resolvedPeerAvatar,
+                                    myAvatarUrl: myProfile?.avatarUrl ?? '',
+                                    myHandle: myProfile?.displayHandle ?? 'Me',
                                   ),
                                 ),
                               );
@@ -1446,33 +1525,86 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
 }
 
 class _ChatBubble extends StatelessWidget {
-  const _ChatBubble({required this.message, required this.mine});
+  const _ChatBubble({
+    required this.message,
+    required this.mine,
+    this.peerFallbackAvatar = '',
+    this.myAvatarUrl = '',
+    this.myHandle = 'Me',
+  });
 
   final JobChatMessage message;
   final bool mine;
+  final String peerFallbackAvatar;
+  final String myAvatarUrl;
+  final String myHandle;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final theme = Theme.of(context);
-    final alignment = mine ? Alignment.centerRight : Alignment.centerLeft;
     final background = mine ? scheme.primaryContainer : scheme.surface;
     final foreground = mine ? scheme.onPrimaryContainer : scheme.onSurface;
     final date = message.createdAt == null
         ? ''
         : DateFormat('h:mm a').format(message.createdAt!.toLocal());
-    return Align(
-      alignment: alignment,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.sizeOf(context).width * 0.76,
-        ),
-        child: Container(
-          margin: const EdgeInsets.only(bottom: AppSpacing.sm),
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.md,
-            vertical: AppSpacing.sm,
-          ),
+    final rawAvatar = mine
+        ? myAvatarUrl
+        : (message.senderAvatar.isNotEmpty
+              ? message.senderAvatar
+              : peerFallbackAvatar);
+    final avatarUri = UrlAllowlist.parse(rawAvatar);
+    final rawLabel = mine ? myHandle : message.senderName;
+    final cleanLabel = rawLabel.replaceFirst('@', '').trim();
+    final initial = cleanLabel.isEmpty ? '?' : cleanLabel[0].toUpperCase();
+    final avatarWidget = CircleAvatar(
+      radius: 14,
+      backgroundColor: mine
+          ? scheme.secondaryContainer
+          : scheme.primaryContainer,
+      foregroundColor: mine
+          ? scheme.onSecondaryContainer
+          : scheme.onPrimaryContainer,
+      child: avatarUri == null
+          ? Text(
+              initial,
+              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+            )
+          : SecureMediaAvatar(
+              url: avatarUri.toString(),
+              radius: 14,
+              fallback: Text(
+                initial,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+    );
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+      child: Row(
+        mainAxisAlignment: mine
+            ? MainAxisAlignment.end
+            : MainAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          if (!mine) ...[
+            avatarWidget,
+            const SizedBox(width: 8),
+          ],
+          Flexible(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: MediaQuery.sizeOf(context).width * 0.72,
+              ),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.md,
+                  vertical: AppSpacing.sm,
+                ),
           decoration: BoxDecoration(
             color: background,
             borderRadius: BorderRadius.only(
@@ -1493,6 +1625,14 @@ class _ChatBubble extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (message.isForwarded)
+                ForwardedMessageBanner(
+                  fromUserId: message.forwardedFromUserId,
+                  fromHandle: message.forwardedFromHandle,
+                  fromRole: message.forwardedFromRole,
+                  fromTechId: message.forwardedFromTechId,
+                  forwardCount: message.forwardCount,
+                ),
               if (!mine && message.senderName.isNotEmpty) ...[
                 Text(
                   message.senderName,
@@ -1541,6 +1681,13 @@ class _ChatBubble extends StatelessWidget {
             ],
           ),
         ),
+      ),
+          ),
+          if (mine) ...[
+            const SizedBox(width: 8),
+            avatarWidget,
+          ],
+        ],
       ),
     );
   }

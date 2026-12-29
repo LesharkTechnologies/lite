@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../theme/app_tokens.dart';
 import '../../../widgets/soft_surface.dart';
+import '../../auth/providers.dart';
+import '../../auth/widgets/guest_browse_overlay.dart';
 import '../../profile/providers.dart';
 import '../../media/widgets/secure_media_image.dart';
 import '../data/showcase_post_model.dart';
@@ -55,7 +57,17 @@ class _ShowcasePostCardState extends ConsumerState<ShowcasePostCard> {
     super.dispose();
   }
 
+  String get _authorProfileRoute =>
+      '/social/user/${Uri.encodeComponent(widget.post.userId)}';
+
   Future<void> _toggleLike() async {
+    final allowed = await requireSignedIn(
+      context,
+      ref,
+      next: _authorProfileRoute,
+      reason: 'Sign in to like work showcase posts and return to this profile.',
+    );
+    if (!allowed || !mounted) return;
     final prevLiked = _hasLiked;
     final prevCount = _likeCount;
     setState(() {
@@ -88,6 +100,13 @@ class _ShowcasePostCardState extends ConsumerState<ShowcasePostCard> {
   Future<void> _submitComment() async {
     final text = _commentController.text.trim();
     if (text.isEmpty) return;
+    final allowed = await requireSignedIn(
+      context,
+      ref,
+      next: _authorProfileRoute,
+      reason: 'Sign in to comment on work showcase posts and return to this profile.',
+    );
+    if (!allowed || !mounted) return;
 
     setState(() => _submittingComment = true);
     try {
@@ -112,6 +131,13 @@ class _ShowcasePostCardState extends ConsumerState<ShowcasePostCard> {
   }
 
   Future<void> _deletePost() async {
+    final allowed = await requireSignedIn(
+      context,
+      ref,
+      next: _authorProfileRoute,
+      reason: 'Sign in to manage your work showcase posts.',
+    );
+    if (!allowed || !mounted) return;
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -183,9 +209,14 @@ class _ShowcasePostCardState extends ConsumerState<ShowcasePostCard> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final currentProfile = ref.watch(currentProfileProvider).asData?.value;
+    final hasSession = ref.watch(hasSessionProvider).asData?.value ?? false;
+    final currentProfile = hasSession
+        ? ref.watch(currentProfileProvider).asData?.value
+        : null;
     final isAuthor =
-        currentProfile != null && currentProfile.userId == widget.post.userId;
+        hasSession &&
+        currentProfile != null &&
+        currentProfile.userId == widget.post.userId;
 
     final dateStr = _formatDate(widget.post.createdAt);
     final description = widget.post.description.trim();
@@ -399,23 +430,24 @@ class _ShowcasePostCardState extends ConsumerState<ShowcasePostCard> {
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             child: Row(
               children: [
-                Expanded(
-                  child: TextButton.icon(
-                    onPressed: _toggleLike,
-                    style: TextButton.styleFrom(
-                      foregroundColor: _hasLiked
-                          ? scheme.primary
-                          : scheme.onSurfaceVariant,
+                if (hasSession)
+                  Expanded(
+                    child: TextButton.icon(
+                      onPressed: _toggleLike,
+                      style: TextButton.styleFrom(
+                        foregroundColor: _hasLiked
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                      ),
+                      icon: Icon(
+                        _hasLiked
+                            ? Icons.thumb_up_rounded
+                            : Icons.thumb_up_outlined,
+                        size: 18,
+                      ),
+                      label: Text(_hasLiked ? 'Liked' : 'Like'),
                     ),
-                    icon: Icon(
-                      _hasLiked
-                          ? Icons.thumb_up_rounded
-                          : Icons.thumb_up_outlined,
-                      size: 18,
-                    ),
-                    label: Text(_hasLiked ? 'Liked' : 'Like'),
                   ),
-                ),
                 Expanded(
                   child: TextButton.icon(
                     onPressed: () =>
@@ -429,7 +461,9 @@ class _ShowcasePostCardState extends ConsumerState<ShowcasePostCard> {
                       Icons.chat_bubble_outline_rounded,
                       size: 18,
                     ),
-                    label: const Text('Comment'),
+                    label: Text(
+                      hasSession ? 'Comment' : 'View comments (read-only)',
+                    ),
                   ),
                 ),
               ],
@@ -449,7 +483,9 @@ class _ShowcasePostCardState extends ConsumerState<ShowcasePostCard> {
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       child: Text(
-                        'No comments yet. Write the first comment!',
+                        hasSession
+                            ? 'No comments yet. Write the first comment!'
+                            : 'No comments yet.',
                         textAlign: TextAlign.center,
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: scheme.onSurfaceVariant,
@@ -478,77 +514,108 @@ class _ShowcasePostCardState extends ConsumerState<ShowcasePostCard> {
                       const SizedBox(height: 8),
                     ],
                   const SizedBox(height: 8),
-                  // Comment input box
-                  Row(
-                    children: [
-                      CircleAvatar(
-                        radius: 16,
-                        backgroundColor: scheme.primaryContainer,
-                        child: currentProfile?.avatarUrl.isNotEmpty == true
-                            ? SecureMediaAvatar(
-                                url: currentProfile!.avatarUrl,
-                                radius: 16,
-                                fallback: const Text('U'),
-                              )
-                            : Text(
-                                currentProfile?.name.isNotEmpty == true
-                                    ? currentProfile!.name[0].toUpperCase()
-                                    : 'U',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: scheme.onPrimaryContainer,
-                                  fontWeight: FontWeight.bold,
+                  // Comment input box (signed-in users) or read-only sign-in
+                  // prompt for guests so public profiles never write data.
+                  if (hasSession)
+                    Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 16,
+                          backgroundColor: scheme.primaryContainer,
+                          child: currentProfile?.avatarUrl.isNotEmpty == true
+                              ? SecureMediaAvatar(
+                                  url: currentProfile!.avatarUrl,
+                                  radius: 16,
+                                  fallback: const Text('U'),
+                                )
+                              : Text(
+                                  currentProfile?.name.isNotEmpty == true
+                                      ? currentProfile!.name[0].toUpperCase()
+                                      : 'U',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: scheme.onPrimaryContainer,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: _commentController,
+                            textInputAction: TextInputAction.send,
+                            onSubmitted: (_) => _submitComment(),
+                            decoration: InputDecoration(
+                              hintText: 'Write a comment...',
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
+                              filled: true,
+                              fillColor: scheme.surface,
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.pill,
+                                ),
+                                borderSide: BorderSide(
+                                  color: scheme.outlineVariant,
                                 ),
                               ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          controller: _commentController,
-                          textInputAction: TextInputAction.send,
-                          onSubmitted: (_) => _submitComment(),
-                          decoration: InputDecoration(
-                            hintText: 'Write a comment...',
-                            isDense: true,
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 10,
-                            ),
-                            filled: true,
-                            fillColor: scheme.surface,
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(
-                                AppRadius.pill,
-                              ),
-                              borderSide: BorderSide(
-                                color: scheme.outlineVariant,
-                              ),
-                            ),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(
-                                AppRadius.pill,
-                              ),
-                              borderSide: BorderSide(
-                                color: scheme.outlineVariant,
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.pill,
+                                ),
+                                borderSide: BorderSide(
+                                  color: scheme.outlineVariant,
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 6),
-                      IconButton(
-                        onPressed: _submittingComment ? null : _submitComment,
-                        icon: _submittingComment
-                            ? const SizedBox.square(
-                                dimension: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : Icon(Icons.send_rounded, color: scheme.primary),
-                      ),
-                    ],
-                  ),
+                        const SizedBox(width: 6),
+                        IconButton(
+                          onPressed: _submittingComment ? null : _submitComment,
+                          icon: _submittingComment
+                              ? const SizedBox.square(
+                                  dimension: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : Icon(Icons.send_rounded, color: scheme.primary),
+                        ),
+                      ],
+                    )
+                  else
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.visibility_outlined,
+                          size: 16,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Comments are read-only for guests.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => requireSignedIn(
+                            context,
+                            ref,
+                            next: _authorProfileRoute,
+                            reason: 'Sign in to like or comment on work showcase posts.',
+                          ),
+                          child: const Text('Sign in'),
+                        ),
+                      ],
+                    ),
                 ],
               ),
             ),

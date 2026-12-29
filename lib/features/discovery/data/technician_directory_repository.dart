@@ -75,11 +75,19 @@ class TechnicianDirectoryRepository {
         String text(Map<String, dynamic> m, String k) =>
             m[k] is String ? (m[k] as String).trim() : '';
 
-        final name = text(raw, 'display_name').isNotEmpty
-            ? text(raw, 'display_name')
-            : text(raw, 'name').isNotEmpty
-            ? text(raw, 'name')
-            : (base?.name ?? 'Technician');
+        final rawUsername = text(raw, 'username').replaceFirst('@', '').trim();
+        final baseHandle = (base?.name ?? '').trim();
+        final name = rawUsername.isNotEmpty
+            ? '@$rawUsername'
+            : (baseHandle.startsWith('@')
+                  ? baseHandle
+                  : (text(raw, 'display_name').isNotEmpty
+                        ? text(raw, 'display_name')
+                        : (text(raw, 'name').isNotEmpty
+                              ? text(raw, 'name')
+                              : (baseHandle.isNotEmpty
+                                    ? baseHandle
+                                    : 'Technician'))));
 
         return TechnicianDirectoryCard(
           id: base?.id ?? id,

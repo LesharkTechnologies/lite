@@ -443,8 +443,12 @@ class QuotationTarget {
       : '${requestId.substring(0, 8)}…${requestId.substring(requestId.length - 4)}';
 
   String get displayCustomer {
+    if (customerUsername.isNotEmpty) {
+      return customerUsername.startsWith('@')
+          ? customerUsername
+          : '@$customerUsername';
+    }
     if (customerName.isNotEmpty) return customerName;
-    if (customerUsername.isNotEmpty) return '@$customerUsername';
     final shortCustomer = customerId.length <= 12
         ? customerId
         : '${customerId.substring(0, 8)}…${customerId.substring(customerId.length - 4)}';

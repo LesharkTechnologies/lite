@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../theme/app_tokens.dart';
 import '../../../widgets/media_viewer_sheet.dart';
+import '../../auth/widgets/realtime_username_field.dart';
 import '../../media/media_repository.dart';
 import '../data/profile_repository.dart';
 import '../providers.dart';
@@ -174,13 +175,12 @@ class _ProfileEditSheetState extends ConsumerState<ProfileEditSheet> {
               ),
             ),
             const SizedBox(height: AppSpacing.md),
-            TextField(
+            RealtimeUsernameField(
               controller: _username,
-              decoration: const InputDecoration(
-                labelText: 'Username',
-                hintText: 'e.g. collins',
-                border: OutlineInputBorder(),
-              ),
+              useAuthDecoration: false,
+              currentUsername: widget.profile.username,
+              labelText: 'Username',
+              hintText: 'e.g. collins',
             ),
             const SizedBox(height: AppSpacing.md),
             TextField(

@@ -9,6 +9,8 @@ import '../../theme/app_tokens.dart';
 import '../../widgets/app_back_button.dart';
 import '../media/widgets/secure_media_image.dart';
 import '../../widgets/soft_surface.dart';
+import '../auth/providers.dart';
+import '../auth/widgets/guest_browse_overlay.dart';
 import 'data/social_repository.dart';
 import 'providers.dart';
 
@@ -46,6 +48,14 @@ class _SocialUserSearchScreenState
             .read(socialRepositoryProvider)
             .searchUsers(value.trim());
         if (mounted) setState(() => _items = items);
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Could not search people right now. Try again.'),
+            ),
+          );
+        }
       } finally {
         if (mounted) setState(() => _loading = false);
       }
@@ -57,7 +67,7 @@ class _SocialUserSearchScreenState
       return '/technicians/${user.technicianId}';
     }
     if (user.role == 'isp') return '/isps/${user.id}';
-    return '/social/user/${user.id}?name=${Uri.encodeQueryComponent(user.name)}&role=${Uri.encodeQueryComponent(user.role)}&avatar=${Uri.encodeQueryComponent(user.avatarUrl)}';
+    return '/social/user/${user.id}?name=${Uri.encodeQueryComponent(user.displayHandle)}&role=${Uri.encodeQueryComponent(user.role)}&avatar=${Uri.encodeQueryComponent(user.avatarUrl)}';
   }
 
   @override
@@ -74,7 +84,7 @@ class _SocialUserSearchScreenState
             padding: const EdgeInsets.all(AppSpacing.md),
             child: SearchBar(
               controller: _controller,
-              hintText: 'Search by name or full phone number',
+              hintText: 'Search by @username, company name, or phone number',
               leading: const Icon(Icons.search),
               onChanged: _search,
             ),
@@ -131,37 +141,43 @@ class _SocialUserSearchScreenState
                                   ),
                           ),
                           title: Text(
-                            user.displayHandle,
+                            user.displayTitle,
                             style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
                           subtitle: Text(
-                            subtitleParts.isEmpty
-                                ? 'ISPilo member'
-                                : subtitleParts.join(' · '),
+                            user.isSelf
+                                ? 'Message yourself · Save personal notes'
+                                : (subtitleParts.isEmpty
+                                      ? 'ISPilo member'
+                                      : subtitleParts.join(' · ')),
                           ),
                           trailing: Wrap(
                             spacing: 0,
                             children: [
                               IconButton(
-                                tooltip: 'Message',
+                                tooltip: user.isSelf
+                                    ? 'Message yourself'
+                                    : 'Message',
                                 onPressed: () => context.push(
-                                  '/social/chat/${user.id}?name=${Uri.encodeQueryComponent(user.displayHandle)}',
+                                  '/social/chat/${user.id}?name=${Uri.encodeQueryComponent(user.displayTitle)}&avatar=${Uri.encodeQueryComponent(user.avatarUrl)}',
                                 ),
                                 icon: const Icon(Icons.chat_bubble_outline),
                               ),
-                              if (user.role == 'isp' ||
-                                  user.role == 'technician')
+                              if (!user.isSelf &&
+                                  (user.role == 'isp' ||
+                                      user.role == 'technician'))
                                 IconButton(
                                   tooltip:
                                       'View profile / request installation',
                                   onPressed: () => context.push(profile),
                                   icon: const Icon(Icons.assignment_outlined),
                                 ),
-                              IconButton(
-                                tooltip: 'View profile',
-                                onPressed: () => context.push(profile),
-                                icon: const Icon(Icons.person_outline),
-                              ),
+                              if (!user.isSelf)
+                                IconButton(
+                                  tooltip: 'View profile',
+                                  onPressed: () => context.push(profile),
+                                  icon: const Icon(Icons.person_outline),
+                                ),
                             ],
                           ),
                         ),
@@ -175,7 +191,7 @@ class _SocialUserSearchScreenState
   );
 }
 
-class SocialUserProfileScreen extends StatelessWidget {
+class SocialUserProfileScreen extends ConsumerWidget {
   const SocialUserProfileScreen({
     super.key,
     required this.userId,
@@ -189,32 +205,68 @@ class SocialUserProfileScreen extends StatelessWidget {
   final String avatarUrl;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('ISPilo profile')),
-    body: Padding(
-      padding: const EdgeInsets.all(AppSpacing.lg),
-      child: Column(
-        children: [
-          CircleAvatar(
-            radius: 38,
-            child: avatarUrl.isEmpty
-                ? Text(name.isEmpty ? '?' : name[0].toUpperCase())
-                : SecureMediaAvatar(
-                    url: avatarUrl,
-                    radius: 38,
-                    fallback: Text(name.isEmpty ? '?' : name[0].toUpperCase()),
+  Widget build(BuildContext context, WidgetRef ref) {
+    final signedIn = ref.watch(hasSessionProvider).asData?.value ?? false;
+    final chatRoute =
+        '/social/chat/${Uri.encodeComponent(userId)}?name=${Uri.encodeQueryComponent(name)}';
+    return Scaffold(
+      appBar: AppBar(title: const Text('ISPilo profile')),
+      body: Padding(
+        padding: const EdgeInsets.all(AppSpacing.lg),
+        child: Column(
+          children: [
+            CircleAvatar(
+              radius: 38,
+              child: avatarUrl.isEmpty
+                  ? Text(name.isEmpty ? '?' : name[0].toUpperCase())
+                  : SecureMediaAvatar(
+                      url: avatarUrl,
+                      radius: 38,
+                      fallback: Text(
+                        name.isEmpty ? '?' : name[0].toUpperCase(),
+                      ),
+                    ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            Text(name, style: Theme.of(context).textTheme.titleLarge),
+            Text(role),
+            const SizedBox(height: AppSpacing.sm),
+            const Text(
+              'This person is reachable through protected ISPilo chat. Phone numbers are not displayed.',
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            if (signedIn)
+              FilledButton.icon(
+                onPressed: () => context.push(chatRoute),
+                icon: const Icon(Icons.chat_bubble_outline),
+                label: const Text('Start chat'),
+              )
+            else
+              Column(
+                children: [
+                  Text(
+                    'Read-only profile preview. Sign in to start a private chat.',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodySmall,
                   ),
-          ),
-          const SizedBox(height: AppSpacing.md),
-          Text(name, style: Theme.of(context).textTheme.titleLarge),
-          Text(role),
-          const SizedBox(height: AppSpacing.sm),
-          const Text(
-            'This person is reachable through protected ISPilo chat. Phone numbers are not displayed.',
-            textAlign: TextAlign.center,
-          ),
-        ],
+                  const SizedBox(height: AppSpacing.sm),
+                  OutlinedButton.icon(
+                    onPressed: () => requireSignedIn(
+                      context,
+                      ref,
+                      next: chatRoute,
+                      reason:
+                          'Sign in to start a private chat with $name and continue to the conversation.',
+                    ),
+                    icon: const Icon(Icons.login_rounded),
+                    label: const Text('Sign in to chat'),
+                  ),
+                ],
+              ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }

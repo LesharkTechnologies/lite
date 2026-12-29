@@ -3,10 +3,14 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/security/url_allowlist.dart';
 import '../../theme/app_tokens.dart';
+import '../media/widgets/secure_media_image.dart';
+import '../profile/providers.dart';
 import 'data/mall_models.dart';
 import 'providers.dart';
 import 'widgets/mall_responsive_frame.dart';
+import 'widgets/mall_story_rings_rail.dart';
 
 /// Direct buyer-to-seller conversation screen wired to the live
 /// Mall shop chat endpoints (`/shops/:slug/chat`, `/chats/:id/messages`,
@@ -178,15 +182,64 @@ class _MallShopChatScreenState extends ConsumerState<MallShopChatScreen> {
     final scheme = theme.colorScheme;
     final listing = widget.referencedListing;
 
+    final storefront = ref
+        .watch(mallShopStorefrontProvider(widget.shopSlug))
+        .asData
+        ?.value;
+    final shop = storefront?.shop;
+    final headerName = (shop != null && shop.name.isNotEmpty)
+        ? shop.name
+        : widget.shopName;
+    final rawShopAvatar = (shop != null && shop.logoUrl.isNotEmpty)
+        ? shop.logoUrl
+        : (shop?.ownerAvatarUrl ?? '');
+    final shopAvatarUri = UrlAllowlist.parse(rawShopAvatar);
+    final initialChar = headerName.trim().isNotEmpty
+        ? headerName.trim()[0].toUpperCase()
+        : 'S';
+
     return Scaffold(
       appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        titleSpacing: 0,
+        title: Row(
           children: [
-            Text(widget.shopName, maxLines: 1, overflow: TextOverflow.ellipsis),
-            Text(
-              'Direct Seller Chat · Negotiate & Agree Directly',
-              style: theme.textTheme.labelSmall,
+            CircleAvatar(
+              radius: 18,
+              backgroundColor: scheme.primaryContainer,
+              foregroundColor: scheme.onPrimaryContainer,
+              child: shopAvatarUri == null
+                  ? Text(
+                      initialChar,
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    )
+                  : SecureMediaAvatar(
+                      url: shopAvatarUri.toString(),
+                      radius: 18,
+                      fallback: Text(
+                        initialChar,
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    headerName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    '@${widget.shopSlug} · Direct Seller Chat',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall,
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -295,28 +348,59 @@ class _MallShopChatScreenState extends ConsumerState<MallShopChatScreen> {
                       itemBuilder: (_, index) {
                         final msg = _messages[_messages.length - 1 - index];
                         final isBuyer = msg.senderRole != 'seller';
-                        return Align(
-                          alignment: isBuyer
-                              ? Alignment.centerRight
-                              : Alignment.centerLeft,
-                          child: Container(
-                            margin: const EdgeInsets.only(bottom: 8),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 10,
-                            ),
-                            constraints: const BoxConstraints(maxWidth: 320),
-                            decoration: BoxDecoration(
-                              color: isBuyer
-                                  ? scheme.primaryContainer
-                                  : scheme.surfaceContainerHighest,
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                if (msg.messageType != 'text')
-                                  Padding(
+                        final myProfile = ref
+                            .watch(currentProfileProvider)
+                            .asData
+                            ?.value;
+                        final myAvatarUri = UrlAllowlist.parse(
+                          myProfile?.avatarUrl ?? '',
+                        );
+                        final myClean =
+                            (myProfile?.displayHandle
+                                    .replaceFirst('@', '')
+                                    .trim() ??
+                                '');
+                        final myInit = myClean.isEmpty
+                            ? 'Y'
+                            : myClean[0].toUpperCase();
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Row(
+                            mainAxisAlignment: isBuyer
+                                ? MainAxisAlignment.end
+                                : MainAxisAlignment.start,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              if (!isBuyer) ...[
+                                MallShopProfileAvatar(
+                                  shopName: headerName,
+                                  shopAvatarUrl: shop?.logoUrl ?? '',
+                                  ownerAvatarUrl: shop?.ownerAvatarUrl ?? '',
+                                  radius: 13,
+                                ),
+                                const SizedBox(width: 8),
+                              ],
+                              Flexible(
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 10,
+                                  ),
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 320,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: isBuyer
+                                        ? scheme.primaryContainer
+                                        : scheme.surfaceContainerHighest,
+                                    borderRadius: BorderRadius.circular(16),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      if (msg.messageType != 'text')
+                                        Padding(
                                     padding: const EdgeInsets.only(bottom: 4),
                                     child: Text(
                                       msg.messageType
@@ -342,6 +426,36 @@ class _MallShopChatScreenState extends ConsumerState<MallShopChatScreen> {
                                 ],
                               ],
                             ),
+                          ),
+                              ),
+                              if (isBuyer) ...[
+                                const SizedBox(width: 8),
+                                CircleAvatar(
+                                  radius: 13,
+                                  backgroundColor: scheme.secondaryContainer,
+                                  foregroundColor: scheme.onSecondaryContainer,
+                                  child: myAvatarUri == null
+                                      ? Text(
+                                          myInit,
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        )
+                                      : SecureMediaAvatar(
+                                          url: myAvatarUri.toString(),
+                                          radius: 13,
+                                          fallback: Text(
+                                            myInit,
+                                            style: const TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                ),
+                              ],
+                            ],
                           ),
                         );
                       },

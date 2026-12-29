@@ -128,7 +128,10 @@ class MediaTicketManager {
   }) async {
     if (_disposed) throw const MediaTicketException('Media session ended');
     final generation = _sessions.generation;
-    final cacheKey = '$generation|$objectKey';
+    final tokenRevision = _sessions.tokenRevision;
+    final cacheKey = '$generation|$tokenRevision|$objectKey';
+    final cachePrefix = '$generation|$tokenRevision|';
+    _cache.removeWhere((key, _) => !key.startsWith(cachePrefix));
     final now = DateTime.now().toUtc();
     final cached = _cache.remove(cacheKey);
     if (!forceRefresh && cached != null && cached.expiresAt.isAfter(now)) {
@@ -162,6 +165,7 @@ class MediaTicketManager {
     await _acquireSlot();
     try {
       for (var attempt = 0; attempt < 3; attempt++) {
+        final requestRevision = _sessions.tokenRevision;
         final cancel = CancelToken();
         _cancelTokens.add(cancel);
         try {
@@ -205,6 +209,12 @@ class MediaTicketManager {
               _sessions.generation != generation) {
             throw const MediaTicketException('Media session changed');
           }
+          // Tokens rotating mid-flight revoke the previous session. Reissue
+          // instead of caching or returning a ticket bound to that session.
+          if (_sessions.tokenRevision != requestRevision) {
+            if (attempt < 2) continue;
+            throw const MediaTicketException('Media session changed');
+          }
           final ticket = MediaTicket(
             objectKey: objectKey,
             token: token,
@@ -212,7 +222,7 @@ class MediaTicketManager {
             sessionGeneration: generation,
             issuedAt: now,
           );
-          final cacheKey = '$generation|$objectKey';
+          final cacheKey = '$generation|$requestRevision|$objectKey';
           _cache[cacheKey] = ticket;
           while (_cache.length > maxCachedTickets) {
             _cache.remove(_cache.keys.first);
@@ -252,66 +262,88 @@ class MediaTicketManager {
     Uri originalUri, {
     int maxBytes = 25 * 1024 * 1024,
     MediaStorageTier tier = MediaStorageTier.ephemeralCache,
+    bool forceRefresh = false,
     void Function(MediaTransferProgress progress)? onProgress,
   }) async {
     final canonical = originalUri.toString();
-    final cached = await MediaLocalStore.instance.getCachedBytes(
-      canonical,
-      tier: tier,
-    );
-    if (cached != null && cached.isNotEmpty) {
-      onProgress?.call(
-        MediaTransferProgress(
-          transferredBytes: cached.length,
-          totalBytes: cached.length,
-        ),
+    final parsed = MediaUrlPolicy.parse(canonical);
+    final protectedMedia = parsed?.access == MediaAccess.protected;
+    if (!forceRefresh) {
+      final cached = await MediaLocalStore.instance.getCachedBytes(
+        canonical,
+        tier: tier,
       );
-      return cached;
-    }
-    final resolved = await resolveDetailed(originalUri);
-    final cancel = CancelToken();
-    _cancelTokens.add(cancel);
-    try {
-      final response = await _delivery.getUri<List<int>>(
-        resolved.uri,
-        cancelToken: cancel,
-        onReceiveProgress: (received, total) {
-          onProgress?.call(
-            MediaTransferProgress(
-              transferredBytes: received,
-              totalBytes: total > 0 ? total : 0,
-            ),
-          );
-        },
-        options: Options(
-          responseType: ResponseType.bytes,
-          followRedirects: false,
-          headers: const {'Accept': 'image/*'},
-          validateStatus: (status) => status == 200,
-        ),
-      );
-      final contentType = response.headers.value('content-type')?.toLowerCase();
-      final bytes = response.data;
-      if (contentType == null ||
-          !contentType.startsWith('image/') ||
-          bytes == null ||
-          bytes.isEmpty ||
-          bytes.length > maxBytes) {
-        throw const MediaTicketException('Media image response was invalid');
+      if (cached != null && cached.isNotEmpty) {
+        onProgress?.call(
+          MediaTransferProgress(
+            transferredBytes: cached.length,
+            totalBytes: cached.length,
+          ),
+        );
+        return cached;
       }
-      final result = Uint8List.fromList(bytes);
-      await MediaLocalStore.instance.saveBytes(canonical, result, tier: tier);
-      return result;
-    } on DioException catch (error) {
-      throw MediaTicketException(
-        error.response?.statusCode == 404
-            ? 'Media is unavailable'
-            : 'Media could not be loaded',
-        statusCode: error.response?.statusCode,
-      );
-    } finally {
-      _cancelTokens.remove(cancel);
     }
+
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final resolved = await resolveDetailed(
+        originalUri,
+        forceRefresh: forceRefresh || attempt > 0,
+      );
+      final cancel = CancelToken();
+      _cancelTokens.add(cancel);
+      try {
+        final response = await _delivery.getUri<List<int>>(
+          resolved.uri,
+          cancelToken: cancel,
+          onReceiveProgress: (received, total) {
+            onProgress?.call(
+              MediaTransferProgress(
+                transferredBytes: received,
+                totalBytes: total > 0 ? total : 0,
+              ),
+            );
+          },
+          options: Options(
+            responseType: ResponseType.bytes,
+            followRedirects: false,
+            headers: const {'Accept': 'image/*'},
+            validateStatus: (status) => status == 200,
+          ),
+        );
+        final contentType = response.headers
+            .value('content-type')
+            ?.toLowerCase();
+        final bytes = response.data;
+        if (contentType == null ||
+            !contentType.startsWith('image/') ||
+            bytes == null ||
+            bytes.isEmpty ||
+            bytes.length > maxBytes) {
+          throw const MediaTicketException('Media image response was invalid');
+        }
+        final result = Uint8List.fromList(bytes);
+        await MediaLocalStore.instance.saveBytes(canonical, result, tier: tier);
+        return result;
+      } on DioException catch (error) {
+        final status = error.response?.statusCode;
+        // A cached ticket can be rejected right after token rotation. Force a
+        // fresh ticket once; the API client also refreshes an expired token.
+        if (protectedMedia &&
+            attempt == 0 &&
+            (status == 401 || status == 403)) {
+          final objectKey = parsed?.objectKey;
+          if (objectKey != null) invalidate(objectKey);
+          continue;
+        }
+        throw MediaTicketException(
+          status == 404 ? 'Media is unavailable' : 'Media could not be loaded',
+          statusCode: status,
+        );
+      } finally {
+        _cancelTokens.remove(cancel);
+      }
+    }
+    throw const MediaTicketException('Media could not be loaded');
   }
 
   Future<void> _acquireSlot() async {

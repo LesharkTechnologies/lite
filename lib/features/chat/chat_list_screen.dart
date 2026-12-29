@@ -9,14 +9,18 @@ import '../../app/app_providers.dart';
 import '../../core/security/url_allowlist.dart';
 import '../../theme/app_tokens.dart';
 import '../../widgets/app_back_button.dart';
-import '../../widgets/brand_mark.dart';
 import '../../widgets/skeletons.dart';
 import '../../widgets/soft_surface.dart';
 import '../../widgets/system_state_view.dart';
+import '../mall/mall_shop_chat_screen.dart';
 import '../media/widgets/secure_media_image.dart';
+import '../profile/providers.dart';
+import '../social/providers.dart';
 import 'data/chat_realtime.dart';
 import 'data/job_chat_repository.dart';
 import 'providers.dart';
+
+enum _InboxFilter { all, unread, direct, jobs, shops }
 
 class ChatListScreen extends ConsumerStatefulWidget {
   const ChatListScreen({super.key});
@@ -29,7 +33,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
   final _search = TextEditingController();
   Timer? _debounce;
   String _query = '';
-  bool _unreadOnly = false;
+  _InboxFilter _filter = _InboxFilter.all;
   UserChatRealtime? _realtime;
   StreamSubscription<ChatRealtimeEvent>? _liveSub;
   Timer? _liveRefresh;
@@ -100,18 +104,24 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
     final selected = all
         .where(
           (c) =>
-              c.conversationType == 'job' && _selectedJobIds.contains(c.jobId),
+              (c.conversationType == 'job' || c.conversationType == 'social') &&
+              _selectedJobIds.contains(c.jobId),
         )
         .toList(growable: false);
     if (selected.isEmpty) return;
     final pinTarget = selected.any((c) => !c.isPinned);
     try {
-      final repo = ref.read(jobChatRepositoryProvider);
+      final jobRepo = ref.read(jobChatRepositoryProvider);
+      final socialRepo = ref.read(socialRepositoryProvider);
       for (final conv in selected) {
-        await repo.setPinned(conv.jobId, pinTarget);
+        if (conv.conversationType == 'social') {
+          await socialRepo.setSocialPinned(conv.jobId, pinTarget);
+        } else {
+          await jobRepo.setPinned(conv.jobId, pinTarget);
+        }
       }
       if (mounted) setState(() => _selectedJobIds.clear());
-      ref.invalidate(chatConversationsProvider(_query));
+      _refreshConversations();
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -121,15 +131,44 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
     }
   }
 
-  Future<void> _deleteSelectedChats() async {
+  Future<void> _toggleMuteSelected(List<ChatConversation> all) async {
+    final selectedSocial = all
+        .where(
+          (c) =>
+              c.conversationType == 'social' &&
+              _selectedJobIds.contains(c.jobId),
+        )
+        .toList(growable: false);
+    if (selectedSocial.isEmpty) return;
+    final muteTarget = selectedSocial.any((c) => !c.isMuted);
+    try {
+      final socialRepo = ref.read(socialRepositoryProvider);
+      for (final conv in selectedSocial) {
+        await socialRepo.setSocialMuted(conv.jobId, muteTarget);
+      }
+      if (mounted) setState(() => _selectedJobIds.clear());
+      _refreshConversations();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not update mute state.')),
+        );
+      }
+    }
+  }
+
+  Future<void> _deleteSelectedChats(List<ChatConversation> all) async {
     if (_selectedJobIds.isEmpty) return;
-    final count = _selectedJobIds.length;
+    final selected = all
+        .where((c) => _selectedJobIds.contains(c.jobId))
+        .toList(growable: false);
+    final count = selected.length;
     final ok = await showDialog<bool>(
       context: context,
       builder: (dCtx) => AlertDialog(
         title: Text(count == 1 ? 'Delete chat?' : 'Delete $count chats?'),
         content: const Text(
-          'Messages in the selected chat(s) will be deleted for you only.',
+          'Messages in the selected chat(s) will be cleared/deleted for you only.',
         ),
         actions: [
           TextButton(
@@ -145,11 +184,25 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
     );
     if (ok != true || !mounted) return;
     try {
-      await ref
-          .read(jobChatRepositoryProvider)
-          .deleteConversations(_selectedJobIds.toList(growable: false));
+      final jobIds = selected
+          .where((c) => c.conversationType == 'job')
+          .map((c) => c.jobId)
+          .toList(growable: false);
+      final socialIds = selected
+          .where((c) => c.conversationType == 'social')
+          .map((c) => c.jobId)
+          .toList(growable: false);
+      if (jobIds.isNotEmpty) {
+        await ref.read(jobChatRepositoryProvider).deleteConversations(jobIds);
+      }
+      if (socialIds.isNotEmpty) {
+        final socialRepo = ref.read(socialRepositoryProvider);
+        for (final sid in socialIds) {
+          await socialRepo.clearSocialConversation(sid);
+        }
+      }
       if (mounted) setState(() => _selectedJobIds.clear());
-      ref.invalidate(chatConversationsProvider(_query));
+      _refreshConversations();
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -161,6 +214,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
 
   @override
   Widget build(BuildContext context) {
+    final myProfile = ref.watch(currentProfileProvider).asData?.value;
     final conversations = ref.watch(chatConversationsProvider(_query));
     final allItems = conversations.asData?.value ?? const <ChatConversation>[];
     final isSelecting = _selectedJobIds.isNotEmpty;
@@ -168,6 +222,10 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
         .where((c) => _selectedJobIds.contains(c.jobId))
         .toList(growable: false);
     final anyUnpinned = selectedItems.any((c) => !c.isPinned);
+    final selectedSocial = selectedItems
+        .where((c) => c.conversationType == 'social')
+        .toList(growable: false);
+    final anyUnmuted = selectedSocial.any((c) => !c.isMuted);
 
     return Scaffold(
       appBar: isSelecting
@@ -179,6 +237,16 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
               ),
               title: Text('${_selectedJobIds.length} selected'),
               actions: [
+                if (selectedSocial.isNotEmpty)
+                  IconButton(
+                    tooltip: anyUnmuted ? 'Mute chat' : 'Unmute chat',
+                    onPressed: () => _toggleMuteSelected(allItems),
+                    icon: Icon(
+                      anyUnmuted
+                          ? Icons.notifications_off_outlined
+                          : Icons.notifications_active_outlined,
+                    ),
+                  ),
                 IconButton(
                   tooltip: anyUnpinned ? 'Pin chat' : 'Unpin chat',
                   onPressed: () => _togglePinSelected(allItems),
@@ -190,12 +258,35 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                 ),
                 IconButton(
                   tooltip: 'Delete selected chats',
-                  onPressed: _deleteSelectedChats,
+                  onPressed: () => _deleteSelectedChats(allItems),
                   icon: const Icon(Icons.delete_outline_rounded),
                 ),
               ],
             )
-          : AppBar(leading: const AppBackButton(), title: const Text('Chats')),
+          : AppBar(
+              leading: const AppBackButton(),
+              title: const Text('Chats'),
+              actions: [
+                if (myProfile != null && myProfile.userId.isNotEmpty)
+                  IconButton(
+                    tooltip: 'Chat with yourself',
+                    onPressed: () => context.push(
+                      '/social/chat/${Uri.encodeComponent(myProfile.userId)}?name=${Uri.encodeQueryComponent('You (${myProfile.displayHandle})')}&avatar=${Uri.encodeQueryComponent(myProfile.avatarUrl)}',
+                    ),
+                    icon: const Icon(Icons.bookmark_added_outlined),
+                  ),
+                IconButton(
+                  tooltip: 'Start new chat',
+                  onPressed: () => context.push('/social/search'),
+                  icon: const Icon(Icons.person_search_outlined),
+                ),
+              ],
+            ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => context.push('/social/search'),
+        icon: const Icon(Icons.chat_outlined),
+        label: const Text('New Chat'),
+      ),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 760),
@@ -210,7 +301,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                 ),
                 child: SearchBar(
                   controller: _search,
-                  hintText: 'Search conversations or phone number',
+                  hintText: 'Search chats, name, @username, or phone',
                   leading: const Icon(Icons.search_rounded),
                   trailing: [
                     if (_search.text.isNotEmpty || _query.isNotEmpty)
@@ -232,24 +323,67 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                   horizontal: AppSpacing.md,
                   vertical: AppSpacing.xs,
                 ),
-                child: Row(
-                  children: [
-                    FilterChip(
-                      label: const Text('All'),
-                      selected: !_unreadOnly,
-                      onSelected: (_) => setState(() => _unreadOnly = false),
-                    ),
-                    const SizedBox(width: AppSpacing.sm),
-                    FilterChip(
-                      label: Text(
-                        allItems.any((c) => c.unreadCount > 0)
-                            ? 'Unread (${allItems.fold<int>(0, (s, c) => s + c.unreadCount)})'
-                            : 'Unread',
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      FilterChip(
+                        label: const Text('All'),
+                        selected: _filter == _InboxFilter.all,
+                        onSelected: (_) =>
+                            setState(() => _filter = _InboxFilter.all),
                       ),
-                      selected: _unreadOnly,
-                      onSelected: (_) => setState(() => _unreadOnly = true),
-                    ),
-                  ],
+                      const SizedBox(width: AppSpacing.xs),
+                      FilterChip(
+                        label: Text(
+                          allItems.any((c) => !c.isMuted && c.unreadCount > 0)
+                              ? 'Unread (${allItems.where((c) => !c.isMuted).fold<int>(0, (s, c) => s + c.unreadCount)})'
+                              : 'Unread',
+                        ),
+                        selected: _filter == _InboxFilter.unread,
+                        onSelected: (_) =>
+                            setState(() => _filter = _InboxFilter.unread),
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      FilterChip(
+                        label: const Text('Direct'),
+                        selected: _filter == _InboxFilter.direct,
+                        onSelected: (_) =>
+                            setState(() => _filter = _InboxFilter.direct),
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      FilterChip(
+                        label: const Text('Jobs'),
+                        selected: _filter == _InboxFilter.jobs,
+                        onSelected: (_) =>
+                            setState(() => _filter = _InboxFilter.jobs),
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      FilterChip(
+                        label: const Text('Mall Shops'),
+                        selected: _filter == _InboxFilter.shops,
+                        onSelected: (_) =>
+                            setState(() => _filter = _InboxFilter.shops),
+                      ),
+                      if (myProfile != null && myProfile.userId.isNotEmpty) ...[
+                        const SizedBox(width: AppSpacing.xs),
+                        ActionChip(
+                          avatar: const Icon(
+                            Icons.bookmark_outline_rounded,
+                            size: 16,
+                          ),
+                          label: Text(
+                            'You (${myProfile.displayHandle})',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          tooltip: 'Save notes & messages to yourself',
+                          onPressed: () => context.push(
+                            '/social/chat/${Uri.encodeComponent(myProfile.userId)}?name=${Uri.encodeQueryComponent('You (${myProfile.displayHandle})')}&avatar=${Uri.encodeQueryComponent(myProfile.avatarUrl)}',
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
               ),
               Expanded(
@@ -265,21 +399,37 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                         ref.invalidate(chatConversationsProvider(_query)),
                   ),
                   data: (items) {
-                    final filtered = _unreadOnly
-                        ? items.where((c) => c.unreadCount > 0).toList()
-                        : items;
+                    final filtered = switch (_filter) {
+                      _InboxFilter.all => items,
+                      _InboxFilter.unread =>
+                        items.where((c) => c.unreadCount > 0).toList(),
+                      _InboxFilter.direct =>
+                        items
+                            .where((c) => c.conversationType == 'social')
+                            .toList(),
+                      _InboxFilter.jobs =>
+                        items
+                            .where((c) => c.conversationType == 'job')
+                            .toList(),
+                      _InboxFilter.shops =>
+                        items
+                            .where((c) => c.conversationType == 'mall_shop')
+                            .toList(),
+                    };
                     return RefreshIndicator(
                       onRefresh: () =>
                           ref.refresh(chatConversationsProvider(_query).future),
                       child: filtered.isEmpty
                           ? _NoChats(
-                              hasFilter: _query.isNotEmpty || _unreadOnly,
+                              hasFilter:
+                                  _query.isNotEmpty ||
+                                  _filter != _InboxFilter.all,
                               onClear: () {
                                 _debounce?.cancel();
                                 _search.clear();
                                 setState(() {
                                   _query = '';
-                                  _unreadOnly = false;
+                                  _filter = _InboxFilter.all;
                                 });
                               },
                             )
@@ -296,15 +446,18 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                                   const SizedBox(height: AppSpacing.sm),
                               itemBuilder: (_, index) {
                                 final item = filtered[index];
+                                final selectable =
+                                    item.conversationType == 'job' ||
+                                    item.conversationType == 'social';
                                 final selected =
-                                    item.conversationType == 'job' &&
+                                    selectable &&
                                     _selectedJobIds.contains(item.jobId);
                                 return _ConversationTile(
                                   item: item,
                                   selected: selected,
                                   selecting: isSelecting,
                                   onToggleSelect: () => setState(() {
-                                    if (item.conversationType != 'job') return;
+                                    if (!selectable) return;
                                     if (selected) {
                                       _selectedJobIds.remove(item.jobId);
                                     } else {
@@ -359,7 +512,21 @@ class _ConversationTile extends StatelessWidget {
     final scheme = theme.colorScheme;
     final hasUnread = item.unreadCount > 0;
     final time = _formatChatTime(item.lastMessageAt);
-    final typeLabel = item.conversationType == 'social' ? 'Direct' : 'Job';
+    final typeLabel = switch (item.conversationType) {
+      'social' => 'Direct',
+      'mall_shop' => 'Mall Shop',
+      _ => 'Job',
+    };
+    final selectable =
+        item.conversationType == 'job' || item.conversationType == 'social';
+    final isOnline =
+        item.lastSeenAt != null &&
+        DateTime.now().difference(item.lastSeenAt!).inMinutes <= 2;
+    final displayPeer = item.peerName.isEmpty ? item.title : item.peerName;
+    final cleanInitial = displayPeer.replaceFirst('@', '').trim();
+    final initialChar = cleanInitial.isEmpty
+        ? '?'
+        : cleanInitial[0].toUpperCase();
     return RaisedPanel(
       padding: EdgeInsets.zero,
       color: selected
@@ -367,13 +534,23 @@ class _ConversationTile extends StatelessWidget {
           : scheme.surface,
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
-        onLongPress: item.conversationType == 'job' ? onToggleSelect : null,
+        onLongPress: selectable ? onToggleSelect : null,
         onTap: selecting
             ? onToggleSelect
             : () {
                 if (item.conversationType == 'social') {
                   context.push(
-                    '/social/chat/${Uri.encodeComponent(item.peerId)}?name=${Uri.encodeQueryComponent(item.peerName)}',
+                    '/social/chat/${Uri.encodeComponent(item.peerId)}?name=${Uri.encodeQueryComponent(displayPeer)}&avatar=${Uri.encodeQueryComponent(item.peerAvatar)}',
+                  );
+                } else if (item.conversationType == 'mall_shop' &&
+                    item.shopSlug.isNotEmpty) {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => MallShopChatScreen(
+                        shopSlug: item.shopSlug,
+                        shopName: displayPeer,
+                      ),
+                    ),
                   );
                 } else {
                   context.push('/jobs/${Uri.encodeComponent(item.jobId)}/chat');
@@ -391,12 +568,22 @@ class _ConversationTile extends StatelessWidget {
                 children: [
                   CircleAvatar(
                     radius: 22,
+                    backgroundColor: scheme.primaryContainer,
+                    foregroundColor: scheme.onPrimaryContainer,
                     child: uri == null
-                        ? const BrandMark(size: 38)
+                        ? Text(
+                            initialChar,
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          )
                         : SecureMediaAvatar(
                             url: uri.toString(),
                             radius: 22,
-                            fallback: const BrandMark(size: 38),
+                            fallback: Text(
+                              initialChar,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
                           ),
                   ),
                   if (selected)
@@ -410,6 +597,20 @@ class _ConversationTile extends StatelessWidget {
                           Icons.check_rounded,
                           size: 13,
                           color: scheme.onPrimary,
+                        ),
+                      ),
+                    )
+                  else if (isOnline && item.conversationType == 'social')
+                    Positioned(
+                      right: 0,
+                      bottom: 0,
+                      child: Container(
+                        width: 11,
+                        height: 11,
+                        decoration: BoxDecoration(
+                          color: Colors.green,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: scheme.surface, width: 2),
                         ),
                       ),
                     ),
@@ -493,6 +694,17 @@ class _ConversationTile extends StatelessWidget {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (item.isMuted)
+                        Padding(
+                          padding: EdgeInsets.only(
+                            right: (item.isPinned || hasUnread) ? 5 : 0,
+                          ),
+                          child: Icon(
+                            Icons.notifications_off_outlined,
+                            size: 14,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
                       if (item.isPinned)
                         Padding(
                           padding: EdgeInsets.only(right: hasUnread ? 6 : 0),
@@ -502,7 +714,13 @@ class _ConversationTile extends StatelessWidget {
                             color: scheme.onSurfaceVariant,
                           ),
                         ),
-                      if (hasUnread) Badge(label: Text('${item.unreadCount}')),
+                      if (hasUnread)
+                        Badge(
+                          backgroundColor: item.isMuted
+                              ? scheme.outline
+                              : null,
+                          label: Text('${item.unreadCount}'),
+                        ),
                     ],
                   ),
                 ],
@@ -573,7 +791,7 @@ class _NoChats extends StatelessWidget {
             ),
             const SizedBox(height: AppSpacing.md),
             Text(
-              hasFilter ? 'No conversations match your filter.' : 'No conversations yet. Open a job or request to start chatting.',
+              hasFilter ? 'No conversations match your filter.' : 'No conversations yet. Tap New Chat to message anyone.',
               textAlign: TextAlign.center,
             ),
             if (hasFilter) ...[

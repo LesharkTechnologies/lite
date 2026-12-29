@@ -12,6 +12,7 @@ import '../../app/app_providers.dart';
 import '../../core/location/live_location_service.dart';
 import '../../core/security/input_validators.dart';
 import '../../features/auth/providers.dart';
+import '../auth/widgets/guest_browse_overlay.dart';
 import '../../theme/app_status_colors.dart';
 import '../../theme/app_tokens.dart';
 import '../../widgets/app_back_button.dart';
@@ -59,7 +60,8 @@ class NewRequestScreen extends ConsumerWidget {
                 .when(
                   loading: () => const _RequestGateLoading(),
                   error: (_, _) => const _RequestRoleGate(role: null),
-                  data: (role) => (role == 'customer' ||
+                  data: (role) =>
+                      (role == 'customer' ||
                           role == 'isp' ||
                           role == 'technician')
                       ? _RequestWizard(
@@ -197,7 +199,15 @@ class _RequestAuthGate extends ConsumerWidget {
                 ),
                 const SizedBox(height: AppSpacing.sm),
                 TextButton(
-                  onPressed: () => context.go('/'),
+                  onPressed: () => continueBrowsingAsGuest(
+                    context,
+                    ref,
+                    next: targetTechnicianId != null
+                        ? '/technicians/${Uri.encodeQueryComponent(targetTechnicianId!)}'
+                        : targetIspId != null
+                        ? '/isps/${Uri.encodeQueryComponent(targetIspId!)}'
+                        : '/',
+                  ),
                   child: const Text('Keep browsing as a guest'),
                 ),
               ],
@@ -1031,7 +1041,8 @@ class _RequestConfirmationPassBannerState
           .payWeeklyRequestPass(phone);
       ref.invalidate(customerRequestPassProvider);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(msg)));
       }
     } catch (e) {
       if (mounted) {
@@ -1057,8 +1068,8 @@ class _RequestConfirmationPassBannerState
         final badgeText = status.passActive
             ? 'CONFIRMED PASS ACTIVE · ${status.passRemaining}/${status.weeklyMaxRequests} LEFT THIS WEEK'
             : status.freeRemaining > 0
-                ? 'VERIFIED REQUESTS · ${status.freeRemaining}/${status.freeLimit} FREE LEFT'
-                : 'CONFIRM ACTUAL REQUEST · KES ${status.weeklyFeeKes}/WEEK';
+            ? 'VERIFIED REQUESTS · ${status.freeRemaining}/${status.freeLimit} FREE LEFT'
+            : 'CONFIRM ACTUAL REQUEST · KES ${status.weeklyFeeKes}/WEEK';
 
         final bg = status.requiresPass
             ? scheme.tertiaryContainer

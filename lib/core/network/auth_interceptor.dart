@@ -5,9 +5,10 @@ import 'package:dio/dio.dart';
 
 import '../security/secure_token_store.dart';
 import '../security/auth_session_coordinator.dart';
-import 'auth_api.dart';
+import 'session_token_refresher.dart';
 
-typedef TokenRefresher = Future<RefreshResult?> Function(String refreshToken);
+export 'session_token_refresher.dart' show TokenRefresher;
+
 typedef SessionExpiredCallback = Future<void> Function();
 
 /// Attaches the access token only to the API host and rotates it once on 401.
@@ -21,22 +22,26 @@ class AuthInterceptor extends Interceptor {
     required TokenStore tokens,
     AuthSessionCoordinator? sessions,
     required TokenRefresher refresh,
+    SessionTokenRefresher? refresher,
     Uri? apiOrigin,
     String? apiHost,
     this.onSessionExpired,
   }) : _dio = dio,
-       _sessions = sessions ?? AuthSessionCoordinator(tokens),
        _refresh = refresh,
-       _apiOrigin = apiOrigin ?? Uri(scheme: 'https', host: apiHost ?? '');
+       _apiOrigin = apiOrigin ?? Uri(scheme: 'https', host: apiHost ?? '') {
+    _sessions = sessions ?? AuthSessionCoordinator(tokens);
+    _refresher =
+        refresher ??
+        SessionTokenRefresher(sessions: _sessions, refresh: _refresh);
+  }
 
   final Dio _dio;
-  final AuthSessionCoordinator _sessions;
   final TokenRefresher _refresh;
+  late final AuthSessionCoordinator _sessions;
+  late final SessionTokenRefresher _refresher;
   final Uri _apiOrigin;
   final SessionExpiredCallback? onSessionExpired;
 
-  Future<String?>? _refreshInFlight;
-  int? _refreshGeneration;
   bool _sessionExpiredEmitted = false;
 
   @override
@@ -54,10 +59,8 @@ class AuthInterceptor extends Interceptor {
     options.extra['auth_session_generation'] = snapshot.generation;
     if (pair != null && pair.hasAccessToken) {
       _sessionExpiredEmitted = false;
-      options.headers.putIfAbsent(
-        'Authorization',
-        () => 'Bearer ${pair.accessToken}',
-      );
+      options.extra['auth_access_token'] = pair.accessToken;
+      options.headers['Authorization'] = 'Bearer ${pair.accessToken}';
     }
     handler.next(options);
   }
@@ -75,6 +78,7 @@ class AuthInterceptor extends Interceptor {
     }
 
     final requestGeneration = request.extra['auth_session_generation'] as int?;
+    final failedAccessToken = request.extra['auth_access_token'] as String?;
     final snapshot = await _sessions.snapshot();
     if (requestGeneration == null || snapshot.generation != requestGeneration) {
       handler.next(err);
@@ -89,7 +93,11 @@ class AuthInterceptor extends Interceptor {
 
     String? newAccess;
     try {
-      newAccess = await _refreshOnce(pair.refreshToken!, requestGeneration);
+      newAccess = await _refresher.refreshAfterUnauthorized(
+        generation: requestGeneration,
+        failedAccessToken: failedAccessToken,
+        refreshToken: pair.refreshToken!,
+      );
     } on Object {
       // A connection failure is not a sign-out. Preserve the encrypted token
       // pair so the next request can rotate it when connectivity returns.
@@ -106,66 +114,13 @@ class AuthInterceptor extends Interceptor {
       handler.next(err);
       return;
     }
+    _sessionExpiredEmitted = false;
     request.extra['auth_retried'] = true;
     request.headers['Authorization'] = 'Bearer $newAccess';
     try {
       handler.resolve(await _dio.fetch<Object?>(request));
     } on DioException {
       handler.next(err);
-    }
-  }
-
-  Future<String?> _refreshOnce(String refreshToken, int generation) {
-    final active = _refreshInFlight;
-    if (active != null && _refreshGeneration == generation) return active;
-    final future = _runRefresh(refreshToken, generation);
-    _refreshInFlight = future;
-    _refreshGeneration = generation;
-    return future.whenComplete(() {
-      if (identical(_refreshInFlight, future)) {
-        _refreshInFlight = null;
-        _refreshGeneration = null;
-      }
-    });
-  }
-
-  Future<String?> _runRefresh(String refreshToken, int generation) async {
-    try {
-      final result = await _refresh(refreshToken);
-      if (result == null || result.accessToken.trim().isEmpty) return null;
-
-      final current = (await _sessions.snapshot()).tokens;
-      final committed = await _sessions.rotate(
-        expectedGeneration: generation,
-        expectedRefreshToken: refreshToken,
-        tokens: TokenPair(
-          accessToken: result.accessToken,
-          refreshToken: result.refreshToken ?? current?.refreshToken,
-          expiresAt: result.expiresAt ?? current?.expiresAt,
-          role: current?.role,
-        ),
-      );
-      if (!committed) return null;
-      _sessionExpiredEmitted = false;
-      return result.accessToken;
-    } on DioException catch (error) {
-      final status = error.response?.statusCode;
-      if (status == 401 || status == 403) {
-        return null;
-      }
-      // 409 Conflict indicates a concurrent refresh race (e.g. another tab or
-      // process rotated the refresh token). Check if storage already holds a
-      // newer access token instead of burning the local session.
-      if (status == 409) {
-        final latest = (await _sessions.snapshot()).tokens;
-        if (latest != null &&
-            latest.hasAccessToken &&
-            latest.refreshToken != null &&
-            latest.refreshToken != refreshToken) {
-          return latest.accessToken;
-        }
-      }
-      rethrow;
     }
   }
 

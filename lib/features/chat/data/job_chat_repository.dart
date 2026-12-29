@@ -7,21 +7,35 @@ class JobChatMessage {
     required this.id,
     required this.senderId,
     required this.senderName,
+    this.senderAvatar = '',
     required this.senderRole,
     required this.body,
     required this.createdAt,
     required this.readAt,
     required this.attachmentUrls,
+    this.isForwarded = false,
+    this.forwardedFromUserId = '',
+    this.forwardedFromHandle = '',
+    this.forwardedFromRole = '',
+    this.forwardedFromTechId = '',
+    this.forwardCount = 0,
   });
 
   final String id;
   final String senderId;
   final String senderName;
+  final String senderAvatar;
   final String senderRole;
   final String body;
   final DateTime? createdAt;
   final DateTime? readAt;
   final List<String> attachmentUrls;
+  final bool isForwarded;
+  final String forwardedFromUserId;
+  final String forwardedFromHandle;
+  final String forwardedFromRole;
+  final String forwardedFromTechId;
+  final int forwardCount;
 
   factory JobChatMessage.fromJson(Map<String, dynamic> json) {
     String text(String key) =>
@@ -32,6 +46,7 @@ class JobChatMessage {
       id: text('id'),
       senderId: text('sender_id'),
       senderName: text('sender_name'),
+      senderAvatar: text('sender_avatar'),
       senderRole: text('sender_role').toLowerCase(),
       body: text('body'),
       createdAt: date('created_at'),
@@ -41,6 +56,12 @@ class JobChatMessage {
               growable: false,
             )
           : const [],
+      isForwarded: json['is_forwarded'] == true,
+      forwardedFromUserId: text('forwarded_from_user_id'),
+      forwardedFromHandle: text('forwarded_from_handle'),
+      forwardedFromRole: text('forwarded_from_role').toLowerCase(),
+      forwardedFromTechId: text('forwarded_from_technician_id'),
+      forwardCount: (json['forward_count'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -48,11 +69,22 @@ class JobChatMessage {
     'id': id,
     'sender_id': senderId,
     'sender_name': senderName,
+    if (senderAvatar.isNotEmpty) 'sender_avatar': senderAvatar,
     'sender_role': senderRole,
     'body': body,
     if (createdAt != null) 'created_at': createdAt!.toUtc().toIso8601String(),
     if (readAt != null) 'read_at': readAt!.toUtc().toIso8601String(),
     'attachment_urls': attachmentUrls,
+    if (isForwarded) 'is_forwarded': true,
+    if (forwardedFromUserId.isNotEmpty)
+      'forwarded_from_user_id': forwardedFromUserId,
+    if (forwardedFromHandle.isNotEmpty)
+      'forwarded_from_handle': forwardedFromHandle,
+    if (forwardedFromRole.isNotEmpty)
+      'forwarded_from_role': forwardedFromRole,
+    if (forwardedFromTechId.isNotEmpty)
+      'forwarded_from_technician_id': forwardedFromTechId,
+    if (forwardCount > 0) 'forward_count': forwardCount,
   };
 }
 
@@ -71,9 +103,11 @@ class ChatConversation {
     required this.lastSeenAt,
     required this.unreadCount,
     this.isPinned = false,
+    this.isMuted = false,
     this.conversationType = 'job',
     this.peerId = '',
     this.conversationStatus = '',
+    this.shopSlug = '',
   });
   final String jobId;
   final String title;
@@ -84,9 +118,11 @@ class ChatConversation {
   final DateTime? lastSeenAt;
   final int unreadCount;
   final bool isPinned;
+  final bool isMuted;
   final String conversationType;
   final String peerId;
   final String conversationStatus;
+  final String shopSlug;
 
   factory ChatConversation.fromJson(Map<String, dynamic> json) {
     String text(String key) => json[key]?.toString().trim() ?? '';
@@ -101,11 +137,13 @@ class ChatConversation {
       lastSeenAt: date('last_seen_at'),
       unreadCount: (json['unread_count'] as num?)?.toInt() ?? 0,
       isPinned: json['is_pinned'] == true,
+      isMuted: json['is_muted'] == true,
       conversationType: text('conversation_type').isEmpty
           ? 'job'
           : text('conversation_type'),
       peerId: text('peer_id'),
       conversationStatus: text('conversation_status'),
+      shopSlug: text('shop_slug'),
     );
   }
 
@@ -121,9 +159,11 @@ class ChatConversation {
       'last_seen_at': lastSeenAt!.toUtc().toIso8601String(),
     'unread_count': unreadCount,
     'is_pinned': isPinned,
+    if (isMuted) 'is_muted': true,
     'conversation_type': conversationType,
     'peer_id': peerId,
     'conversation_status': conversationStatus,
+    if (shopSlug.isNotEmpty) 'shop_slug': shopSlug,
   };
 }
 

@@ -72,7 +72,7 @@ class _QuotationsContent extends ConsumerWidget {
         leading: const AppBackButton(fallback: '/?tab=requests'),
         title: Text(role == 'customer' ? 'Quotations' : 'Your quotations'),
         actions: [
-          if (role == 'isp' || role == 'technician')
+          if (role == 'isp' || role == 'technician' || role == 'customer')
             IconButton(
               tooltip: 'Create quotation',
               onPressed: () => context.push('/quotations/new'),
@@ -80,7 +80,8 @@ class _QuotationsContent extends ConsumerWidget {
             ),
         ],
       ),
-      floatingActionButton: (role == 'isp' || role == 'technician')
+      floatingActionButton:
+          (role == 'isp' || role == 'technician' || role == 'customer')
           ? FloatingActionButton.extended(
               onPressed: () => context.push('/quotations/new'),
               icon: const Icon(Icons.add),
@@ -1338,13 +1339,13 @@ class _NoQuotations extends StatelessWidget {
           const SizedBox(height: AppSpacing.xs),
           Text(
             role == 'customer'
-                ? 'Provider quotations will appear here for you to review.'
-                : 'Create a quotation for an eligible customer request.',
+                ? 'Provider quotations and your personal drafts appear here.'
+                : 'Create a personal quotation draft for yourself or prepare one for a customer request.',
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.bodyMedium
                 ?.copyWith(color: scheme.onSurfaceVariant),
           ),
-          if (role == 'isp' || role == 'technician') ...[
+          if (role == 'isp' || role == 'technician' || role == 'customer') ...[
             const SizedBox(height: AppSpacing.lg),
             FilledButton.icon(
               onPressed: () => context.push('/quotations/new'),

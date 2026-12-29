@@ -35,7 +35,9 @@ class MallRepository {
                 err.requestOptions.headers['Authorization'] =
                     'Bearer $freshToken';
                 try {
-                  final retryRes = await _dio.fetch<dynamic>(err.requestOptions);
+                  final retryRes = await _dio.fetch<dynamic>(
+                    err.requestOptions,
+                  );
                   return handler.resolve(retryRes);
                 } catch (_) {}
               }
@@ -55,10 +57,9 @@ class MallRepository {
     String? townCode,
     String? randomSeed,
   }) async {
-    final seed =
-        (randomSeed != null && randomSeed.isNotEmpty)
-            ? randomSeed
-            : DateTime.now().millisecondsSinceEpoch.toString();
+    final seed = (randomSeed != null && randomSeed.isNotEmpty)
+        ? randomSeed
+        : DateTime.now().millisecondsSinceEpoch.toString();
     final locParams = <String, dynamic>{
       if (countyCode != null && countyCode.trim().isNotEmpty)
         'county': countyCode.trim(),
@@ -137,11 +138,7 @@ class MallRepository {
       'locations',
       MallLocation.fromJson,
     );
-    final stories = _mapList(
-      results[7].data,
-      'stories',
-      MallStory.fromJson,
-    );
+    final stories = _mapList(results[7].data, 'stories', MallStory.fromJson);
     final recentlyUploaded = _mapList(
       results[8].data,
       'listings',
@@ -183,7 +180,10 @@ class MallRepository {
         },
       ),
       _dio.get<dynamic>('/shops/$shopSlug/related-stores'),
-      _dio.get<dynamic>('/shops/$shopSlug/reviews', queryParameters: const {'limit': 20}),
+      _dio.get<dynamic>(
+        '/shops/$shopSlug/reviews',
+        queryParameters: const {'limit': 20},
+      ),
     ]);
 
     final sfBody = results[0].data as Map<String, dynamic>? ?? const {};
@@ -242,6 +242,16 @@ class MallRepository {
     try {
       await _dio.post<dynamic>(
         '/sponsored/${Uri.encodeComponent(sponsorshipId)}/click',
+      );
+    } catch (_) {}
+  }
+
+  /// Records a sponsored ad impression (best-effort, non-blocking).
+  Future<void> recordSponsorshipImpression(String sponsorshipId) async {
+    if (sponsorshipId.trim().isEmpty) return;
+    try {
+      await _dio.post<dynamic>(
+        '/sponsored/${Uri.encodeComponent(sponsorshipId)}/impression',
       );
     } catch (_) {}
   }
@@ -326,7 +336,9 @@ class MallRepository {
     String? deliveryMode,
   }) async {
     final hasCategoryOnly =
-        query.trim().isEmpty && categoryId != null && categoryId.trim().isNotEmpty;
+        query.trim().isEmpty &&
+        categoryId != null &&
+        categoryId.trim().isNotEmpty;
     final res = await _dio.get<dynamic>(
       hasCategoryOnly ? '/listings' : '/search',
       queryParameters: {
@@ -352,8 +364,9 @@ class MallRepository {
     return MallSearchResult(
       listings: items,
       total: (data['total'] as num?)?.toInt() ?? items.length,
-      engine: (data['engine'] ?? (hasCategoryOnly ? 'postgres' : 'elasticsearch'))
-          .toString(),
+      engine:
+          (data['engine'] ?? (hasCategoryOnly ? 'postgres' : 'elasticsearch'))
+              .toString(),
     );
   }
 
@@ -387,6 +400,11 @@ class MallRepository {
   Future<List<MallPlan>> fetchPlans() async {
     final res = await _dio.get<dynamic>('/plans');
     return _mapList(res.data, 'plans', MallPlan.fromJson);
+  }
+
+  Future<List<MallSponsorshipPlan>> fetchSponsorshipPlans() async {
+    final res = await _dio.get<dynamic>('/sponsorship-plans');
+    return _mapList(res.data, 'plans', MallSponsorshipPlan.fromJson);
   }
 
   Future<List<MallCartItem>> fetchCart() async {
@@ -633,15 +651,16 @@ class MallRepository {
   }
 
   /// Requests a sponsored placement and triggers Palpluss M-Pesa STK Push when phone is provided.
-  Future<Map<String, dynamic>> createSponsorship({
+  Future<MallSponsorshipCreateResult> createSponsorship({
     required String shopId,
     required String targetType, // shop | listing
     required String targetId,
-    required String slot, // home_hero | flash_deals | category_top | search_boost
+    required String slot, // home_hero | flash_deals | category_top | search_boost | social_feed | stack_feed
     required String headline,
     required int bidMinor,
     String targetUrl = '',
     int durationDays = 7,
+    String planId = '',
     String provider = 'mpesa',
     String phone = '',
   }) async {
@@ -656,12 +675,38 @@ class MallRepository {
         if (targetUrl.trim().isNotEmpty) 'target_url': targetUrl.trim(),
         'bid_minor': bidMinor,
         'duration_days': durationDays,
+        if (planId.trim().isNotEmpty) 'plan_id': planId.trim(),
         'provider': provider,
         if (phone.trim().isNotEmpty) 'phone': phone.trim(),
       },
       options: Options(headers: headers),
     );
-    return (res.data as Map<String, dynamic>?) ?? const {};
+    return MallSponsorshipCreateResult.fromJson(
+      (res.data as Map<String, dynamic>?) ?? const {},
+    );
+  }
+
+  Future<MallSponsorshipCreateResult> retrySponsorshipPayment({
+    required String shopId,
+    required String sponsorshipId,
+    required String phone,
+    String provider = 'mpesa',
+    String idempotencyKey = '',
+  }) async {
+    final headers = await _authHeaders();
+    final res = await _dio.post<dynamic>(
+      '/my/shops/$shopId/sponsorships/$sponsorshipId/retry',
+      data: {
+        'phone': phone.trim(),
+        'provider': provider,
+        if (idempotencyKey.trim().isNotEmpty)
+          'idempotency_key': idempotencyKey.trim(),
+      },
+      options: Options(headers: headers),
+    );
+    return MallSponsorshipCreateResult.fromJson(
+      (res.data as Map<String, dynamic>?) ?? const {},
+    );
   }
 
   Future<MallListingSummary> createListing({
@@ -700,7 +745,8 @@ class MallRepository {
         'media': [
           for (final m in media)
             {
-              if (m.mediaUploadId.isNotEmpty) 'media_upload_id': m.mediaUploadId,
+              if (m.mediaUploadId.isNotEmpty)
+                'media_upload_id': m.mediaUploadId,
               if (m.mediaUrl.isNotEmpty) 'media_url': m.mediaUrl,
               'media_kind': m.mediaKind,
               'position': m.position,
@@ -1108,7 +1154,8 @@ class MallRepository {
     final res = await _dio.get<dynamic>(
       '/stories',
       queryParameters: {
-        if (shopId != null && shopId.trim().isNotEmpty) 'shop_id': shopId.trim(),
+        if (shopId != null && shopId.trim().isNotEmpty)
+          'shop_id': shopId.trim(),
         'limit': limit,
         'offset': offset,
       },
@@ -1126,6 +1173,7 @@ class MallRepository {
     double? latitude,
     double? longitude,
     String? logoUrl,
+    String? ownerAvatarUrl,
   }) async {
     final headers = await _authHeaders();
     final data = <String, dynamic>{};
@@ -1137,6 +1185,9 @@ class MallRepository {
     if (longitude != null) data['longitude'] = longitude;
     if (logoUrl != null && logoUrl.trim().isNotEmpty) {
       data['logo_url'] = logoUrl.trim();
+    }
+    if (ownerAvatarUrl != null && ownerAvatarUrl.trim().isNotEmpty) {
+      data['owner_avatar_url'] = ownerAvatarUrl.trim();
     }
     final res = await _dio.patch<dynamic>(
       '/my/shops/$shopId',
@@ -1155,7 +1206,10 @@ class MallRepository {
 
   // --- Admin Mall Console APIs ---
 
-  Future<void> adminFlagShop({required String shopId, required String reason}) async {
+  Future<void> adminFlagShop({
+    required String shopId,
+    required String reason,
+  }) async {
     final headers = await _authHeaders();
     await _dio.post<dynamic>(
       '/admin/shops/$shopId/flag',
@@ -1164,7 +1218,10 @@ class MallRepository {
     );
   }
 
-  Future<void> adminUnflagShop({required String shopId, String reason = ''}) async {
+  Future<void> adminUnflagShop({
+    required String shopId,
+    String reason = '',
+  }) async {
     final headers = await _authHeaders();
     await _dio.post<dynamic>(
       '/admin/shops/$shopId/unflag',
@@ -1280,6 +1337,130 @@ class MallRepository {
     );
   }
 
+  Future<List<MallSponsorshipPlan>> adminListSponsorshipPlans() async {
+    final headers = await _authHeaders();
+    final res = await _dio.get<dynamic>(
+      '/admin/sponsorship-plans',
+      options: Options(headers: headers),
+    );
+    return _mapList(res.data, 'plans', MallSponsorshipPlan.fromJson);
+  }
+
+  Future<MallSponsorshipPlan> adminCreateSponsorshipPlan({
+    required String displayName,
+    required int durationDays,
+    required int priceMinor,
+    String code = '',
+    bool active = true,
+  }) async {
+    final headers = await _authHeaders();
+    final res = await _dio.post<dynamic>(
+      '/admin/sponsorship-plans',
+      data: {
+        if (code.trim().isNotEmpty) 'code': code.trim(),
+        'display_name': displayName.trim(),
+        'duration_days': durationDays,
+        'price_minor': priceMinor,
+        'currency': 'KES',
+        'active': active,
+      },
+      options: Options(headers: headers),
+    );
+    final payload = res.data as Map<String, dynamic>? ?? const {};
+    return MallSponsorshipPlan.fromJson(
+      (payload['plan'] as Map<String, dynamic>?) ?? payload,
+    );
+  }
+
+  Future<MallSponsorshipPlan> adminUpdateSponsorshipPlan({
+    required String planId,
+    String? displayName,
+    int? durationDays,
+    int? priceMinor,
+    bool? active,
+  }) async {
+    final headers = await _authHeaders();
+    final res = await _dio.patch<dynamic>(
+      '/admin/sponsorship-plans/$planId',
+      data: {
+        if (displayName != null) 'display_name': displayName.trim(),
+        'duration_days': ?durationDays,
+        'price_minor': ?priceMinor,
+        'active': ?active,
+      },
+      options: Options(headers: headers),
+    );
+    final payload = res.data as Map<String, dynamic>? ?? const {};
+    return MallSponsorshipPlan.fromJson(
+      (payload['plan'] as Map<String, dynamic>?) ?? payload,
+    );
+  }
+
+  Future<List<MallSponsoredItem>> adminListSponsorships({
+    String state = '',
+    String slot = '',
+    String shopId = '',
+  }) async {
+    final headers = await _authHeaders();
+    final res = await _dio.get<dynamic>(
+      '/admin/sponsorships',
+      queryParameters: {
+        if (state.trim().isNotEmpty) 'state': state.trim(),
+        if (slot.trim().isNotEmpty) 'slot': slot.trim(),
+        if (shopId.trim().isNotEmpty) 'shop_id': shopId.trim(),
+        'limit': 100,
+      },
+      options: Options(headers: headers),
+    );
+    return _mapList(res.data, 'sponsorships', MallSponsoredItem.fromJson);
+  }
+
+  Future<MallSponsoredItem> adminApproveSponsorship(
+    String sponsorshipId,
+  ) async {
+    final headers = await _authHeaders();
+    final res = await _dio.post<dynamic>(
+      '/admin/sponsorships/$sponsorshipId/approve',
+      options: Options(headers: headers),
+    );
+    final payload = res.data as Map<String, dynamic>? ?? const {};
+    return MallSponsoredItem.fromJson(
+      (payload['sponsorship'] as Map<String, dynamic>?) ?? payload,
+    );
+  }
+
+  Future<MallSponsoredItem> adminUpdateSponsorship({
+    required String sponsorshipId,
+    String? headline,
+    String? targetUrl,
+    String? slot,
+    String? state,
+    DateTime? startsAt,
+    DateTime? endsAt,
+    int? durationDays,
+    String? adminNote,
+  }) async {
+    final headers = await _authHeaders();
+    final res = await _dio.patch<dynamic>(
+      '/admin/sponsorships/$sponsorshipId',
+      data: {
+        if (headline != null) 'headline': headline.trim(),
+        if (targetUrl != null) 'target_url': targetUrl.trim(),
+        'slot': ?slot,
+        'state': ?state,
+        'starts_at': ?startsAt?.toUtc().toIso8601String(),
+        'ends_at': ?endsAt?.toUtc().toIso8601String(),
+        'duration_days': ?durationDays,
+        if (adminNote != null) 'admin_note': adminNote.trim(),
+      },
+      options: Options(headers: headers),
+    );
+    final payload = res.data as Map<String, dynamic>? ?? const {};
+    return MallSponsoredItem.fromJson(
+      (payload['sponsorship'] as Map<String, dynamic>?) ?? payload,
+    );
+  }
+
   Future<void> adminResolveDispute({
     required String disputeId,
     required String state,
@@ -1288,10 +1469,7 @@ class MallRepository {
     final headers = await _authHeaders();
     await _dio.patch<dynamic>(
       '/admin/disputes/$disputeId/resolve',
-      data: {
-        'state': state,
-        'resolution_note': resolutionNote.trim(),
-      },
+      data: {'state': state, 'resolution_note': resolutionNote.trim()},
       options: Options(headers: headers),
     );
   }

@@ -8,6 +8,7 @@ import '../../theme/app_status_colors.dart';
 import '../../theme/app_tokens.dart';
 import '../../widgets/app_back_button.dart';
 import '../../widgets/skeletons.dart';
+import '../auth/widgets/guest_browse_overlay.dart';
 import '../briefings/data/briefing_repository.dart';
 import 'data/area_coverage_repository.dart';
 import 'data/geo_serviceability_repository.dart';
@@ -92,6 +93,13 @@ class _AreaCheckScreenState extends ConsumerState<AreaCheckScreen> {
       setState(() => _error = validation);
       return;
     }
+    final allowed = await requireSignedIn(
+      context,
+      ref,
+      next: '/area-check',
+      reason: 'Sign in to join the coverage waitlist for this area and return to area check.',
+    );
+    if (!allowed || !mounted) return;
     setState(() => _joiningWaitlist = true);
     try {
       await ref

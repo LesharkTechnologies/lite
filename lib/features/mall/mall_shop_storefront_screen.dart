@@ -1,8 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/security/url_allowlist.dart';
 import '../../theme/app_tokens.dart';
 import '../../widgets/soft_surface.dart';
+import '../auth/providers.dart';
+import '../auth/widgets/guest_browse_overlay.dart';
 import '../media/widgets/secure_media_image.dart';
 import 'data/mall_models.dart';
 import 'mall_product_detail_screen.dart';
@@ -33,21 +36,33 @@ class _MallShopStorefrontScreenState
   String? _selectedShelfId;
   bool _following = false;
 
+  String get _shopRoute => '/mall/shop/${Uri.encodeComponent(widget.shopSlug)}';
+
   Future<void> _followShop() async {
+    final allowed = await requireSignedIn(
+      context,
+      ref,
+      next: _shopRoute,
+      reason: 'Sign in to follow this shop and return to its storefront.',
+    );
+    if (!allowed || !mounted) return;
     setState(() => _following = true);
     try {
       await ref.read(mallRepositoryProvider).followShop(widget.shopSlug);
       ref.invalidate(mallShopStorefrontProvider(widget.shopSlug));
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Following shop! New arrivals will appear in your feed.')),
+          const SnackBar(
+            content: Text(
+              'Following shop! New arrivals will appear in your feed.',
+            ),
+          ),
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not follow shop: $e')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Could not follow shop: $e')));
       }
     } finally {
       if (mounted) setState(() => _following = false);
@@ -55,6 +70,13 @@ class _MallShopStorefrontScreenState
   }
 
   Future<void> _addToCart(MallListingSummary item) async {
+    final allowed = await requireSignedIn(
+      context,
+      ref,
+      next: '/mall/listing/${Uri.encodeComponent(item.id)}',
+      reason: 'Sign in to add this product to your cart and return to it.',
+    );
+    if (!allowed || !mounted) return;
     try {
       await ref.read(mallRepositoryProvider).addToCart(listingId: item.id);
       if (mounted) {
@@ -64,19 +86,20 @@ class _MallShopStorefrontScreenState
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Sign in to add to cart: $e')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Could not add to cart: $e')));
       }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final storefrontAsync =
-        ref.watch(mallShopStorefrontProvider(widget.shopSlug));
+    final storefrontAsync = ref.watch(
+      mallShopStorefrontProvider(widget.shopSlug),
+    );
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final signedIn = ref.watch(hasSessionProvider).asData?.value ?? false;
 
     return Scaffold(
       appBar: AppBar(
@@ -95,364 +118,444 @@ class _MallShopStorefrontScreenState
       body: MallResponsiveFrame(
         maxWidth: 1240,
         child: storefrontAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(
-          child: Padding(
-            padding: const EdgeInsets.all(AppSpacing.xl),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.storefront_outlined, size: 42),
-                const SizedBox(height: AppSpacing.md),
-                Text(
-                  'Could not load this shop right now.',
-                  style: theme.textTheme.titleSmall,
-                ),
-                const SizedBox(height: AppSpacing.md),
-                FilledButton(
-                  onPressed: () => ref.invalidate(
-                    mallShopStorefrontProvider(widget.shopSlug),
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (err, _) => Center(
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.xl),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.storefront_outlined, size: 42),
+                  const SizedBox(height: AppSpacing.md),
+                  Text(
+                    'Could not load this shop right now.',
+                    style: theme.textTheme.titleSmall,
                   ),
-                  child: const Text('Retry'),
-                ),
-              ],
+                  const SizedBox(height: AppSpacing.md),
+                  FilledButton(
+                    onPressed: () => ref.invalidate(
+                      mallShopStorefrontProvider(widget.shopSlug),
+                    ),
+                    child: const Text('Retry'),
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
-        data: (sf) {
-          final shop = sf.shop;
-          final shelfProductsAsync = _selectedShelfId == null
-              ? null
-              : ref.watch(
-                  mallShopProductsByShelfProvider((
-                    shopSlug: widget.shopSlug,
-                    shelfId: _selectedShelfId,
-                  )),
+          data: (sf) {
+            final shop = sf.shop;
+            final shelfProductsAsync = _selectedShelfId == null
+                ? null
+                : ref.watch(
+                    mallShopProductsByShelfProvider((
+                      shopSlug: widget.shopSlug,
+                      shelfId: _selectedShelfId,
+                    )),
+                  );
+            final products = _selectedShelfId == null
+                ? sf.products
+                : (shelfProductsAsync?.asData?.value ?? sf.products);
+            final loadingShelf =
+                _selectedShelfId != null &&
+                shelfProductsAsync?.isLoading == true;
+            return RefreshIndicator(
+              onRefresh: () async {
+                ref.invalidate(mallShopStorefrontProvider(widget.shopSlug));
+                if (_selectedShelfId != null) {
+                  ref.invalidate(
+                    mallShopProductsByShelfProvider((
+                      shopSlug: widget.shopSlug,
+                      shelfId: _selectedShelfId,
+                    )),
+                  );
+                }
+                await ref.read(
+                  mallShopStorefrontProvider(widget.shopSlug).future,
                 );
-          final products = _selectedShelfId == null
-              ? sf.products
-              : (shelfProductsAsync?.asData?.value ?? sf.products);
-          final loadingShelf =
-              _selectedShelfId != null &&
-              shelfProductsAsync?.isLoading == true;
-          return RefreshIndicator(
-            onRefresh: () async {
-              ref.invalidate(mallShopStorefrontProvider(widget.shopSlug));
-              if (_selectedShelfId != null) {
-                ref.invalidate(
-                  mallShopProductsByShelfProvider((
-                    shopSlug: widget.shopSlug,
-                    shelfId: _selectedShelfId,
-                  )),
-                );
-              }
-              await ref.read(
-                mallShopStorefrontProvider(widget.shopSlug).future,
-              );
-            },
-            child: ListView(
-              padding: const EdgeInsets.all(AppSpacing.lg),
-              children: [
-                // Shop Hero Banner
-                Container(
-                  padding: const EdgeInsets.all(AppSpacing.lg),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [
-                        scheme.primaryContainer,
-                        scheme.secondaryContainer,
-                      ],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
-                    borderRadius: BorderRadius.circular(AppRadius.lg),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          CircleAvatar(
-                            radius: 26,
-                            backgroundColor: scheme.primary,
-                            foregroundColor: scheme.onPrimary,
-                            child: Text(
-                              shop.name.isNotEmpty
-                                  ? shop.name[0].toUpperCase()
-                                  : 'S',
-                              style: theme.textTheme.titleLarge?.copyWith(
-                                color: scheme.onPrimary,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: AppSpacing.md),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  shop.name,
-                                  style: theme.textTheme.titleLarge?.copyWith(
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                                Text(
-                                  '${shop.shopType.toUpperCase()} · ${shop.followerCount} followers · ★ ${shop.averageRating.toStringAsFixed(1)} (${shop.reviewCount})',
-                                  style: theme.textTheme.bodySmall,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (shop.description.isNotEmpty) ...[
-                        const SizedBox(height: AppSpacing.sm),
-                        Text(shop.description, style: theme.textTheme.bodyMedium),
-                      ],
-                      const SizedBox(height: AppSpacing.md),
-                      Wrap(
-                        spacing: AppSpacing.sm,
-                        runSpacing: AppSpacing.sm,
-                        children: [
-                          FilledButton.icon(
-                            onPressed: _following ? null : _followShop,
-                            icon: const Icon(Icons.person_add_alt_1, size: 18),
-                            label: const Text('Follow Shop'),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => MallShopChatScreen(
-                                    shopSlug: widget.shopSlug,
-                                    shopName: shop.name,
-                                    referencedListing: products.isNotEmpty
-                                        ? products.first
-                                        : null,
-                                  ),
-                                ),
-                              );
-                            },
-                            icon: const Icon(Icons.chat_bubble_outline, size: 18),
-                            label: const Text('Chat with Seller'),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-
-                // Shop Physical Location (flutter_map + External Maps)
-                if (shop.hasCoordinates ||
-                    shop.addressText.isNotEmpty ||
-                    shop.countyName.isNotEmpty) ...[
-                  const SizedBox(height: AppSpacing.lg),
-                  MallShopLocationCard(shop: shop),
-                ],
-
-                // Shop Shelves Filter Chips
-                if (sf.shelves.isNotEmpty) ...[
-                  const SizedBox(height: AppSpacing.lg),
-                  Text('Shop Shelves', style: theme.textTheme.titleMedium),
-                  const SizedBox(height: AppSpacing.sm),
-                  SizedBox(
-                    height: 38,
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(right: AppSpacing.xs),
-                          child: ChoiceChip(
-                            label: const Text('All Shelves'),
-                            selected: _selectedShelfId == null,
-                            onSelected: (_) =>
-                                setState(() => _selectedShelfId = null),
-                          ),
-                        ),
-                        for (final shelf in sf.shelves)
-                          Padding(
-                            padding: const EdgeInsets.only(right: AppSpacing.xs),
-                            child: ChoiceChip(
-                              label: Text(shelf.title),
-                              selected: _selectedShelfId == shelf.id,
-                              onSelected: (_) =>
-                                  setState(() => _selectedShelfId = shelf.id),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-
-                // Shop Products Grid
-                const SizedBox(height: AppSpacing.lg),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'Shop Products (${products.length})',
-                      style: theme.textTheme.titleMedium,
-                    ),
-                    if (sf.planStatus?.maxVisibleProducts == 3)
-                      const Chip(
-                        label: Text('Free Tier · 3 items'),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                  ],
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                if (loadingShelf)
-                  const Padding(
-                    padding: EdgeInsets.only(bottom: AppSpacing.sm),
-                    child: LinearProgressIndicator(),
-                  ),
-                if (products.isEmpty)
-                  SoftSurface(
+              },
+              child: ListView(
+                padding: const EdgeInsets.all(AppSpacing.lg),
+                children: [
+                  // Shop Hero Banner
+                  Container(
                     padding: const EdgeInsets.all(AppSpacing.lg),
-                    child: Text(
-                      _selectedShelfId != null
-                          ? 'No products on this shelf yet.'
-                          : 'This shop has not published products yet.',
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          scheme.primaryContainer,
+                          scheme.secondaryContainer,
+                        ],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      borderRadius: BorderRadius.circular(AppRadius.lg),
                     ),
-                  )
-                else
-                  GridView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    gridDelegate:
-                        const SliverGridDelegateWithMaxCrossAxisExtent(
-                      maxCrossAxisExtent: 162,
-                      mainAxisSpacing: 8,
-                      crossAxisSpacing: 8,
-                      childAspectRatio: 0.67,
-                    ),
-                    itemCount: products.length,
-                    itemBuilder: (context, index) {
-                      final item = products[index];
-                      return _StorefrontProductTile(
-                        item: item,
-                        onTap: () {
-                          ref
-                              .read(mallRepositoryProvider)
-                              .recordListingClick(item.id);
-                          Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => MallProductDetailScreen(
-                                initialListing: item,
-                              ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Builder(
+                              builder: (context) {
+                                final rawLogo = shop.logoUrl.isNotEmpty
+                                    ? shop.logoUrl
+                                    : shop.ownerAvatarUrl;
+                                final logoUri = UrlAllowlist.parse(rawLogo);
+                                final initial = shop.name.isNotEmpty
+                                    ? shop.name[0].toUpperCase()
+                                    : 'S';
+                                return CircleAvatar(
+                                  radius: 26,
+                                  backgroundColor: scheme.primary,
+                                  foregroundColor: scheme.onPrimary,
+                                  child: logoUri == null
+                                      ? Text(
+                                          initial,
+                                          style: theme.textTheme.titleLarge
+                                              ?.copyWith(
+                                                color: scheme.onPrimary,
+                                                fontWeight: FontWeight.w800,
+                                              ),
+                                        )
+                                      : SecureMediaAvatar(
+                                          url: logoUri.toString(),
+                                          radius: 26,
+                                          fallback: Text(
+                                            initial,
+                                            style: theme.textTheme.titleLarge
+                                                ?.copyWith(
+                                                  color: scheme.onPrimary,
+                                                  fontWeight: FontWeight.w800,
+                                                ),
+                                          ),
+                                        ),
+                                );
+                              },
                             ),
-                          );
-                        },
-                        onAddToCart: () => _addToCart(item),
-                      );
-                    },
-                  ),
-
-                // Related Stores
-                if (sf.relatedStores.isNotEmpty) ...[
-                  const SizedBox(height: AppSpacing.xl),
-                  Text(
-                    'Related Stores Selling Similar Gear',
-                    style: theme.textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: AppSpacing.sm),
-                  SizedBox(
-                    height: 92,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: sf.relatedStores.length,
-                      separatorBuilder: (_, _) =>
-                          const SizedBox(width: AppSpacing.sm),
-                      itemBuilder: (context, idx) {
-                        final rel = sf.relatedStores[idx];
-                        return InkWell(
-                          borderRadius: BorderRadius.circular(AppRadius.md),
-                          onTap: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => MallShopStorefrontScreen(
-                                  shopSlug: rel.slug,
-                                  shopName: rel.name,
-                                ),
-                              ),
-                            );
-                          },
-                          child: SizedBox(
-                            width: 190,
-                            child: SoftSurface(
-                              padding: const EdgeInsets.all(AppSpacing.md),
+                            const SizedBox(width: AppSpacing.md),
+                            Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
                                 children: [
                                   Text(
-                                    rel.name,
-                                    style: theme.textTheme.titleSmall,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                                    shop.name,
+                                    style: theme.textTheme.titleLarge?.copyWith(
+                                      fontWeight: FontWeight.w800,
+                                    ),
                                   ),
                                   Text(
-                                    'Visit store →',
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: scheme.primary,
-                                    ),
+                                    '${shop.shopType.toUpperCase()} · ${shop.followerCount} followers · ★ ${shop.averageRating.toStringAsFixed(1)} (${shop.reviewCount})',
+                                    style: theme.textTheme.bodySmall,
                                   ),
                                 ],
                               ),
                             ),
+                          ],
+                        ),
+                        if (shop.description.isNotEmpty) ...[
+                          const SizedBox(height: AppSpacing.sm),
+                          Text(
+                            shop.description,
+                            style: theme.textTheme.bodyMedium,
                           ),
-                        );
-                      },
-                    ),
-                  ),
-                ],
-
-                // Verified Shop Reviews
-                if (sf.reviews.isNotEmpty) ...[
-                  const SizedBox(height: AppSpacing.xl),
-                  Text(
-                    'Verified Customer Reviews (${sf.reviews.length})',
-                    style: theme.textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: AppSpacing.sm),
-                  for (final rev in sf.reviews)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-                      child: SoftSurface(
-                        padding: const EdgeInsets.all(AppSpacing.md),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  '★' * rev.rating + '☆' * (5 - rev.rating),
-                                  style: theme.textTheme.labelLarge?.copyWith(
-                                    color: Colors.amber.shade700,
-                                  ),
+                        ],
+                        const SizedBox(height: AppSpacing.md),
+                        if (signedIn)
+                          Wrap(
+                            spacing: AppSpacing.sm,
+                            runSpacing: AppSpacing.sm,
+                            children: [
+                              FilledButton.icon(
+                                onPressed: _following ? null : _followShop,
+                                icon: const Icon(
+                                  Icons.person_add_alt_1,
+                                  size: 18,
                                 ),
-                                Text(
-                                  'Delivery ${rev.onTimeDeliveryScore}/5 · Quality ${rev.qualityScore}/5',
-                                  style: theme.textTheme.labelSmall,
+                                label: const Text('Follow Shop'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: () async {
+                                  final allowed = await requireSignedIn(
+                                    context,
+                                    ref,
+                                    next: _shopRoute,
+                                    reason: 'Sign in to chat with this seller and return to the shop.',
+                                  );
+                                  if (!allowed || !context.mounted) return;
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => MallShopChatScreen(
+                                        shopSlug: widget.shopSlug,
+                                        shopName: shop.name,
+                                        referencedListing: products.isNotEmpty
+                                            ? products.first
+                                            : null,
+                                      ),
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(
+                                  Icons.chat_bubble_outline,
+                                  size: 18,
+                                ),
+                                label: const Text('Chat with Seller'),
+                              ),
+                            ],
+                          )
+                        else
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppSpacing.sm,
+                              vertical: AppSpacing.xs,
+                            ),
+                            decoration: BoxDecoration(
+                              color: scheme.surface.withValues(alpha: 0.78),
+                              borderRadius: BorderRadius.circular(AppRadius.sm),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.visibility_outlined,
+                                  size: 16,
+                                  color: scheme.primary,
+                                ),
+                                const SizedBox(width: AppSpacing.xs),
+                                Flexible(
+                                  child: Text(
+                                    'Read-only shop view · Sign in to follow or chat',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: scheme.onSurface,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
                                 ),
                               ],
                             ),
-                            if (rev.comment.isNotEmpty) ...[
-                              const SizedBox(height: 6),
-                              Text(rev.comment, style: theme.textTheme.bodySmall),
-                            ],
-                          ],
-                        ),
+                          ),
+                      ],
+                    ),
+                  ),
+
+                  // Shop Physical Location (flutter_map + External Maps)
+                  if (shop.hasCoordinates ||
+                      shop.addressText.isNotEmpty ||
+                      shop.countyName.isNotEmpty) ...[
+                    const SizedBox(height: AppSpacing.lg),
+                    MallShopLocationCard(shop: shop),
+                  ],
+
+                  // Shop Shelves Filter Chips
+                  if (sf.shelves.isNotEmpty) ...[
+                    const SizedBox(height: AppSpacing.lg),
+                    Text('Shop Shelves', style: theme.textTheme.titleMedium),
+                    const SizedBox(height: AppSpacing.sm),
+                    SizedBox(
+                      height: 38,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(
+                              right: AppSpacing.xs,
+                            ),
+                            child: ChoiceChip(
+                              label: const Text('All Shelves'),
+                              selected: _selectedShelfId == null,
+                              onSelected: (_) =>
+                                  setState(() => _selectedShelfId = null),
+                            ),
+                          ),
+                          for (final shelf in sf.shelves)
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                right: AppSpacing.xs,
+                              ),
+                              child: ChoiceChip(
+                                label: Text(shelf.title),
+                                selected: _selectedShelfId == shelf.id,
+                                onSelected: (_) =>
+                                    setState(() => _selectedShelfId = shelf.id),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
+                  ],
+
+                  // Shop Products Grid
+                  const SizedBox(height: AppSpacing.lg),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Shop Products (${products.length})',
+                        style: theme.textTheme.titleMedium,
+                      ),
+                      if (sf.planStatus?.maxVisibleProducts == 3)
+                        const Chip(
+                          label: Text('Free Tier · 3 items'),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  if (loadingShelf)
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: AppSpacing.sm),
+                      child: LinearProgressIndicator(),
+                    ),
+                  if (products.isEmpty)
+                    SoftSurface(
+                      padding: const EdgeInsets.all(AppSpacing.lg),
+                      child: Text(
+                        _selectedShelfId != null
+                            ? 'No products on this shelf yet.'
+                            : 'This shop has not published products yet.',
+                      ),
+                    )
+                  else
+                    GridView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      gridDelegate:
+                          const SliverGridDelegateWithMaxCrossAxisExtent(
+                            maxCrossAxisExtent: 162,
+                            mainAxisSpacing: 8,
+                            crossAxisSpacing: 8,
+                            childAspectRatio: 0.67,
+                          ),
+                      itemCount: products.length,
+                      itemBuilder: (context, index) {
+                        final item = products[index];
+                        return _StorefrontProductTile(
+                          item: item,
+                          onTap: () {
+                            if (signedIn) {
+                              ref
+                                  .read(mallRepositoryProvider)
+                                  .recordListingClick(item.id);
+                            }
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => MallProductDetailScreen(
+                                  initialListing: item,
+                                ),
+                              ),
+                            );
+                          },
+                          onAddToCart: signedIn ? () => _addToCart(item) : null,
+                        );
+                      },
+                    ),
+
+                  // Related Stores
+                  if (sf.relatedStores.isNotEmpty) ...[
+                    const SizedBox(height: AppSpacing.xl),
+                    Text(
+                      'Related Stores Selling Similar Gear',
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    SizedBox(
+                      height: 92,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: sf.relatedStores.length,
+                        separatorBuilder: (_, _) =>
+                            const SizedBox(width: AppSpacing.sm),
+                        itemBuilder: (context, idx) {
+                          final rel = sf.relatedStores[idx];
+                          return InkWell(
+                            borderRadius: BorderRadius.circular(AppRadius.md),
+                            onTap: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => MallShopStorefrontScreen(
+                                    shopSlug: rel.slug,
+                                    shopName: rel.name,
+                                  ),
+                                ),
+                              );
+                            },
+                            child: SizedBox(
+                              width: 190,
+                              child: SoftSurface(
+                                padding: const EdgeInsets.all(AppSpacing.md),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      rel.name,
+                                      style: theme.textTheme.titleSmall,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    Text(
+                                      'Visit store →',
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(color: scheme.primary),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+
+                  // Verified Shop Reviews
+                  if (sf.reviews.isNotEmpty) ...[
+                    const SizedBox(height: AppSpacing.xl),
+                    Text(
+                      'Verified Customer Reviews (${sf.reviews.length})',
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    for (final rev in sf.reviews)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                        child: SoftSurface(
+                          padding: const EdgeInsets.all(AppSpacing.md),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    '★' * rev.rating + '☆' * (5 - rev.rating),
+                                    style: theme.textTheme.labelLarge?.copyWith(
+                                      color: Colors.amber.shade700,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Delivery ${rev.onTimeDeliveryScore}/5 · Quality ${rev.qualityScore}/5',
+                                    style: theme.textTheme.labelSmall,
+                                  ),
+                                ],
+                              ),
+                              if (rev.comment.isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  rev.comment,
+                                  style: theme.textTheme.bodySmall,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
                 ],
-              ],
-            ),
-          );
-        },
+              ),
+            );
+          },
         ),
       ),
     );
@@ -463,12 +566,12 @@ class _StorefrontProductTile extends StatelessWidget {
   const _StorefrontProductTile({
     required this.item,
     required this.onTap,
-    required this.onAddToCart,
+    this.onAddToCart,
   });
 
   final MallListingSummary item;
   final VoidCallback onTap;
-  final VoidCallback onAddToCart;
+  final VoidCallback? onAddToCart;
 
   @override
   Widget build(BuildContext context) {
@@ -571,32 +674,30 @@ class _StorefrontProductTile extends StatelessWidget {
                   color: scheme.onSurfaceVariant,
                 ),
                 const SizedBox(width: 3),
-                Text(
-                  '${item.clicksCount}',
-                  style: theme.textTheme.labelSmall,
-                ),
+                Text('${item.clicksCount}', style: theme.textTheme.labelSmall),
                 const Spacer(),
-                InkWell(
-                  onTap: onAddToCart,
-                  borderRadius: BorderRadius.circular(6),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: scheme.primary,
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      '+ Cart',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: scheme.onPrimary,
-                        fontWeight: FontWeight.w700,
+                if (onAddToCart != null)
+                  InkWell(
+                    onTap: onAddToCart,
+                    borderRadius: BorderRadius.circular(6),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.primary,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        '+ Cart',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: scheme.onPrimary,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                   ),
-                ),
               ],
             ),
           ],

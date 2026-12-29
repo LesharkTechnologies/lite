@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/network/auth_api.dart';
 import '../core/network/safe_dio.dart';
+import '../core/network/session_token_refresher.dart';
 import '../core/network/media_ticket_manager.dart';
 import '../core/preferences/app_preferences.dart';
 import '../core/diagnostics/diagnostic_queue.dart';
@@ -130,7 +131,9 @@ class InAppNotificationsController extends Notifier<bool> {
 
   Future<void> setEnabled(bool enabled) async {
     state = enabled;
-    await ref.read(appPreferencesProvider).setInAppNotificationsEnabled(enabled);
+    await ref
+        .read(appPreferencesProvider)
+        .setInAppNotificationsEnabled(enabled);
   }
 }
 
@@ -210,10 +213,8 @@ class AppLocaleController extends Notifier<AppLocaleOption> {
   }
 
   Future<void> toggle() => setLocale(
-        state == AppLocaleOption.swKe
-            ? AppLocaleOption.enKe
-            : AppLocaleOption.swKe,
-      );
+    state == AppLocaleOption.swKe ? AppLocaleOption.enKe : AppLocaleOption.swKe,
+  );
 }
 
 final appLocaleProvider =
@@ -231,14 +232,23 @@ final authSessionCoordinatorProvider = Provider<AuthSessionCoordinator>((ref) {
   );
 });
 
+final sessionTokenRefresherProvider = Provider<SessionTokenRefresher>((ref) {
+  return SessionTokenRefresher(
+    sessions: ref.watch(authSessionCoordinatorProvider),
+    refresh: ref.watch(authApiProvider).refresh,
+  );
+});
+
 final safeDioProvider = Provider<Dio>((ref) {
   final tokens = ref.watch(secureTokenStoreProvider);
   final sessions = ref.watch(authSessionCoordinatorProvider);
+  final refresher = ref.watch(sessionTokenRefresherProvider);
   final preferences = ref.watch(appPreferencesProvider).sharedPreferences;
   return SafeDio.create(
     tokens: tokens,
     sessions: sessions,
     refresh: ref.watch(authApiProvider).refresh,
+    refresher: refresher,
     diagnostics: DiagnosticQueue(preferences),
     onSessionExpired: () async {
       // The coordinator already invalidated and published the transition.

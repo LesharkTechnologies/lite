@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -71,13 +73,30 @@ class SecureMediaAvatar extends StatelessWidget {
   }
 }
 
-class _SecureMediaImageState extends ConsumerState<SecureMediaImage> {
+class _SecureMediaImageState extends ConsumerState<SecureMediaImage>
+    with WidgetsBindingObserver {
+  static const _maxAutoRetries = 3;
+  static const _retryDelays = [
+    Duration(milliseconds: 900),
+    Duration(seconds: 2),
+    Duration(seconds: 5),
+  ];
+
   Future<Uint8List>? _bytes;
   ImageProvider? _privateProvider;
   Uint8List? _privateBytes;
   int _revision = -1;
   int _retryGeneration = 0;
   MediaTransferProgress? _progress;
+  Timer? _retryTimer;
+  int _autoRetryAttempt = 0;
+  bool _hasFailed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
 
   @override
   void didChangeDependencies() {
@@ -88,22 +107,47 @@ class _SecureMediaImageState extends ConsumerState<SecureMediaImage> {
   @override
   void didUpdateWidget(covariant SecureMediaImage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.url != widget.url) _loadIfNeeded(force: true);
+    if (oldWidget.url != widget.url) {
+      _autoRetryAttempt = 0;
+      _hasFailed = false;
+      _retryTimer?.cancel();
+      _retryTimer = null;
+      _loadIfNeeded(force: true, refreshTicket: true);
+    }
   }
 
-  void _loadIfNeeded({bool force = false}) {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _hasFailed) {
+      _retryTimer?.cancel();
+      _retryTimer = null;
+      _autoRetryAttempt = 0;
+      _scheduleAutoRetry(immediate: true);
+    }
+  }
+
+  void _loadIfNeeded({bool force = false, bool refreshTicket = false}) {
     final revision = ref.read(sessionRevisionProvider);
     if (!force && _bytes != null && _revision == revision) return;
+    if (force) {
+      _retryTimer?.cancel();
+      _retryTimer = null;
+      _hasFailed = false;
+    }
     _evictPrivateImage();
     _revision = revision;
     _progress = null;
     final parsed = MediaUrlPolicy.parse(widget.url);
+    if (force && parsed != null && parsed.access != MediaAccess.protected) {
+      _retryGeneration++;
+    }
     _bytes = parsed?.access == MediaAccess.protected
         ? ref
               .read(mediaTicketManagerProvider)
               .fetchImage(
                 parsed!.original,
                 tier: widget.storageTier,
+                forceRefresh: refreshTicket,
                 onProgress: widget.showDownloadProgress
                     ? (p) {
                         if (mounted) setState(() => _progress = p);
@@ -111,6 +155,27 @@ class _SecureMediaImageState extends ConsumerState<SecureMediaImage> {
                     : null,
               )
         : null;
+  }
+
+  void _markFailure() {
+    _hasFailed = true;
+    _scheduleAutoRetry();
+  }
+
+  void _scheduleAutoRetry({bool immediate = false}) {
+    if (_retryTimer != null || _autoRetryAttempt >= _maxAutoRetries) return;
+    final delay = immediate
+        ? Duration.zero
+        : _retryDelays[math.min(_autoRetryAttempt, _retryDelays.length - 1)];
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_hasFailed || _retryTimer != null) return;
+      _retryTimer = Timer(delay, () {
+        _retryTimer = null;
+        if (!mounted || !_hasFailed) return;
+        _autoRetryAttempt++;
+        _retryImage(automatic: true);
+      });
+    });
   }
 
   void _evictPrivateImage() {
@@ -122,6 +187,8 @@ class _SecureMediaImageState extends ConsumerState<SecureMediaImage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _retryTimer?.cancel();
     _evictPrivateImage();
     super.dispose();
   }
@@ -156,10 +223,13 @@ class _SecureMediaImageState extends ConsumerState<SecureMediaImage> {
               height: widget.height,
               fit: widget.fit,
               gaplessPlayback: false,
-              errorBuilder: (_, _, _) => _error(),
+              errorBuilder: (_, _, _) => _error(withRetry: true),
             );
           }
-          if (snapshot.hasError) return _error(withRetry: true);
+          if (snapshot.hasError) {
+            _markFailure();
+            return _error(withRetry: true);
+          }
           if (widget.loading != null) return widget.loading!;
           if (widget.showDownloadProgress && _progress != null) {
             return Center(
@@ -201,7 +271,10 @@ class _SecureMediaImageState extends ConsumerState<SecureMediaImage> {
           return widget.loading ??
               const Center(child: CircularProgressIndicator(strokeWidth: 2));
         },
-        errorBuilder: (_, _, _) => _error(withRetry: true),
+        errorBuilder: (_, _, _) {
+          _markFailure();
+          return _error(withRetry: true);
+        },
       );
     }
     if (widget.borderRadius != null) {
@@ -210,7 +283,11 @@ class _SecureMediaImageState extends ConsumerState<SecureMediaImage> {
     return Semantics(label: widget.semanticLabel, image: true, child: child);
   }
 
-  Future<void> _retryImage() async {
+  Future<void> _retryImage({bool automatic = false}) async {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    if (!automatic) _autoRetryAttempt = 0;
+
     final parsed = MediaUrlPolicy.parse(widget.url);
 
     if (parsed == null) return;
@@ -232,8 +309,8 @@ class _SecureMediaImageState extends ConsumerState<SecureMediaImage> {
     if (!mounted) return;
 
     setState(() {
-      _retryGeneration++;
-      _loadIfNeeded(force: true);
+      _hasFailed = false;
+      _loadIfNeeded(force: true, refreshTicket: true);
     });
   }
 

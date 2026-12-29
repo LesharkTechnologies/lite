@@ -513,9 +513,13 @@ class _ProviderIdentityCard extends StatelessWidget {
             runSpacing: AppSpacing.xs,
             children: [
               OutlinedButton.icon(
-                onPressed: () => context.push('/chats'),
-                icon: const Icon(Icons.forum_outlined, size: 18),
-                label: const Text('Open messages'),
+                onPressed: providerId.isEmpty
+                    ? () => context.push('/chats')
+                    : () => context.push(
+                        '/social/chat/${Uri.encodeComponent(providerId)}?name=${Uri.encodeQueryComponent(name)}',
+                      ),
+                icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
+                label: const Text('Message'),
               ),
               OutlinedButton.icon(
                 onPressed: () async {

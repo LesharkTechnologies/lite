@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ispilo_lite/core/network/auth_api.dart';
 import 'package:ispilo_lite/core/network/auth_interceptor.dart';
+import 'package:ispilo_lite/core/network/session_token_refresher.dart';
 import 'package:ispilo_lite/core/security/secure_token_store.dart';
 import 'package:ispilo_lite/core/security/auth_session_coordinator.dart';
 
@@ -170,6 +171,134 @@ void main() {
     expect(store.pair?.refreshToken, 'new-refresh');
   });
 
+  test('a token rolled by another tab is retried without refreshing', () async {
+    final store = _MemoryTokenStore(
+      const TokenPair(accessToken: 'old', refreshToken: 'refresh'),
+    );
+    final adapter = _RotatingStoreAdapter(store);
+    final dio = Dio(BaseOptions(baseUrl: 'https://lite.ispilo.co.ke/api/v1'))
+      ..httpClientAdapter = adapter;
+    var refreshCalls = 0;
+
+    dio.interceptors.add(
+      AuthInterceptor(
+        dio: dio,
+        tokens: store,
+        refresh: (_) async {
+          refreshCalls++;
+          return const RefreshResult(accessToken: 'should-not-run');
+        },
+        apiHost: 'lite.ispilo.co.ke',
+      ),
+    );
+
+    final response = await dio.get<Object?>('/jobs');
+
+    expect(response.statusCode, 200);
+    expect(refreshCalls, 0);
+    expect(adapter.seenAuthorization, ['Bearer old', 'Bearer new']);
+    expect(store.pair?.accessToken, 'new');
+  });
+
+  test('main and Mall clients share a single refresh call', () async {
+    final store = _MemoryTokenStore(
+      const TokenPair(accessToken: 'old', refreshToken: 'refresh'),
+    );
+    final sessions = AuthSessionCoordinator(store);
+    var refreshCalls = 0;
+    final refresher = SessionTokenRefresher(
+      sessions: sessions,
+      refresh: (_) async {
+        refreshCalls++;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        return const RefreshResult(
+          accessToken: 'new',
+          refreshToken: 'rotated-refresh',
+        );
+      },
+    );
+    final mainAdapter = _AuthAdapter();
+    final mallAdapter = _AuthAdapter();
+    final mainDio = Dio(
+      BaseOptions(baseUrl: 'https://lite.ispilo.co.ke/api/v1'),
+    )..httpClientAdapter = mainAdapter;
+    final mallDio = Dio(
+      BaseOptions(baseUrl: 'https://mall.ispilo.co.ke/api/v1'),
+    )..httpClientAdapter = mallAdapter;
+    mainDio.interceptors.add(
+      AuthInterceptor(
+        dio: mainDio,
+        tokens: store,
+        sessions: sessions,
+        refresh: (_) async => null,
+        refresher: refresher,
+        apiOrigin: Uri.parse('https://lite.ispilo.co.ke/api/v1'),
+      ),
+    );
+    mallDio.interceptors.add(
+      AuthInterceptor(
+        dio: mallDio,
+        tokens: store,
+        sessions: sessions,
+        refresh: (_) async => null,
+        refresher: refresher,
+        apiOrigin: Uri.parse('https://mall.ispilo.co.ke/api/v1'),
+      ),
+    );
+
+    final responses = await Future.wait([
+      mainDio.get<Object?>('/jobs'),
+      mallDio.get<Object?>('/sponsored'),
+    ]);
+
+    expect(responses.map((response) => response.statusCode), everyElement(200));
+    expect(refreshCalls, 1);
+    expect(sessions.tokenRevision, 1);
+  });
+
+  test(
+    '409 conflict waits for another process to persist the new tokens',
+    () async {
+      final store = _MemoryTokenStore(
+        const TokenPair(accessToken: 'old', refreshToken: 'refresh'),
+      );
+      final adapter = _AuthAdapter();
+      final dio = Dio(BaseOptions(baseUrl: 'https://lite.ispilo.co.ke/api/v1'))
+        ..httpClientAdapter = adapter;
+      var refreshCalls = 0;
+
+      dio.interceptors.add(
+        AuthInterceptor(
+          dio: dio,
+          tokens: store,
+          refresh: (_) async {
+            refreshCalls++;
+            Future<void>.delayed(const Duration(milliseconds: 150), () {
+              store.write(
+                const TokenPair(accessToken: 'new', refreshToken: 'rotated'),
+              );
+            });
+            throw DioException(
+              requestOptions: RequestOptions(path: '/auth/refresh'),
+              response: Response(
+                requestOptions: RequestOptions(path: '/auth/refresh'),
+                statusCode: 409,
+              ),
+              type: DioExceptionType.badResponse,
+            );
+          },
+          apiHost: 'lite.ispilo.co.ke',
+        ),
+      );
+
+      final response = await dio.get<Object?>('/jobs');
+
+      expect(response.statusCode, 200);
+      expect(refreshCalls, 1);
+      expect(store.pair?.accessToken, 'new');
+    },
+  );
+
   test('authorization is never attached to Worker or R2 origins', () async {
     final store = _MemoryTokenStore(
       const TokenPair(accessToken: 'access', refreshToken: 'refresh'),
@@ -241,6 +370,40 @@ class _AuthAdapter implements HttpClientAdapter {
   static const Map<String, List<String>> _headers = {
     Headers.contentTypeHeader: [Headers.jsonContentType],
   };
+}
+
+class _RotatingStoreAdapter implements HttpClientAdapter {
+  _RotatingStoreAdapter(this.store);
+
+  final _MemoryTokenStore store;
+  final List<Object?> seenAuthorization = [];
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    final auth = options.headers['Authorization'];
+    seenAuthorization.add(auth);
+    if (auth == 'Bearer old') {
+      store.write(
+        const TokenPair(accessToken: 'new', refreshToken: 'rotated-refresh'),
+      );
+      return ResponseBody.fromString('{}', 401, headers: _AuthAdapter._headers);
+    }
+    if (auth == 'Bearer new') {
+      return ResponseBody.fromString(
+        '{"ok":true}',
+        200,
+        headers: _AuthAdapter._headers,
+      );
+    }
+    return ResponseBody.fromString('{}', 401, headers: _AuthAdapter._headers);
+  }
+
+  @override
+  void close({bool force = false}) {}
 }
 
 class _CaptureAdapter implements HttpClientAdapter {

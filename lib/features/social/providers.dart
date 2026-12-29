@@ -47,6 +47,11 @@ final myReferralsProvider = FutureProvider.autoDispose<ReferralSummary>((ref) {
   return ref.watch(socialRepositoryProvider).myReferrals();
 });
 
+final mySavedSocialPostsProvider =
+    FutureProvider.autoDispose<List<SocialPost>>((ref) {
+  return ref.watch(socialRepositoryProvider).mySavedPosts();
+});
+
 class SocialFeedState {
   const SocialFeedState({
     required this.posts,
@@ -73,27 +78,31 @@ class SocialFeedController extends AsyncNotifier<SocialFeedState> {
   SocialFeedController(this.tab);
   final String tab;
 
+  String get _effectiveTab => tab.startsWith('tag:') ? 'for_you' : tab;
+  String? get _effectiveTag =>
+      tab.startsWith('tag:') ? tab.substring(4).trim() : null;
+
   @override
   Future<SocialFeedState> build() async {
     final repo = ref.watch(socialRepositoryProvider);
     final seenBefore = await FeedSeenStore.instance.seen('social_$tab');
-    final cached = await repo.cachedFeed(tab: tab);
-    if (cached != null && cached.items.isNotEmpty) {
+    final cached = await repo.cachedFeed(tab: _effectiveTab);
+    if (cached != null && cached.items.isNotEmpty && _effectiveTag == null) {
       // Surface cached posts immediately, then replace with shuffled fresh feed.
-      final cachedVisible = _prepare(cached.items, tab);
+      final cachedVisible = _prepare(cached.items, _effectiveTab);
       state = AsyncData(
         SocialFeedState(posts: cachedVisible, nextCursor: cached.nextCursor),
       );
     }
     try {
-      final page = await repo.feed(tab: tab);
+      final page = await repo.feed(tab: _effectiveTab, tag: _effectiveTag);
       final randomized = FeedShuffler.shuffleForRefresh<SocialPost>(
         page.items,
         (p) => p.id,
         seenBefore,
       );
       return SocialFeedState(
-        posts: _prepare(randomized, tab),
+        posts: _prepare(randomized, _effectiveTab),
         nextCursor: page.nextCursor,
       );
     } catch (e) {
@@ -112,7 +121,9 @@ class SocialFeedController extends AsyncNotifier<SocialFeedState> {
       );
     }
     final seenBefore = await FeedSeenStore.instance.seen('social_$tab');
-    final page = await ref.read(socialRepositoryProvider).feed(tab: tab);
+    final page = await ref
+        .read(socialRepositoryProvider)
+        .feed(tab: _effectiveTab, tag: _effectiveTag);
     final randomized = FeedShuffler.shuffleForRefresh<SocialPost>(
       page.items,
       (p) => p.id,
@@ -120,7 +131,7 @@ class SocialFeedController extends AsyncNotifier<SocialFeedState> {
     );
     state = AsyncData(
       SocialFeedState(
-        posts: _prepare(randomized, tab),
+        posts: _prepare(randomized, _effectiveTab),
         nextCursor: page.nextCursor,
       ),
     );
@@ -138,7 +149,11 @@ class SocialFeedController extends AsyncNotifier<SocialFeedState> {
       var cursor = current.nextCursor;
       var fresh = <SocialPost>[];
       for (var attempt = 0; attempt < 3 && cursor.isNotEmpty; attempt++) {
-        final page = await repo.feed(tab: tab, cursor: cursor);
+        final page = await repo.feed(
+          tab: _effectiveTab,
+          cursor: cursor,
+          tag: _effectiveTag,
+        );
         cursor = page.nextCursor;
         fresh = FeedShuffler.onlyNew<SocialPost>(
           page.items,
@@ -147,7 +162,7 @@ class SocialFeedController extends AsyncNotifier<SocialFeedState> {
         );
         if (fresh.isNotEmpty) break;
       }
-      final nextPosts = [...current.posts, ..._prepare(fresh, tab)];
+      final nextPosts = [...current.posts, ..._prepare(fresh, _effectiveTab)];
       state = AsyncData(
         SocialFeedState(posts: nextPosts, nextCursor: cursor, loadingMore: false),
       );
@@ -157,6 +172,9 @@ class SocialFeedController extends AsyncNotifier<SocialFeedState> {
   }
 
   static List<SocialPost> _prepare(List<SocialPost> items, String tab) {
+    // Never show the same post twice (backend page overlap / shuffle repeats).
+    final seenIds = <String>{};
+    items = items.where((p) => seenIds.add(p.id)).toList();
     if (tab == 'videos') {
       return items.where((p) => p.media.any((m) => m.isVideo)).toList();
     }
@@ -186,33 +204,118 @@ final socialFeedProvider = AsyncNotifierProvider.autoDispose
       SocialFeedController.new,
     );
 
+class SocialPinnedMessage {
+  const SocialPinnedMessage({
+    required this.id,
+    required this.body,
+    this.senderName = '',
+  });
+
+  final String id;
+  final String body;
+  final String senderName;
+
+  factory SocialPinnedMessage.fromJson(Map<String, dynamic> json) =>
+      SocialPinnedMessage(
+        id: '${json['id'] ?? ''}'.trim(),
+        body: '${json['body'] ?? ''}'.trim(),
+        senderName: '${json['sender_name'] ?? ''}'.trim(),
+      );
+}
+
 class SocialChatSession {
   const SocialChatSession({
     required this.conversationId,
     required this.status,
     required this.isRecipient,
     required this.messages,
+    this.isSelf = false,
+    this.peerHandle = '',
+    this.peerName = '',
+    this.peerAvatar = '',
+    this.peerOnline = false,
+    this.peerLastSeenAt,
+    this.pinnedMessage,
+    this.isPinned = false,
+    this.isMuted = false,
   });
 
   final String conversationId;
   final String status;
   final bool isRecipient;
   final List<Map<String, dynamic>> messages;
+  final bool isSelf;
+  final String peerHandle;
+  final String peerName;
+  final String peerAvatar;
+  final bool peerOnline;
+  final DateTime? peerLastSeenAt;
+  final SocialPinnedMessage? pinnedMessage;
+  final bool isPinned;
+  final bool isMuted;
 
   SocialChatSession copyWith({
     String? status,
     List<Map<String, dynamic>>? messages,
+    bool? isSelf,
+    String? peerHandle,
+    String? peerName,
+    String? peerAvatar,
+    bool? peerOnline,
+    DateTime? peerLastSeenAt,
+    SocialPinnedMessage? pinnedMessage,
+    bool clearPinnedMessage = false,
+    bool? isPinned,
+    bool? isMuted,
   }) => SocialChatSession(
     conversationId: conversationId,
     status: status ?? this.status,
     isRecipient: isRecipient,
     messages: messages ?? this.messages,
+    isSelf: isSelf ?? this.isSelf,
+    peerHandle: peerHandle ?? this.peerHandle,
+    peerName: peerName ?? this.peerName,
+    peerAvatar: peerAvatar ?? this.peerAvatar,
+    peerOnline: peerOnline ?? this.peerOnline,
+    peerLastSeenAt: peerLastSeenAt ?? this.peerLastSeenAt,
+    pinnedMessage: clearPinnedMessage
+        ? null
+        : (pinnedMessage ?? this.pinnedMessage),
+    isPinned: isPinned ?? this.isPinned,
+    isMuted: isMuted ?? this.isMuted,
   );
 }
 
 class SocialChatController extends AsyncNotifier<SocialChatSession> {
   SocialChatController(this.recipientId);
   final String recipientId;
+
+  SocialChatSession _parseSession(
+    Map<String, dynamic> data,
+    List<Map<String, dynamic>> messages,
+  ) {
+    final rawPinned = data['pinned_message'];
+    final pinned = rawPinned is Map
+        ? SocialPinnedMessage.fromJson(Map<String, dynamic>.from(rawPinned))
+        : null;
+    return SocialChatSession(
+      conversationId: '${data['id']}',
+      status: '${data['status'] ?? 'accepted'}',
+      isRecipient: data['is_recipient'] == true,
+      isSelf: data['is_self'] == true,
+      messages: messages,
+      peerHandle: '${data['peer_handle'] ?? ''}'.trim(),
+      peerName: '${data['peer_name'] ?? ''}'.trim(),
+      peerAvatar: '${data['peer_avatar'] ?? ''}'.trim(),
+      peerOnline: data['peer_online'] == true,
+      peerLastSeenAt: DateTime.tryParse(
+        '${data['peer_last_seen_at'] ?? ''}',
+      )?.toLocal(),
+      pinnedMessage: (pinned != null && pinned.id.isNotEmpty) ? pinned : null,
+      isPinned: data['is_pinned'] == true,
+      isMuted: data['is_muted'] == true,
+    );
+  }
 
   @override
   Future<SocialChatSession> build() async {
@@ -221,12 +324,7 @@ class SocialChatController extends AsyncNotifier<SocialChatSession> {
     final id = '${data['id']}';
     await repo.markSocialConversationRead(id);
     final messages = await repo.socialMessages(id);
-    return SocialChatSession(
-      conversationId: id,
-      status: '${data['status'] ?? 'pending'}',
-      isRecipient: data['is_recipient'] == true,
-      messages: messages,
-    );
+    return _parseSession(data, messages);
   }
 
   Future<void> refreshMessages() async {
@@ -236,6 +334,14 @@ class SocialChatController extends AsyncNotifier<SocialChatSession> {
     final messages = await repo.socialMessages(current.conversationId);
     await repo.markSocialConversationRead(current.conversationId);
     state = AsyncData(current.copyWith(messages: messages));
+  }
+
+  Future<void> refreshSessionMetadata() async {
+    final current = state.asData?.value;
+    if (current == null) return;
+    final repo = ref.read(socialRepositoryProvider);
+    final data = await repo.openSocialConversation(recipientId);
+    state = AsyncData(_parseSession(data, current.messages));
   }
 
   void setStatus(String status) {

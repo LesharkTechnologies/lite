@@ -2,12 +2,14 @@ import 'package:flutter/foundation.dart';
 
 /// Feature gate and endpoint configuration for the embedded ISPilo Mall module.
 ///
-/// Enable during builds via `--dart-define=ENABLE_MALL=true` and optionally
+/// Public product, shop, and story discovery is enabled by default so guests
+/// and signed-in customers can browse the Mall. Disable explicitly during a
+/// build with `--dart-define=ENABLE_MALL=false`; optionally set
 /// `--dart-define=MALL_API_BASE_URL=https://mall.ispilo.co.ke/api/v1`.
 abstract final class MallConfig {
   static const bool enabled = bool.fromEnvironment(
     'ENABLE_MALL',
-    defaultValue: false,
+    defaultValue: true,
   );
 
   static const String _rawBaseUrl = String.fromEnvironment(

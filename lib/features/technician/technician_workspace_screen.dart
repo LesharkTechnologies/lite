@@ -304,7 +304,10 @@ class _TechHomeTab extends ConsumerWidget {
     final currentProfile = ref.watch(currentProfileProvider).asData?.value;
     final unreadCount =
         ref.watch(unreadNotificationCountProvider).asData?.value ?? 0;
-    final firstName = currentProfile?.name.trim().split(' ').first ?? '';
+    final greetingName = (currentProfile != null &&
+            currentProfile.username.trim().isNotEmpty)
+        ? currentProfile.displayHandle
+        : (currentProfile?.name.trim().split(' ').first ?? '');
     final county = ref.watch(selectedCountyProvider);
     final jobsAsync = ref.watch(allPublicJobsProvider(county));
     final ispsAsync = ref.watch(allIspsProvider(county));
@@ -427,8 +430,8 @@ class _TechHomeTab extends ConsumerWidget {
         children: [
           HomeTopBar(
             title: ref.strings.welcomeToIspilo,
-            subtitle: firstName.isNotEmpty
-                ? '${ref.strings.isSw ? 'Habari' : 'Hello'}, $firstName · ${ref.strings.isSw ? 'Fundi' : 'Technician'}'
+            subtitle: greetingName.isNotEmpty
+                ? '${ref.strings.isSw ? 'Habari' : 'Hello'}, $greetingName · ${ref.strings.isSw ? 'Fundi' : 'Technician'}'
                 : ref.strings.techWorkspaceSubtitle,
             unreadCount: unreadCount,
             avatarUrl: currentProfile?.avatarUrl,

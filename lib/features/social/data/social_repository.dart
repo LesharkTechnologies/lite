@@ -62,16 +62,23 @@ class SocialUserSummary {
       json['username'],
       json['author_username'],
     ], fallback: '');
-    final fullName = _firstNonEmpty([
-      json['display_name'],
-      json['name'],
-      uname,
-    ], fallback: 'Member');
+    final role = (json['role'] ?? '').toString();
+    final handleOrName = role == 'isp'
+        ? _firstNonEmpty([
+            json['display_name'],
+            json['name'],
+            uname.isNotEmpty ? _cleanHandle(uname) : '',
+          ], fallback: 'Member')
+        : _firstNonEmpty([
+            uname.isNotEmpty ? _cleanHandle(uname) : '',
+            json['display_name'],
+            json['name'],
+          ], fallback: 'Member');
     return SocialUserSummary(
       id: (json['user_id'] ?? json['id'] ?? '').toString(),
-      name: fullName,
+      name: handleOrName,
       username: uname,
-      role: (json['role'] ?? '').toString(),
+      role: role,
       avatarUrl: json['avatar_url']?.toString(),
       subtitle: (json['county'] ?? json['town'] ?? json['role'] ?? '')
           .toString(),
@@ -190,11 +197,20 @@ class SocialRepository {
   /// Only media assets are cached locally; feed JSON always fetches live data.
   Future<SocialFeedPage?> cachedFeed({String tab = 'for_you'}) async => null;
 
-  Future<SocialFeedPage> feed({String tab = 'for_you', String? cursor}) async {
+  Future<SocialFeedPage> feed({
+    String tab = 'for_you',
+    String? cursor,
+    String? tag,
+  }) async {
     final isFirstPage = cursor == null || cursor.isEmpty;
+    final cleanTag = tag?.replaceFirst('#', '').trim() ?? '';
     final res = await _dio.get<Object?>(
       '/social/feed',
-      queryParameters: {'tab': tab, if (!isFirstPage) 'cursor': cursor},
+      queryParameters: {
+        'tab': tab,
+        if (!isFirstPage) 'cursor': cursor,
+        if (cleanTag.isNotEmpty) 'tag': cleanTag,
+      },
     );
     final data = _unwrapMap(res.data);
     final rawItems = data['items'];
@@ -207,6 +223,11 @@ class SocialRepository {
           : const [],
       nextCursor: (data['next_cursor'] ?? '').toString(),
     );
+  }
+
+  Future<List<SocialPost>> mySavedPosts() async {
+    final page = await feed(tab: 'saved');
+    return page.items;
   }
 
   Future<SocialPost> createPost({
@@ -340,11 +361,100 @@ class SocialRepository {
     return _unwrapList(res.data);
   }
 
-  Future<void> sendSocialMessage(String conversationId, String body) async {
-    await _dio.post<Object?>(
+  Future<Map<String, dynamic>> sendSocialMessage(
+    String conversationId,
+    String body, {
+    List<String> attachmentUrls = const [],
+    String? replyToId,
+    Map<String, String>? sharedCard,
+    String? clientMessageId,
+  }) async {
+    final res = await _dio.post<Object?>(
       '/social/conversations/$conversationId/messages',
+      data: {
+        'body': body,
+        if (attachmentUrls.isNotEmpty) 'attachment_urls': attachmentUrls,
+        if (replyToId != null && replyToId.isNotEmpty) 'reply_to_id': replyToId,
+        if (sharedCard != null && sharedCard.isNotEmpty)
+          'shared_card': sharedCard,
+        if (clientMessageId != null && clientMessageId.isNotEmpty)
+          'client_message_id': clientMessageId,
+      },
+    );
+    return _unwrapMap(res.data);
+  }
+
+  Future<void> setSocialPinned(String conversationId, bool pinned) async {
+    await _dio.put<Object?>(
+      '/social/conversations/${Uri.encodeComponent(conversationId)}/pin',
+      data: {'pinned': pinned},
+    );
+  }
+
+  Future<void> setSocialMuted(String conversationId, bool muted) async {
+    await _dio.put<Object?>(
+      '/social/conversations/${Uri.encodeComponent(conversationId)}/mute',
+      data: {'muted': muted},
+    );
+  }
+
+  Future<void> clearSocialConversation(String conversationId) async {
+    await _dio.delete<Object?>(
+      '/social/conversations/${Uri.encodeComponent(conversationId)}',
+    );
+  }
+
+  Future<void> pinSocialMessage(String conversationId, String messageId) async {
+    await _dio.put<Object?>(
+      '/social/conversations/${Uri.encodeComponent(conversationId)}/pin-message',
+      data: {'message_id': messageId},
+    );
+  }
+
+  Future<void> reactSocialMessage(String messageId, String emoji) async {
+    await _dio.post<Object?>(
+      '/social/messages/${Uri.encodeComponent(messageId)}/react',
+      data: {'emoji': emoji},
+    );
+  }
+
+  Future<void> editSocialMessage(String messageId, String body) async {
+    await _dio.patch<Object?>(
+      '/social/messages/${Uri.encodeComponent(messageId)}',
       data: {'body': body},
     );
+  }
+
+  Future<void> deleteSocialMessage(String messageId) async {
+    await _dio.delete<Object?>(
+      '/social/messages/${Uri.encodeComponent(messageId)}',
+    );
+  }
+
+  /// Forwards an existing Social Chat or Job Chat message (reusing attachment
+  /// URLs with zero re-upload) into 1..10 direct/self chats and/or job chats.
+  Future<int> forwardChatMessage({
+    required String sourceType,
+    required String sourceMessageId,
+    List<String> recipientUserIds = const [],
+    List<String> targetJobIds = const [],
+    bool hideOriginIfSelf = true,
+    String comment = '',
+  }) async {
+    final res = await _dio.post<Object?>(
+      '/chat/forward',
+      data: {
+        'source_type': sourceType,
+        'source_message_id': sourceMessageId,
+        if (recipientUserIds.isNotEmpty)
+          'recipient_user_ids': recipientUserIds,
+        if (targetJobIds.isNotEmpty) 'target_job_ids': targetJobIds,
+        'hide_origin_if_self': hideOriginIfSelf,
+        if (comment.trim().isNotEmpty) 'comment': comment.trim(),
+      },
+    );
+    final map = _unwrapMap(res.data);
+    return _asInt(map['forwarded_count']);
   }
 
   Future<void> acceptSocialConversation(String conversationId) async {
@@ -361,7 +471,7 @@ class SocialRepository {
 
   Future<List<SocialDirectoryUser>> searchUsers(String query) async {
     final res = await _dio.get<Object?>(
-      '/social/users/search',
+      '/chat/users/search',
       queryParameters: {'q': query},
     );
     return _unwrapList(res.data).map(SocialDirectoryUser.fromJson).toList();
@@ -518,6 +628,7 @@ class SocialPost {
     required this.likeCount,
     required this.commentCount,
     required this.liked,
+    this.saved = false,
   });
 
   final String id;
@@ -534,6 +645,7 @@ class SocialPost {
   final int likeCount;
   final int commentCount;
   final bool liked;
+  final bool saved;
 
   /// Shows `@username` when available, otherwise falls back to author name.
   String get displayHandle =>
@@ -570,6 +682,7 @@ class SocialPost {
       likeCount: _asInt(json['like_count']),
       commentCount: _asInt(json['comment_count']),
       liked: json['liked'] == true,
+      saved: json['saved'] == true,
     );
   }
 }
@@ -681,6 +794,7 @@ class SocialDirectoryUser {
     required this.avatarUrl,
     required this.role,
     required this.technicianId,
+    this.isSelf = false,
   });
   final String id;
   final String name;
@@ -688,24 +802,35 @@ class SocialDirectoryUser {
   final String avatarUrl;
   final String role;
   final String technicianId;
+  final bool isSelf;
 
   String get displayHandle =>
       username.isNotEmpty ? _cleanHandle(username) : name;
 
+  String get displayTitle => isSelf ? 'You ($displayHandle)' : displayHandle;
+
   factory SocialDirectoryUser.fromJson(Map<String, dynamic> json) {
     final uname = _firstNonEmpty([json['username']], fallback: '');
-    final fullName = _firstNonEmpty([
-      json['display_name'],
-      json['name'],
-      uname,
-    ], fallback: 'ISPilo user');
+    final role = '${json['role'] ?? ''}';
+    final handleOrName = role == 'isp'
+        ? _firstNonEmpty([
+            json['display_name'],
+            json['name'],
+            uname.isNotEmpty ? _cleanHandle(uname) : '',
+          ], fallback: 'ISPilo user')
+        : _firstNonEmpty([
+            uname.isNotEmpty ? _cleanHandle(uname) : '',
+            json['display_name'],
+            json['name'],
+          ], fallback: 'ISPilo user');
     return SocialDirectoryUser(
       id: '${json['id'] ?? ''}',
-      name: fullName,
+      name: handleOrName,
       username: uname,
       avatarUrl: '${json['avatar_url'] ?? ''}',
-      role: '${json['role'] ?? ''}',
+      role: role,
       technicianId: '${json['technician_id'] ?? ''}',
+      isSelf: json['is_self'] == true,
     );
   }
 }

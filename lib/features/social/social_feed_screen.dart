@@ -2,10 +2,13 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../app/app_providers.dart';
@@ -20,6 +23,9 @@ import '../../widgets/app_skeleton.dart';
 import '../../widgets/media_viewer_sheet.dart';
 import '../../widgets/soft_surface.dart';
 import '../../widgets/theme_mode_toggle_button.dart';
+import '../auth/providers.dart';
+import '../auth/widgets/guest_browse_overlay.dart';
+import '../chat/providers.dart';
 import '../media/media_repository.dart';
 import '../media/widgets/secure_media_image.dart';
 import '../mall/providers.dart';
@@ -29,6 +35,7 @@ import 'data/social_repository.dart';
 import 'providers.dart';
 import '../../widgets/ispilo_share_sheet.dart';
 import 'social_video_pool.dart';
+import 'social_video_tile.dart';
 
 class SocialFeedScreen extends ConsumerStatefulWidget {
   const SocialFeedScreen({super.key, this.initialPostId});
@@ -40,30 +47,209 @@ class SocialFeedScreen extends ConsumerStatefulWidget {
 class _SocialFeedScreenState extends ConsumerState<SocialFeedScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs = TabController(length: 3, vsync: this);
-  final ScrollController _scroll = ScrollController();
-  int _activeVideoIndex = 0;
+  final Map<int, VoidCallback> _scrollToTopHandlers = {};
+  int _currentTabIndex = 0;
 
   @override
   void initState() {
     super.initState();
-    _tabs.addListener(() {
-      if (!_tabs.indexIsChanging && mounted) setState(() {});
-    });
-    _scroll.addListener(() {
-      if (_scroll.position.extentAfter < 500) {
-        ref.read(socialFeedProvider(_tab).notifier).loadMore();
-      }
-    });
+    // Pause and reset any Home video playing underneath on the nav stack, and
+    // start Social feeds cleanly from 0:00.
+    SocialVideoPool.instance.clearViewportWinners();
+    SocialVideoPool.instance.pauseAllExcept(null);
+    SocialVideoPool.instance.pauseAndResetSurface('home');
+    SocialVideoPool.instance.disposeSurface('feed');
+    SocialVideoPool.instance.disposeSurface('reels');
+    _tabs.addListener(_handleTabChange);
+  }
+
+  void _handleTabChange() {
+    if (_tabs.index != _currentTabIndex) {
+      _currentTabIndex = _tabs.index;
+      // Clear inline feed winner & pause off-tab playback cleanly on tab switch.
+      SocialVideoPool.instance.clearViewportWinners();
+      SocialVideoPool.instance.pauseAllExcept(null);
+      if (mounted) setState(() {});
+    }
   }
 
   @override
   void dispose() {
+    _tabs.removeListener(_handleTabChange);
     _tabs.dispose();
-    _scroll.dispose();
+    // Leaving ISPilo Social: free its players so the next visit starts every
+    // video from 0:00 (and nothing keeps playing in the background).
+    SocialVideoPool.instance.clearViewportWinners();
+    SocialVideoPool.instance.disposeSurface('feed');
+    SocialVideoPool.instance.disposeSurface('reels');
     super.dispose();
   }
 
-  String get _tab => const ['for_you', 'following', 'videos'][_tabs.index];
+  String get _activeTabKey =>
+      const ['for_you', 'following', 'videos'][_currentTabIndex];
+
+  Future<void> _reloadActive() =>
+      ref.read(socialFeedProvider(_activeTabKey).notifier).refresh();
+
+  @override
+  Widget build(BuildContext context) {
+    final unreadChats = ref.watch(unreadChatCountProvider);
+    ref.listen<int>(connectivityStateProvider.select((s) => s.recoveryTick), (
+      prev,
+      next,
+    ) {
+      if (prev != null && next != prev) {
+        _reloadActive();
+      }
+    });
+    return Scaffold(
+      appBar: AppBar(
+        leading: const AppBackButton(),
+        title: const Text('ISPilo Social'),
+        actions: [
+          const ThemeModeToggleButton(),
+          IconButton(
+            tooltip: 'Chats',
+            onPressed: () => context.push('/chats'),
+            icon: unreadChats > 0
+                ? Badge(
+                    label: Text(unreadChats > 9 ? '9+' : '$unreadChats'),
+                    child: const Icon(Icons.chat_bubble_outline_rounded),
+                  )
+                : const Icon(Icons.chat_bubble_outline_rounded),
+          ),
+          IconButton(
+            tooltip: 'Saved posts & network',
+            onPressed: () => context.push('/saved'),
+            icon: const Icon(Icons.bookmarks_outlined),
+          ),
+          IconButton(
+            tooltip: 'Find people',
+            onPressed: () => context.push('/social/search'),
+            icon: const Icon(Icons.person_search_outlined),
+          ),
+        ],
+        bottom: TabBar(
+          controller: _tabs,
+          onTap: (tappedIndex) {
+            if (tappedIndex == _currentTabIndex) {
+              _scrollToTopHandlers[tappedIndex]?.call();
+            }
+          },
+          tabs: const [
+            Tab(text: 'For you'),
+            Tab(text: 'Following'),
+            Tab(text: 'Videos'),
+          ],
+        ),
+      ),
+      body: TabBarView(
+        controller: _tabs,
+        children: [
+          _SocialPostFeedTab(
+            tabKey: 'for_you',
+            initialPostId: widget.initialPostId,
+            isActiveTab: _currentTabIndex == 0,
+            onRegisterScrollTop: (cb) => _scrollToTopHandlers[0] = cb,
+          ),
+          _SocialPostFeedTab(
+            tabKey: 'following',
+            initialPostId: null,
+            isActiveTab: _currentTabIndex == 1,
+            onRegisterScrollTop: (cb) => _scrollToTopHandlers[1] = cb,
+          ),
+          _SocialVideosReelsTab(
+            isActiveTab: _currentTabIndex == 2,
+            onRegisterScrollTop: (cb) => _scrollToTopHandlers[2] = cb,
+          ),
+        ],
+      ),
+      floatingActionButton: _currentTabIndex == 2
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: () async {
+                if (!await requireSignedIn(
+                  context,
+                  ref,
+                  next: '/social/create',
+                  reason: 'Sign in to create a post and share it with the community.',
+                )) {
+                  return;
+                }
+                if (!context.mounted) return;
+                final created = await Navigator.of(context).push<bool>(
+                  MaterialPageRoute(
+                    builder: (_) => const SocialCreatePostScreen(),
+                  ),
+                );
+                if (created == true) _reloadActive();
+              },
+              icon: const Icon(Icons.edit_outlined),
+              label: const Text('Post'),
+            ),
+    );
+  }
+}
+
+class _SocialPostFeedTab extends ConsumerStatefulWidget {
+  const _SocialPostFeedTab({
+    required this.tabKey,
+    required this.initialPostId,
+    required this.isActiveTab,
+    required this.onRegisterScrollTop,
+  });
+
+  final String tabKey;
+  final String? initialPostId;
+  final bool isActiveTab;
+  final ValueChanged<VoidCallback> onRegisterScrollTop;
+
+  @override
+  ConsumerState<_SocialPostFeedTab> createState() => _SocialPostFeedTabState();
+}
+
+class _SocialPostFeedTabState extends ConsumerState<_SocialPostFeedTab>
+    with AutomaticKeepAliveClientMixin {
+  final ScrollController _scroll = ScrollController();
+  bool _showBackToTop = false;
+  String _lastPreloadSignature = '';
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.onRegisterScrollTop(_scrollToTop);
+    _scroll.addListener(_onScroll);
+  }
+
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    if (_scroll.position.extentAfter < 650) {
+      ref.read(socialFeedProvider(widget.tabKey).notifier).loadMore();
+    }
+    final shouldShow = _scroll.offset > 900;
+    if (shouldShow != _showBackToTop && mounted) {
+      setState(() => _showBackToTop = shouldShow);
+    }
+  }
+
+  void _scrollToTop() {
+    if (!_scroll.hasClients) return;
+    _scroll.animateTo(
+      0,
+      duration: const Duration(milliseconds: 360),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  @override
+  void dispose() {
+    _scroll.removeListener(_onScroll);
+    _scroll.dispose();
+    super.dispose();
+  }
 
   List<SocialPost> _prioritizeInitialPost(List<SocialPost> items) {
     final targetId = widget.initialPostId?.trim() ?? '';
@@ -74,9 +260,10 @@ class _SocialFeedScreenState extends ConsumerState<SocialFeedScreen>
   }
 
   Future<void> _reload() =>
-      ref.read(socialFeedProvider(_tab).notifier).refresh();
+      ref.read(socialFeedProvider(widget.tabKey).notifier).refresh();
 
   void _syncVideoPreloadOrder(List<SocialPost> posts) {
+    if (!widget.isActiveTab) return;
     final urls = <String>[];
     for (final post in posts) {
       for (final item in post.media) {
@@ -85,12 +272,19 @@ class _SocialFeedScreenState extends ConsumerState<SocialFeedScreen>
         }
       }
     }
-    SocialVideoPool.instance.setFeedOrder(urls);
+    final sig = '${urls.length}:${urls.isEmpty ? '' : urls.first}';
+    if (sig == _lastPreloadSignature) return;
+    _lastPreloadSignature = sig;
+    SocialVideoPool.instance.setFeedOrder(urls, surface: 'feed');
     if (urls.isNotEmpty) {
       final first = MediaUrlPolicy.parse(urls.first);
       if (first != null && first.access == MediaAccess.protected) {
         SocialVideoPool.instance
-            .acquire(first.original, ref.read(mediaTicketManagerProvider))
+            .acquire(
+              first.original,
+              ref.read(mediaTicketManagerProvider),
+              surface: 'feed',
+            )
             .then((_) {}, onError: (_) {});
       }
     }
@@ -98,146 +292,306 @@ class _SocialFeedScreenState extends ConsumerState<SocialFeedScreen>
 
   @override
   Widget build(BuildContext context) {
-    ref.listen<int>(connectivityStateProvider.select((s) => s.recoveryTick), (
-      prev,
-      next,
-    ) {
-      if (prev != null && next != prev) {
-        _reload();
-      }
-    });
-    final feedAsync = ref.watch(socialFeedProvider(_tab));
-    return Scaffold(
-      appBar: AppBar(
-        leading: const AppBackButton(),
-        title: const Text('ISPilo Social'),
-        actions: [
-          const ThemeModeToggleButton(),
-          IconButton(
-            tooltip: 'Find people',
-            onPressed: () => context.push('/social/search'),
-            icon: const Icon(Icons.person_search_outlined),
-          ),
-        ],
-        bottom: TabBar(
-          controller: _tabs,
-          tabs: const [
-            Tab(text: 'For you'),
-            Tab(text: 'Following'),
-            Tab(text: 'Videos'),
-          ],
-        ),
+    super.build(context);
+    final feedAsync = ref.watch(socialFeedProvider(widget.tabKey));
+    final feedAds =
+        ref.watch(mallFeedAdsProvider('social_feed')).asData?.value ?? const [];
+    return feedAsync.when(
+      loading: () => const AppSkeletonList(itemCount: 4, showMediaBox: true),
+      error: (err, _) => AppErrorView(
+        title: 'Feed unavailable',
+        error: err,
+        onRetry: () => ref.invalidate(socialFeedProvider(widget.tabKey)),
       ),
-      body: feedAsync.when(
-        loading: () => const AppSkeletonList(itemCount: 4, showMediaBox: true),
-        error: (err, _) => AppErrorView(
-          title: 'Feed unavailable',
-          error: err,
-          onRetry: () => ref.invalidate(socialFeedProvider(_tab)),
-        ),
-        data: (feedState) {
-          final posts = _prioritizeInitialPost(feedState.posts);
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _syncVideoPreloadOrder(posts);
-          });
+      data: (feedState) {
+        final posts = _prioritizeInitialPost(feedState.posts);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _syncVideoPreloadOrder(posts);
+        });
+        if (posts.isEmpty) {
           return RefreshIndicator(
             onRefresh: _reload,
-            child: posts.isEmpty
-                ? ListView(
-                    children: const [
-                      SizedBox(height: 220),
-                      Center(
-                        child: Text('No posts yet. Start the conversation.'),
-                      ),
-                    ],
-                  )
-                : _tab == 'videos'
-                ? Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 520),
-                      child: PageView.builder(
-                        scrollDirection: Axis.vertical,
-                        itemCount: posts.length,
-                        onPageChanged: (index) {
-                          setState(() => _activeVideoIndex = index);
-                          if (index >= posts.length - 2) {
-                            ref
-                                .read(socialFeedProvider(_tab).notifier)
-                                .loadMore();
-                          }
-                        },
-                        itemBuilder: (context, index) => _SocialReelPage(
-                          post: posts[index],
-                          active: index == _activeVideoIndex,
-                        ),
-                      ),
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: const [
+                SizedBox(height: 220),
+                Center(child: Text('No posts yet. Start the conversation.')),
+              ],
+            ),
+          );
+        }
+        return Stack(
+          children: [
+            RefreshIndicator(
+              onRefresh: _reload,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 680),
+                  child: ListView.separated(
+                    key: PageStorageKey<String>('social-feed-${widget.tabKey}'),
+                    controller: _scroll,
+                    scrollCacheExtent: const ScrollCacheExtent.pixels(900),
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.only(
+                      top: AppSpacing.sm,
+                      bottom: 96,
                     ),
-                  )
-                : Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 680),
-                      child: ListView.separated(
-                        controller: _scroll,
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        padding: const EdgeInsets.only(
-                          top: AppSpacing.sm,
-                          bottom: 96,
+                    itemCount: posts.length + (feedState.loadingMore ? 1 : 0),
+                    separatorBuilder: (_, _) => const SizedBox(height: 2),
+                    itemBuilder: (context, index) {
+                      if (index >= posts.length) {
+                        return const Padding(
+                          padding: EdgeInsets.all(AppSpacing.lg),
+                          child: Center(child: CircularProgressIndicator()),
+                        );
+                      }
+                      final post = posts[index];
+                      final showAdAfter =
+                          feedAds.isNotEmpty && (index + 1) % 5 == 0;
+                      if (!showAdAfter) {
+                        return SocialPostCard(
+                          key: ValueKey('post-${widget.tabKey}-${post.id}'),
+                          post: post,
+                          onChanged: _reload,
+                          autoPlayVideos: widget.isActiveTab,
+                          videoSurface: 'feed',
+                        );
+                      }
+                      final ad =
+                          feedAds[((index + 1) ~/ 5 - 1) % feedAds.length];
+                      return Column(
+                        key: ValueKey('post-ad-${widget.tabKey}-${post.id}'),
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SocialPostCard(
+                            post: post,
+                            onChanged: _reload,
+                            autoPlayVideos: widget.isActiveTab,
+                            videoSurface: 'feed',
+                          ),
+                          MallInlineAdCard(ad: ad),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              top: 10,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                ignoring: !_showBackToTop,
+                child: AnimatedSlide(
+                  offset: _showBackToTop ? Offset.zero : const Offset(0, -1.5),
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  child: AnimatedOpacity(
+                    opacity: _showBackToTop ? 1 : 0,
+                    duration: const Duration(milliseconds: 180),
+                    child: Center(
+                      child: ActionChip(
+                        avatar: const Icon(
+                          Icons.arrow_upward_rounded,
+                          size: 16,
                         ),
-                        itemCount:
-                            posts.length + (feedState.loadingMore ? 1 : 0),
-                        separatorBuilder: (_, _) => const SizedBox(height: 2),
-                        itemBuilder: (context, index) {
-                          if (index >= posts.length) {
-                            return const Padding(
-                              padding: EdgeInsets.all(AppSpacing.lg),
-                              child: Center(child: CircularProgressIndicator()),
-                            );
-                          }
-                          final feedAds =
-                              ref
-                                  .watch(mallFeedAdsProvider('social_feed'))
-                                  .asData
-                                  ?.value ??
-                              const [];
-                          final showAdAfter =
-                              feedAds.isNotEmpty && (index + 1) % 5 == 0;
-                          if (!showAdAfter) {
-                            return SocialPostCard(
-                              post: posts[index],
-                              onChanged: _reload,
-                              autoPlayVideos: _tab == 'for_you',
-                            );
-                          }
-                          final ad =
-                              feedAds[((index + 1) ~/ 5 - 1) % feedAds.length];
-                          return Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              SocialPostCard(
-                                post: posts[index],
-                                onChanged: _reload,
-                                autoPlayVideos: _tab == 'for_you',
-                              ),
-                              MallInlineAdCard(ad: ad),
-                            ],
-                          );
-                        },
+                        label: const Text('Back to top'),
+                        onPressed: _scrollToTop,
                       ),
                     ),
                   ),
-          );
-        },
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _SocialVideosReelsTab extends ConsumerStatefulWidget {
+  const _SocialVideosReelsTab({
+    required this.isActiveTab,
+    required this.onRegisterScrollTop,
+  });
+
+  final bool isActiveTab;
+  final ValueChanged<VoidCallback> onRegisterScrollTop;
+
+  @override
+  ConsumerState<_SocialVideosReelsTab> createState() =>
+      _SocialVideosReelsTabState();
+}
+
+class _SocialVideosReelsTabState extends ConsumerState<_SocialVideosReelsTab>
+    with AutomaticKeepAliveClientMixin {
+  final PageController _pageController = PageController();
+  final FocusNode _keyboardFocus = FocusNode();
+  int _activeVideoIndex = 0;
+  String _lastPreloadSignature = '';
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.onRegisterScrollTop(() {
+      if (_pageController.hasClients) {
+        _pageController.animateToPage(
+          0,
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    _keyboardFocus.dispose();
+    super.dispose();
+  }
+
+  void _stepPage(int delta, int total) {
+    if (!_pageController.hasClients) return;
+    final next = (_activeVideoIndex + delta).clamp(0, total - 1);
+    if (next == _activeVideoIndex) return;
+    _pageController.animateToPage(
+      next,
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  void _syncVideoPreloadOrder(List<SocialPost> posts) {
+    if (!widget.isActiveTab) return;
+    final urls = <String>[];
+    for (final post in posts) {
+      for (final item in post.media) {
+        if (item.isVideo && item.url.isNotEmpty) {
+          urls.add(item.url);
+          break;
+        }
+      }
+    }
+    final sig = '${urls.length}:${urls.isEmpty ? '' : urls.first}';
+    if (sig == _lastPreloadSignature) return;
+    _lastPreloadSignature = sig;
+    SocialVideoPool.instance.setFeedOrder(urls, surface: 'reels');
+    if (urls.isNotEmpty) {
+      final idx = _activeVideoIndex.clamp(0, urls.length - 1);
+      final current = MediaUrlPolicy.parse(urls[idx]);
+      if (current != null && current.access == MediaAccess.protected) {
+        SocialVideoPool.instance
+            .acquire(
+              current.original,
+              ref.read(mediaTicketManagerProvider),
+              surface: 'reels',
+            )
+            .then((_) {}, onError: (_) {});
+      }
+      SocialVideoPool.instance.preloadNextFor(
+        urls[idx],
+        ref.read(mediaTicketManagerProvider),
+        surface: 'reels',
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final feedAsync = ref.watch(socialFeedProvider('videos'));
+    return feedAsync.when(
+      loading: () => const ColoredBox(
+        color: Colors.black,
+        child: Center(child: CircularProgressIndicator(color: Colors.white)),
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () async {
-          final created = await Navigator.of(context).push<bool>(
-            MaterialPageRoute(builder: (_) => const SocialCreatePostScreen()),
-          );
-          if (created == true) _reload();
-        },
-        icon: const Icon(Icons.edit_outlined),
-        label: const Text('Post'),
+      error: (err, _) => AppErrorView(
+        title: 'Videos unavailable',
+        error: err,
+        onRetry: () => ref.invalidate(socialFeedProvider('videos')),
       ),
+      data: (feedState) {
+        final posts = feedState.posts
+            .where((p) => p.media.any((m) => m.isVideo))
+            .toList(growable: false);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _syncVideoPreloadOrder(posts);
+        });
+        if (posts.isEmpty) {
+          return RefreshIndicator(
+            onRefresh: () =>
+                ref.read(socialFeedProvider('videos').notifier).refresh(),
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: const [
+                SizedBox(height: 220),
+                Center(child: Text('No video posts yet.')),
+              ],
+            ),
+          );
+        }
+        return ColoredBox(
+          color: Colors.black,
+          child: Focus(
+            focusNode: _keyboardFocus,
+            autofocus: widget.isActiveTab,
+            onKeyEvent: (_, event) {
+              if (event is! KeyDownEvent) return KeyEventResult.ignored;
+              if (event.logicalKey == LogicalKeyboardKey.arrowDown ||
+                  event.logicalKey == LogicalKeyboardKey.pageDown) {
+                _stepPage(1, posts.length);
+                return KeyEventResult.handled;
+              }
+              if (event.logicalKey == LogicalKeyboardKey.arrowUp ||
+                  event.logicalKey == LogicalKeyboardKey.pageUp) {
+                _stepPage(-1, posts.length);
+                return KeyEventResult.handled;
+              }
+              return KeyEventResult.ignored;
+            },
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520),
+                child: PageView.builder(
+                  key: const PageStorageKey<String>('social-reels-pageview'),
+                  controller: _pageController,
+                  scrollDirection: Axis.vertical,
+                  allowImplicitScrolling: true,
+                  physics: const PageScrollPhysics(),
+                  itemCount: posts.length,
+                  onPageChanged: (index) {
+                    setState(() => _activeVideoIndex = index);
+                    final video = posts[index].media.firstWhere(
+                      (m) => m.isVideo,
+                    );
+                    SocialVideoPool.instance.preloadNextFor(
+                      video.url,
+                      ref.read(mediaTicketManagerProvider),
+                      surface: 'reels',
+                    );
+                    if (index >= posts.length - 2) {
+                      ref
+                          .read(socialFeedProvider('videos').notifier)
+                          .loadMore();
+                    }
+                  },
+                  itemBuilder: (context, index) => _SocialReelPage(
+                    key: ValueKey('reel-${posts[index].id}'),
+                    post: posts[index],
+                    active: widget.isActiveTab && index == _activeVideoIndex,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -258,7 +612,12 @@ class SocialPostDetailScreen extends StatelessWidget {
     body: ListView(
       padding: const EdgeInsets.only(top: AppSpacing.sm, bottom: 32),
       children: [
-        SocialPostCard(post: post, onChanged: () async {}, detailMode: true),
+        SocialPostCard(
+          post: post,
+          onChanged: () async {},
+          detailMode: true,
+          videoSurface: 'detail',
+        ),
       ],
     ),
   );
@@ -271,11 +630,15 @@ class SocialPostCard extends ConsumerStatefulWidget {
     required this.onChanged,
     this.detailMode = false,
     this.autoPlayVideos = false,
+    this.videoSurface = 'misc',
   });
   final SocialPost post;
   final Future<void> Function() onChanged;
   final bool detailMode;
   final bool autoPlayVideos;
+
+  /// Isolates native video players per screen family (`feed`, `home`, …).
+  final String videoSurface;
   @override
   ConsumerState<SocialPostCard> createState() => _SocialPostCardState();
 }
@@ -284,7 +647,30 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> {
   late bool _liked = widget.post.liked;
   late int _likes = widget.post.likeCount;
   bool _busy = false;
-  bool _saved = false;
+  late bool _saved = widget.post.saved;
+
+  @override
+  void didUpdateWidget(covariant SocialPostCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.post.id != widget.post.id) {
+      _liked = widget.post.liked;
+      _likes = widget.post.likeCount;
+      _saved = widget.post.saved;
+    } else if (!_busy &&
+        (oldWidget.post.liked != widget.post.liked ||
+            oldWidget.post.likeCount != widget.post.likeCount ||
+            oldWidget.post.saved != widget.post.saved)) {
+      _liked = widget.post.liked;
+      _likes = widget.post.likeCount;
+      _saved = widget.post.saved;
+    }
+  }
+
+  void _likeFromDoubleTap() {
+    if (!_liked) {
+      _like();
+    }
+  }
 
   Future<void> _showEditPostDialog(
     BuildContext context,
@@ -348,15 +734,12 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> {
     bodyCtrl.dispose();
     if (saved != true || !context.mounted) return;
     try {
-      await ref.read(socialRepositoryProvider).updatePost(
-        postId: post.id,
-        body: nextBody,
-        replyPolicy: policy,
-      );
+      await ref
+          .read(socialRepositoryProvider)
+          .updatePost(postId: post.id, body: nextBody, replyPolicy: policy);
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Post updated.')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Post updated.')));
         await widget.onChanged();
       }
     } catch (e) {
@@ -373,9 +756,19 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> {
   }
 
   Future<void> _toggleSave() async {
+    if (!await requireSignedIn(
+      context,
+      ref,
+      next: '/social/posts/${widget.post.id}',
+      reason: 'Sign in to save this post and come right back to it.',
+    )) {
+      return;
+    }
+    if (!mounted) return;
     setState(() => _saved = !_saved);
     try {
       await ref.read(socialRepositoryProvider).togglePostSave(widget.post.id);
+      ref.invalidate(mySavedSocialPostsProvider);
     } catch (_) {
       if (!mounted) return;
       setState(() => _saved = !_saved);
@@ -387,6 +780,15 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> {
 
   Future<void> _like() async {
     if (_busy) return;
+    if (!await requireSignedIn(
+      context,
+      ref,
+      next: '/social/posts/${widget.post.id}',
+      reason: 'Sign in to like this post and return to it.',
+    )) {
+      return;
+    }
+    if (!mounted) return;
     setState(() {
       _busy = true;
       _liked = !_liked;
@@ -422,6 +824,11 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final post = widget.post;
+    final signedIn = ref.watch(hasSessionProvider).asData?.value ?? false;
+    final myProfile = signedIn
+        ? ref.watch(currentProfileProvider).asData?.value
+        : null;
+    final myUserId = myProfile?.userId ?? '';
     return Container(
       margin: const EdgeInsets.symmetric(
         horizontal: AppSpacing.sm,
@@ -443,14 +850,8 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> {
               children: [
                 Builder(
                   builder: (context) {
-                    final meId =
-                        ref
-                            .watch(currentProfileProvider)
-                            .asData
-                            ?.value
-                            .userId ??
-                        '';
-                    final isOwner = meId.isNotEmpty && meId == post.authorId;
+                    final isOwner =
+                        myUserId.isNotEmpty && myUserId == post.authorId;
                     return GestureDetector(
                       onTap: UrlAllowlist.parse(post.authorAvatar) != null
                           ? () => MediaViewer.showProfilePhoto(
@@ -475,17 +876,10 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> {
                     children: [
                       GestureDetector(
                         onTap: () {
-                          final meId =
-                              ref
-                                  .read(currentProfileProvider)
-                                  .asData
-                                  ?.value
-                                  .userId ??
-                              '';
                           _openAuthorProfile(
                             context,
                             post,
-                            meId.isNotEmpty && meId == post.authorId,
+                            myUserId.isNotEmpty && myUserId == post.authorId,
                           );
                         },
                         child: Row(
@@ -534,15 +928,35 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> {
                       ),
                       const SizedBox(height: 4),
                       if (post.body.isNotEmpty && post.media.isEmpty)
-                        Text(
-                          post.body,
-                          style: Theme.of(context).textTheme.bodyLarge,
+                        _CollapsiblePostText(
+                          text: post.body,
+                          detailMode: widget.detailMode,
                         ),
                     ],
                   ),
                 ),
                 PopupMenuButton<String>(
                   onSelected: (action) async {
+                    const authActions = {
+                      'chat',
+                      'edit',
+                      'delete',
+                      'save',
+                      'hide',
+                      'report',
+                      'block',
+                    };
+                    if (authActions.contains(action)) {
+                      if (!await requireSignedIn(
+                        context,
+                        ref,
+                        next: '/social/posts/${post.id}',
+                        reason: 'Sign in to continue and return to this post.',
+                      )) {
+                        return;
+                      }
+                      if (!context.mounted) return;
+                    }
                     if (action == 'chat')
                       context.push(
                         '/social/chat/${post.authorId}?name=${Uri.encodeQueryComponent(post.displayHandle)}',
@@ -650,82 +1064,82 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> {
                     }
                   },
                   itemBuilder: (_) {
-                    final me = ref.read(currentProfileProvider).asData?.value;
+                    final me = signedIn ? myProfile : null;
                     final canManage =
                         me != null &&
                         (me.userId == post.authorId ||
                             me.role.toLowerCase() == 'admin');
                     return [
-                    if (canManage)
+                      if (canManage)
+                        const PopupMenuItem(
+                          value: 'edit',
+                          child: ListTile(
+                            leading: Icon(Icons.edit_outlined),
+                            title: Text('Edit post'),
+                          ),
+                        ),
+                      if (canManage)
+                        const PopupMenuItem(
+                          value: 'delete',
+                          child: ListTile(
+                            leading: Icon(Icons.delete_outline),
+                            title: Text('Delete post'),
+                          ),
+                        ),
                       const PopupMenuItem(
-                        value: 'edit',
+                        value: 'chat',
                         child: ListTile(
-                          leading: Icon(Icons.edit_outlined),
-                          title: Text('Edit post'),
+                          leading: Icon(Icons.chat_bubble_outline),
+                          title: Text('Message'),
                         ),
                       ),
-                    if (canManage)
+                      if (post.authorRole == 'isp' ||
+                          post.authorRole == 'technician')
+                        const PopupMenuItem(
+                          value: 'profile',
+                          child: ListTile(
+                            leading: Icon(Icons.person_outline),
+                            title: Text('View profile'),
+                          ),
+                        ),
+                      if (post.authorRole == 'isp' ||
+                          post.authorRole == 'technician')
+                        const PopupMenuItem(
+                          value: 'request',
+                          child: ListTile(
+                            leading: Icon(Icons.assignment_outlined),
+                            title: Text('Request installation'),
+                          ),
+                        ),
                       const PopupMenuItem(
-                        value: 'delete',
+                        value: 'save',
                         child: ListTile(
-                          leading: Icon(Icons.delete_outline),
-                          title: Text('Delete post'),
+                          leading: Icon(Icons.bookmark_border),
+                          title: Text('Save post'),
                         ),
                       ),
-                    const PopupMenuItem(
-                      value: 'chat',
-                      child: ListTile(
-                        leading: Icon(Icons.chat_bubble_outline),
-                        title: Text('Message'),
-                      ),
-                    ),
-                    if (post.authorRole == 'isp' ||
-                        post.authorRole == 'technician')
                       const PopupMenuItem(
-                        value: 'profile',
+                        value: 'hide',
                         child: ListTile(
-                          leading: Icon(Icons.person_outline),
-                          title: Text('View profile'),
+                          leading: Icon(Icons.visibility_off_outlined),
+                          title: Text('Not interested'),
                         ),
                       ),
-                    if (post.authorRole == 'isp' ||
-                        post.authorRole == 'technician')
                       const PopupMenuItem(
-                        value: 'request',
+                        value: 'report',
                         child: ListTile(
-                          leading: Icon(Icons.assignment_outlined),
-                          title: Text('Request installation'),
+                          leading: Icon(Icons.flag_outlined),
+                          title: Text('Report post'),
                         ),
                       ),
-                    const PopupMenuItem(
-                      value: 'save',
-                      child: ListTile(
-                        leading: Icon(Icons.bookmark_border),
-                        title: Text('Save post'),
+                      const PopupMenuItem(
+                        value: 'block',
+                        child: ListTile(
+                          leading: Icon(Icons.block_outlined),
+                          title: Text('Block author'),
+                        ),
                       ),
-                    ),
-                    const PopupMenuItem(
-                      value: 'hide',
-                      child: ListTile(
-                        leading: Icon(Icons.visibility_off_outlined),
-                        title: Text('Not interested'),
-                      ),
-                    ),
-                    const PopupMenuItem(
-                      value: 'report',
-                      child: ListTile(
-                        leading: Icon(Icons.flag_outlined),
-                        title: Text('Report post'),
-                      ),
-                    ),
-                    const PopupMenuItem(
-                      value: 'block',
-                      child: ListTile(
-                        leading: Icon(Icons.block_outlined),
-                        title: Text('Block author'),
-                      ),
-                    ),
-                  ];
+                    ];
                   },
                   icon: const Icon(Icons.more_horiz),
                 ),
@@ -737,10 +1151,15 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> {
                 post: post,
                 detailMode: widget.detailMode,
                 autoPlayVideos: widget.autoPlayVideos,
+                videoSurface: widget.videoSurface,
+                onDoubleTapLike: _likeFromDoubleTap,
               ),
             if (post.media.isNotEmpty && post.body.isNotEmpty) ...[
               const SizedBox(height: AppSpacing.sm),
-              Text(post.body, style: Theme.of(context).textTheme.bodyLarge),
+              _CollapsiblePostText(
+                text: post.body,
+                detailMode: widget.detailMode,
+              ),
             ],
             const SizedBox(height: 6),
             Row(
@@ -761,6 +1180,30 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> {
                   ),
                 ),
                 Text('$_likes'),
+                const SizedBox(width: 8),
+                IconButton(
+                  tooltip: 'Share post',
+                  onPressed: () {
+                    final shareUrl =
+                        'https://ispilo.co.ke/social/posts/${Uri.encodeComponent(post.id)}';
+                    final preview = _socialSharePreview(post);
+                    IspiloShareSheet.show(
+                      context,
+                      category: post.media.any((m) => m.isVideo)
+                          ? 'VIDEO POST'
+                          : 'SOCIAL POST',
+                      title: post.displayHandle,
+                      subtitle: post.body.isEmpty
+                          ? 'ISPilo Social post'
+                          : post.body,
+                      url: shareUrl,
+                      badge: 'ISPilo Social',
+                      previewImageUrl: preview.previewUrl,
+                      previewIsVideo: preview.isVideo,
+                    );
+                  },
+                  icon: const Icon(Icons.share_outlined, size: 20),
+                ),
                 const Spacer(),
                 IconButton(
                   tooltip: _saved ? 'Remove from saved' : 'Save post',
@@ -774,6 +1217,221 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _CollapsiblePostText extends ConsumerStatefulWidget {
+  const _CollapsiblePostText({required this.text, required this.detailMode});
+
+  final String text;
+  final bool detailMode;
+
+  @override
+  ConsumerState<_CollapsiblePostText> createState() =>
+      _CollapsiblePostTextState();
+}
+
+class _CollapsiblePostTextState extends ConsumerState<_CollapsiblePostText> {
+  static final RegExp _tokenPattern = RegExp(r'([#@][A-Za-z0-9_]{2,40})');
+  final List<TapGestureRecognizer> _recognizers = [];
+  bool _expanded = false;
+
+  @override
+  void dispose() {
+    for (final r in _recognizers) {
+      r.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _onTapMention(String handle) async {
+    final clean = handle.replaceFirst('@', '').trim();
+    if (clean.isEmpty) return;
+    try {
+      final users = await ref.read(socialRepositoryProvider).searchUsers(clean);
+      if (!mounted) return;
+      SocialDirectoryUser? match;
+      for (final u in users) {
+        if (u.username.toLowerCase() == clean.toLowerCase()) {
+          match = u;
+          break;
+        }
+      }
+      match ??= users.isNotEmpty ? users.first : null;
+      if (match != null) {
+        if (match.role == 'technician' && match.technicianId.isNotEmpty) {
+          context.push('/technicians/${match.technicianId}');
+        } else if (match.role == 'isp') {
+          context.push('/isps/${match.id}');
+        } else {
+          context.push(
+            '/social/user/${Uri.encodeComponent(match.id)}?name=${Uri.encodeQueryComponent(match.displayHandle)}&role=${Uri.encodeQueryComponent(match.role)}&avatar=${Uri.encodeQueryComponent(match.avatarUrl)}',
+          );
+        }
+        return;
+      }
+    } catch (_) {}
+    if (mounted) {
+      context.push('/social/search');
+    }
+  }
+
+  void _onTapHashtag(String rawTag) {
+    final clean = rawTag.replaceFirst('#', '').trim();
+    if (clean.isEmpty) return;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (_) => _HashtagFeedSheet(tag: clean),
+    );
+  }
+
+  TextSpan _buildRichSpan(TextStyle? baseStyle, Color accent) {
+    for (final r in _recognizers) {
+      r.dispose();
+    }
+    _recognizers.clear();
+    final spans = <InlineSpan>[];
+    var cursor = 0;
+    for (final match in _tokenPattern.allMatches(widget.text)) {
+      if (match.start > cursor) {
+        spans.add(
+          TextSpan(
+            text: widget.text.substring(cursor, match.start),
+            style: baseStyle,
+          ),
+        );
+      }
+      final token = match.group(0)!;
+      final rec = TapGestureRecognizer()
+        ..onTap = () {
+          if (token.startsWith('#')) {
+            _onTapHashtag(token);
+          } else {
+            _onTapMention(token);
+          }
+        };
+      _recognizers.add(rec);
+      spans.add(
+        TextSpan(
+          text: token,
+          recognizer: rec,
+          style: (baseStyle ?? const TextStyle()).copyWith(
+            color: accent,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      );
+      cursor = match.end;
+    }
+    if (cursor < widget.text.length) {
+      spans.add(
+        TextSpan(text: widget.text.substring(cursor), style: baseStyle),
+      );
+    }
+    return TextSpan(style: baseStyle, children: spans);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.bodyLarge;
+    final scheme = Theme.of(context).colorScheme;
+    final lineCount = '\n'.allMatches(widget.text).length + 1;
+    final isLong =
+        !widget.detailMode && (widget.text.length > 220 || lineCount > 4);
+    final richSpan = _buildRichSpan(style, scheme.primary);
+    if (!isLong) {
+      return Text.rich(richSpan);
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text.rich(
+          richSpan,
+          maxLines: _expanded ? null : 4,
+          overflow: _expanded ? TextOverflow.visible : TextOverflow.ellipsis,
+        ),
+        const SizedBox(height: 2),
+        GestureDetector(
+          onTap: () => setState(() => _expanded = !_expanded),
+          child: Text(
+            _expanded ? 'Show less' : '…more',
+            style: Theme.of(context).textTheme.labelMedium
+                ?.copyWith(color: scheme.primary, fontWeight: FontWeight.w700),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _HashtagFeedSheet extends ConsumerWidget {
+  const _HashtagFeedSheet({required this.tag});
+
+  final String tag;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final feedAsync = ref.watch(socialFeedProvider('tag:$tag'));
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      height: MediaQuery.sizeOf(context).height * 0.82,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.lg,
+              0,
+              AppSpacing.lg,
+              AppSpacing.sm,
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.tag_rounded, color: scheme.primary),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '#$tag',
+                    style: Theme.of(context).textTheme.titleLarge
+                        ?.copyWith(fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: feedAsync.when(
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (_, _) => Center(
+                child: FilledButton.tonal(
+                  onPressed: () =>
+                      ref.invalidate(socialFeedProvider('tag:$tag')),
+                  child: const Text('Retry'),
+                ),
+              ),
+              data: (state) => state.posts.isEmpty
+                  ? Center(child: Text('No posts found for #$tag yet.'))
+                  : ListView.builder(
+                      padding: const EdgeInsets.all(AppSpacing.md),
+                      itemCount: state.posts.length,
+                      itemBuilder: (_, idx) => SocialPostCard(
+                        post: state.posts[idx],
+                        videoSurface: 'detail',
+                        autoPlayVideos: false,
+                        onChanged: () => ref
+                            .read(socialFeedProvider('tag:$tag').notifier)
+                            .refresh(),
+                      ),
+                    ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -834,6 +1492,15 @@ class _SocialCommentsSheetState extends ConsumerState<_SocialCommentsSheet> {
   Future<void> _send() async {
     final body = _input.text.trim();
     if (body.isEmpty || _sending) return;
+    if (!await requireSignedIn(
+      context,
+      ref,
+      next: '/social/posts/${widget.postId}',
+      reason: 'Sign in to join the conversation and return to this post.',
+    )) {
+      return;
+    }
+    if (!mounted) return;
     setState(() => _sending = true);
     try {
       await ref
@@ -859,6 +1526,15 @@ class _SocialCommentsSheetState extends ConsumerState<_SocialCommentsSheet> {
   }
 
   Future<void> _like(int index) async {
+    if (!await requireSignedIn(
+      context,
+      ref,
+      next: '/social/posts/${widget.postId}',
+      reason: 'Sign in to like comments and return to this post.',
+    )) {
+      return;
+    }
+    if (!mounted) return;
     final current = _comments[index];
     final nextLiked = !current.liked;
     setState(
@@ -875,303 +1551,331 @@ class _SocialCommentsSheetState extends ConsumerState<_SocialCommentsSheet> {
   }
 
   @override
-  Widget build(BuildContext context) => SafeArea(
-    child: Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: SizedBox(
-        height: MediaQuery.sizeOf(context).height * .72,
-        child: Column(
-          children: [
-            const Padding(
-              padding: EdgeInsets.all(AppSpacing.md),
-              child: Text(
-                'Comments',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18),
+  Widget build(BuildContext context) {
+    final signedIn = ref.watch(hasSessionProvider).asData?.value ?? false;
+    final myProfile = signedIn
+        ? ref.watch(currentProfileProvider).asData?.value
+        : null;
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: SizedBox(
+          height: MediaQuery.sizeOf(context).height * .72,
+          child: Column(
+            children: [
+              const Padding(
+                padding: EdgeInsets.all(AppSpacing.md),
+                child: Text(
+                  'Comments',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18),
+                ),
               ),
-            ),
-            Expanded(
-              child: _loading
-                  ? const Center(child: CircularProgressIndicator())
-                  : _loadError != null && _comments.isEmpty
-                  ? Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Text('Comments could not load.'),
-                          const SizedBox(height: 8),
-                          OutlinedButton.icon(
-                            onPressed: _loadComments,
-                            icon: const Icon(Icons.refresh_rounded),
-                            label: const Text('Try again'),
-                          ),
-                        ],
-                      ),
-                    )
-                  : _comments.isEmpty
-                  ? const Center(child: Text('Be the first to comment.'))
-                  : ListView.builder(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.md,
-                      ),
-                      itemCount: _comments.length,
-                      itemBuilder: (_, index) {
-                        final comment = _comments[index];
-                        final isReply = comment.parentId.isNotEmpty;
-                        final commentScheme = Theme.of(context).colorScheme;
-                        final cleanInitial = comment.displayHandle
-                            .replaceFirst('@', '')
-                            .trim();
-                        return Container(
-                          margin: EdgeInsets.only(
-                            left: isReply ? 28 : 0,
-                            bottom: 10,
-                          ),
-                          padding: const EdgeInsets.all(AppSpacing.sm),
-                          decoration: BoxDecoration(
-                            color: commentScheme.surfaceContainerLow,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: commentScheme.outlineVariant.withValues(
-                                alpha: 0.55,
-                              ),
+              Expanded(
+                child: _loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : _loadError != null && _comments.isEmpty
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text('Comments could not load.'),
+                            const SizedBox(height: 8),
+                            OutlinedButton.icon(
+                              onPressed: _loadComments,
+                              icon: const Icon(Icons.refresh_rounded),
+                              label: const Text('Try again'),
                             ),
-                          ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              CircleAvatar(
-                                radius: 16,
-                                backgroundColor: commentScheme.primaryContainer,
-                                child: Text(
-                                  cleanInitial.isEmpty
-                                      ? '?'
-                                      : cleanInitial[0].toUpperCase(),
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w800,
-                                    color: commentScheme.onPrimaryContainer,
-                                  ),
+                          ],
+                        ),
+                      )
+                    : _comments.isEmpty
+                    ? const Center(child: Text('Be the first to comment.'))
+                    : ListView.builder(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.md,
+                        ),
+                        itemCount: _comments.length,
+                        itemBuilder: (_, index) {
+                          final comment = _comments[index];
+                          final isReply = comment.parentId.isNotEmpty;
+                          final commentScheme = Theme.of(context).colorScheme;
+                          final cleanInitial = comment.displayHandle
+                              .replaceFirst('@', '')
+                              .trim();
+                          return Container(
+                            margin: EdgeInsets.only(
+                              left: isReply ? 28 : 0,
+                              bottom: 10,
+                            ),
+                            padding: const EdgeInsets.all(AppSpacing.sm),
+                            decoration: BoxDecoration(
+                              color: commentScheme.surfaceContainerLow,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: commentScheme.outlineVariant.withValues(
+                                  alpha: 0.55,
                                 ),
                               ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      comment.displayHandle,
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        color: commentScheme.onSurface,
-                                      ),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                CircleAvatar(
+                                  radius: 16,
+                                  backgroundColor:
+                                      commentScheme.primaryContainer,
+                                  child: Text(
+                                    cleanInitial.isEmpty
+                                        ? '?'
+                                        : cleanInitial[0].toUpperCase(),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                      color: commentScheme.onPrimaryContainer,
                                     ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      comment.body,
-                                      style: TextStyle(
-                                        color: commentScheme.onSurface,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        comment.displayHandle,
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          color: commentScheme.onSurface,
+                                        ),
                                       ),
-                                    ),
-                                    Row(
-                                      children: [
-                                        TextButton(
-                                          onPressed: () => setState(
-                                            () => _replyTo = comment,
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        comment.body,
+                                        style: TextStyle(
+                                          color: commentScheme.onSurface,
+                                        ),
+                                      ),
+                                      Row(
+                                        children: [
+                                          TextButton(
+                                            onPressed: () => setState(
+                                              () => _replyTo = comment,
+                                            ),
+                                            child: const Text('Reply'),
                                           ),
-                                          child: const Text('Reply'),
-                                        ),
-                                        IconButton(
-                                          onPressed: () => _like(index),
-                                          icon: Icon(
-                                            comment.liked
-                                                ? Icons.favorite
-                                                : Icons.favorite_border,
-                                            color: comment.liked
-                                                ? commentScheme.error
-                                                : null,
-                                            size: 18,
-                                          ),
-                                        ),
-                                        if (comment.likeCount > 0)
-                                          Text('${comment.likeCount}'),
-                                        IconButton(
-                                          tooltip: 'Report comment',
-                                          iconSize: 18,
-                                          onPressed: () async {
-                                            final reason =
-                                                await _askReportReason(context);
-                                            if (reason == null ||
-                                                reason.isEmpty) {
-                                              return;
-                                            }
-                                            await ref
-                                                .read(socialRepositoryProvider)
-                                                .reportComment(
-                                                  comment.id,
-                                                  reason,
-                                                );
-                                            if (context.mounted) {
-                                              ScaffoldMessenger.of(context)
-                                                  .showSnackBar(
-                                                    const SnackBar(
-                                                      content: Text(
-                                                        'Comment reported for moderation.',
-                                                      ),
-                                                    ),
-                                                  );
-                                            }
-                                          },
-                                          icon: const Icon(Icons.flag_outlined),
-                                        ),
-                                        if (comment.authorId !=
-                                            (ref
-                                                    .read(
-                                                      currentProfileProvider,
-                                                    )
-                                                    .asData
-                                                    ?.value
-                                                    .userId ??
-                                                ''))
                                           IconButton(
-                                            tooltip: 'Block author',
-                                            iconSize: 18,
-                                            onPressed: () async {
-                                              try {
-                                                await ref
-                                                    .read(
-                                                      socialRepositoryProvider,
-                                                    )
-                                                    .blockUser(
-                                                      comment.authorId,
-                                                    );
-                                                if (context.mounted) {
-                                                  ScaffoldMessenger.of(context)
-                                                      .showSnackBar(
-                                                        const SnackBar(
-                                                          content: Text(
-                                                            'Author blocked.',
-                                                          ),
-                                                        ),
-                                                      );
-                                                  await widget.onChanged();
-                                                }
-                                              } catch (_) {}
-                                            },
-                                            icon: const Icon(
-                                              Icons.block_outlined,
+                                            onPressed: () => _like(index),
+                                            icon: Icon(
+                                              comment.liked
+                                                  ? Icons.favorite
+                                                  : Icons.favorite_border,
+                                              color: comment.liked
+                                                  ? commentScheme.error
+                                                  : null,
+                                              size: 18,
                                             ),
                                           ),
-                                        if (comment.authorId ==
-                                                (ref
-                                                        .read(
-                                                          currentProfileProvider,
-                                                        )
-                                                        .asData
-                                                        ?.value
-                                                        .userId ??
-                                                    '') ||
-                                            (ref
-                                                    .read(
-                                                      currentProfileProvider,
-                                                    )
-                                                    .asData
-                                                    ?.value
-                                                    .role
-                                                    .toLowerCase() ==
-                                                'admin'))
+                                          if (comment.likeCount > 0)
+                                            Text('${comment.likeCount}'),
                                           IconButton(
-                                            tooltip: 'Delete comment',
+                                            tooltip: 'Report comment',
                                             iconSize: 18,
                                             onPressed: () async {
-                                              try {
-                                                await ref
-                                                    .read(
-                                                      socialRepositoryProvider,
-                                                    )
-                                                    .deleteComment(comment.id);
-                                                if (mounted) {
-                                                  setState(
-                                                    () => _comments.removeAt(
-                                                      index,
-                                                    ),
+                                              if (!await requireSignedIn(
+                                                context,
+                                                ref,
+                                                next:
+                                                    '/social/posts/${widget.postId}',
+                                                reason: 'Sign in to report comments and return to this post.',
+                                              )) {
+                                                return;
+                                              }
+                                              if (!context.mounted) return;
+                                              final reason =
+                                                  await _askReportReason(
+                                                    context,
                                                   );
-                                                  await widget.onChanged();
-                                                }
-                                              } catch (e) {
-                                                if (context.mounted) {
-                                                  ScaffoldMessenger.of(context)
-                                                      .showSnackBar(
-                                                        SnackBar(
-                                                          content: Text(
-                                                            AppErrorMapper.message(
-                                                              e,
-                                                              fallback:
-                                                                  'Could not delete comment.',
-                                                            ),
-                                                          ),
+                                              if (reason == null ||
+                                                  reason.isEmpty) {
+                                                return;
+                                              }
+                                              await ref
+                                                  .read(
+                                                    socialRepositoryProvider,
+                                                  )
+                                                  .reportComment(
+                                                    comment.id,
+                                                    reason,
+                                                  );
+                                              if (context.mounted) {
+                                                ScaffoldMessenger.of(context)
+                                                    .showSnackBar(
+                                                      const SnackBar(
+                                                        content: Text(
+                                                          'Comment reported for moderation.',
                                                         ),
-                                                      );
-                                                }
+                                                      ),
+                                                    );
                                               }
                                             },
                                             icon: const Icon(
-                                              Icons.delete_outline,
+                                              Icons.flag_outlined,
                                             ),
                                           ),
-                                      ],
-                                    ),
-                                  ],
+                                          if (comment.authorId !=
+                                              (myProfile?.userId ?? ''))
+                                            IconButton(
+                                              tooltip: 'Block author',
+                                              iconSize: 18,
+                                              onPressed: () async {
+                                                if (!await requireSignedIn(
+                                                  context,
+                                                  ref,
+                                                  next:
+                                                      '/social/posts/${widget.postId}',
+                                                  reason: 'Sign in to block accounts and return to this post.',
+                                                )) {
+                                                  return;
+                                                }
+                                                if (!context.mounted) return;
+                                                try {
+                                                  await ref
+                                                      .read(
+                                                        socialRepositoryProvider,
+                                                      )
+                                                      .blockUser(
+                                                        comment.authorId,
+                                                      );
+                                                  if (context.mounted) {
+                                                    ScaffoldMessenger.of(
+                                                      context,
+                                                    ).showSnackBar(
+                                                      const SnackBar(
+                                                        content: Text(
+                                                          'Author blocked.',
+                                                        ),
+                                                      ),
+                                                    );
+                                                    await widget.onChanged();
+                                                  }
+                                                } catch (_) {}
+                                              },
+                                              icon: const Icon(
+                                                Icons.block_outlined,
+                                              ),
+                                            ),
+                                          if (comment.authorId ==
+                                                  (myProfile?.userId ?? '') ||
+                                              myProfile?.role.toLowerCase() ==
+                                                  'admin')
+                                            IconButton(
+                                              tooltip: 'Delete comment',
+                                              iconSize: 18,
+                                              onPressed: () async {
+                                                if (!await requireSignedIn(
+                                                  context,
+                                                  ref,
+                                                  next:
+                                                      '/social/posts/${widget.postId}',
+                                                  reason: 'Sign in to manage comments and return to this post.',
+                                                )) {
+                                                  return;
+                                                }
+                                                if (!mounted) return;
+                                                try {
+                                                  await ref
+                                                      .read(
+                                                        socialRepositoryProvider,
+                                                      )
+                                                      .deleteComment(
+                                                        comment.id,
+                                                      );
+                                                  if (mounted) {
+                                                    setState(
+                                                      () => _comments.removeAt(
+                                                        index,
+                                                      ),
+                                                    );
+                                                    await widget.onChanged();
+                                                  }
+                                                } catch (e) {
+                                                  if (context.mounted) {
+                                                    ScaffoldMessenger.of(
+                                                      context,
+                                                    ).showSnackBar(
+                                                      SnackBar(
+                                                        content: Text(
+                                                          AppErrorMapper.message(
+                                                            e,
+                                                            fallback: 'Could not delete comment.',
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    );
+                                                  }
+                                                }
+                                              },
+                                              icon: const Icon(
+                                                Icons.delete_outline,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+              ),
+              if (_replyTo != null)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.md,
                     ),
-            ),
-            if (_replyTo != null)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.md,
-                  ),
-                  child: Text(
-                    'Replying to ${_replyTo!.displayHandle}',
-                    style: Theme.of(context).textTheme.bodySmall,
+                    child: Text(
+                      'Replying to ${_replyTo!.displayHandle}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
                   ),
                 ),
-              ),
-            Padding(
-              padding: const EdgeInsets.all(AppSpacing.sm),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _input,
-                      maxLines: 3,
-                      decoration: const InputDecoration(
-                        hintText: 'Write a comment',
-                        border: OutlineInputBorder(),
+              Padding(
+                padding: const EdgeInsets.all(AppSpacing.sm),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _input,
+                        maxLines: 3,
+                        decoration: const InputDecoration(
+                          hintText: 'Write a comment',
+                          border: OutlineInputBorder(),
+                        ),
                       ),
                     ),
-                  ),
-                  IconButton(
-                    onPressed: _sending ? null : _send,
-                    icon: const Icon(Icons.send),
-                  ),
-                ],
+                    IconButton(
+                      onPressed: _sending ? null : _send,
+                      icon: const Icon(Icons.send),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _SocialReelPage extends ConsumerStatefulWidget {
-  const _SocialReelPage({required this.post, required this.active});
+  const _SocialReelPage({super.key, required this.post, required this.active});
 
   final SocialPost post;
   final bool active;
@@ -1183,10 +1887,70 @@ class _SocialReelPage extends ConsumerStatefulWidget {
 class _SocialReelPageState extends ConsumerState<_SocialReelPage> {
   late bool _liked = widget.post.liked;
   late int _likes = widget.post.likeCount;
+  late bool _saved = widget.post.saved;
   bool _liking = false;
+  bool _captionExpanded = false;
+  bool _showHeartBurst = false;
+  Timer? _heartTimer;
+
+  @override
+  void didUpdateWidget(covariant _SocialReelPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.post.id != widget.post.id) {
+      _liked = widget.post.liked;
+      _likes = widget.post.likeCount;
+      _saved = widget.post.saved;
+      _captionExpanded = false;
+    }
+  }
+
+  Future<void> _toggleSaveReel() async {
+    if (!await requireSignedIn(
+      context,
+      ref,
+      next: '/social/posts/${widget.post.id}',
+      reason: 'Sign in to save videos and return to this one.',
+    )) {
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _saved = !_saved);
+    try {
+      await ref.read(socialRepositoryProvider).togglePostSave(widget.post.id);
+      ref.invalidate(mySavedSocialPostsProvider);
+    } catch (_) {
+      if (mounted) setState(() => _saved = !_saved);
+    }
+  }
+
+  @override
+  void dispose() {
+    _heartTimer?.cancel();
+    super.dispose();
+  }
+
+  void _handleDoubleTapLike() {
+    _heartTimer?.cancel();
+    setState(() => _showHeartBurst = true);
+    _heartTimer = Timer(const Duration(milliseconds: 680), () {
+      if (mounted) setState(() => _showHeartBurst = false);
+    });
+    if (!_liked) {
+      _toggleLike();
+    }
+  }
 
   Future<void> _toggleLike() async {
     if (_liking) return;
+    if (!await requireSignedIn(
+      context,
+      ref,
+      next: '/social/posts/${widget.post.id}',
+      reason: 'Sign in to like videos and return to this one.',
+    )) {
+      return;
+    }
+    if (!mounted) return;
     final previousLiked = _liked;
     final previousLikes = _likes;
     setState(() {
@@ -1197,11 +1961,12 @@ class _SocialReelPageState extends ConsumerState<_SocialReelPage> {
     try {
       await ref.read(socialRepositoryProvider).togglePostLike(widget.post.id);
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _liked = previousLiked;
           _likes = previousLikes;
         });
+      }
     } finally {
       if (mounted) setState(() => _liking = false);
     }
@@ -1224,110 +1989,254 @@ class _SocialReelPageState extends ConsumerState<_SocialReelPage> {
     final post = widget.post;
     final active = widget.active;
     final video = post.media.firstWhere((item) => item.isVideo);
+    final signedIn = ref.watch(hasSessionProvider).asData?.value ?? false;
+    final meId = signedIn
+        ? ref.watch(currentProfileProvider).asData?.value.userId ?? ''
+        : '';
+    final isOwner = meId.isNotEmpty && meId == post.authorId;
+    final longCaption = post.body.length > 90 || post.body.contains('\n');
+
     return ColoredBox(
       color: Colors.black,
       child: SafeArea(
         top: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Stack(
+          fit: StackFit.expand,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-              child: Row(
-                children: [
-                  _SocialAuthorAvatar(
-                    avatarUrl: post.authorAvatar,
-                    displayHandle: post.displayHandle,
-                    radius: 18,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      post.displayHandle,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Open post',
-                    color: Colors.white,
-                    onPressed: () => context.push(
-                      '/social/posts/${Uri.encodeComponent(post.id)}',
-                      extra: post,
-                    ),
-                    icon: const Icon(Icons.open_in_full_rounded),
-                  ),
-                ],
-              ),
+            // Full-bleed immersive video canvas
+            SocialVideoTile(
+              media: video,
+              surface: 'reels',
+              reel: true,
+              autoPlay: active,
+              onDoubleTap: _handleDoubleTapLike,
             ),
-            Expanded(
-              child: _SocialVideoTile(
-                media: video,
-                reel: true,
-                autoPlay: active,
-                onOpen: () => context.push(
-                  '/social/posts/${Uri.encodeComponent(post.id)}',
-                  extra: post,
+
+            // Top subtle legibility gradient
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: 76,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.black.withValues(alpha: 0.55),
+                        Colors.transparent,
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-              child: Text(
-                post.body.isEmpty ? 'Video post' : post.body,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Colors.white, fontSize: 16),
+
+            // Bottom subtle legibility gradient for caption & controls
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: 220,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.bottomCenter,
+                      end: Alignment.topCenter,
+                      colors: [
+                        Colors.black.withValues(alpha: 0.82),
+                        Colors.black.withValues(alpha: 0.35),
+                        Colors.transparent,
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-              child: Row(
+
+            // Animated double-tap heart burst
+            if (_showHeartBurst)
+              const Center(
+                child: IgnorePointer(
+                  child: Icon(
+                    Icons.favorite_rounded,
+                    color: Colors.redAccent,
+                    size: 92,
+                    shadows: [Shadow(color: Colors.black45, blurRadius: 24)],
+                  ),
+                ),
+              ),
+
+            // Bottom-left author handle + expandable caption
+            Positioned(
+              left: 14,
+              right: 78,
+              bottom: 36,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  TextButton.icon(
-                    style: TextButton.styleFrom(foregroundColor: Colors.white),
-                    onPressed: _liking ? null : _toggleLike,
-                    icon: Icon(
-                      _liked
-                          ? Icons.favorite_rounded
-                          : Icons.favorite_border_rounded,
-                      color: _liked ? Colors.redAccent : Colors.white,
+                  GestureDetector(
+                    onTap: () => _openAuthorProfile(context, post, isOwner),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _SocialAuthorAvatar(
+                          avatarUrl: post.authorAvatar,
+                          displayHandle: post.displayHandle,
+                          radius: 17,
+                        ),
+                        const SizedBox(width: 9),
+                        Flexible(
+                          child: Text(
+                            post.displayHandle,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 15,
+                              shadows: [
+                                Shadow(color: Colors.black54, blurRadius: 6),
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (post.authorRole.isNotEmpty) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              post.authorRole,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
-                    label: Text('$_likes'),
                   ),
-                  TextButton.icon(
-                    style: TextButton.styleFrom(foregroundColor: Colors.white),
-                    onPressed: _openComments,
-                    icon: const Icon(Icons.chat_bubble_outline_rounded),
-                    label: Text('${post.commentCount}'),
+                  if (post.body.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    GestureDetector(
+                      onTap: longCaption
+                          ? () => setState(
+                              () => _captionExpanded = !_captionExpanded,
+                            )
+                          : null,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            post.body,
+                            maxLines: _captionExpanded ? 8 : 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 14,
+                              height: 1.35,
+                              shadows: [
+                                Shadow(color: Colors.black54, blurRadius: 6),
+                              ],
+                            ),
+                          ),
+                          if (longCaption)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: Text(
+                                _captionExpanded ? 'less' : '…more',
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+
+            // Right-side vertical floating action rail
+            Positioned(
+              right: 10,
+              bottom: 48,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _ReelRailButton(
+                    icon: _liked
+                        ? Icons.favorite_rounded
+                        : Icons.favorite_border_rounded,
+                    iconColor: _liked ? Colors.redAccent : Colors.white,
+                    label: '$_likes',
+                    tooltip: _liked ? 'Unlike' : 'Like',
+                    onTap: _liking ? null : _toggleLike,
                   ),
-                  IconButton(
+                  const SizedBox(height: 14),
+                  _ReelRailButton(
+                    icon: Icons.chat_bubble_outline_rounded,
+                    label: '${post.commentCount}',
+                    tooltip: 'Comments',
+                    onTap: _openComments,
+                  ),
+                  const SizedBox(height: 14),
+                  _ReelRailButton(
+                    icon: _saved
+                        ? Icons.bookmark_rounded
+                        : Icons.bookmark_border_rounded,
+                    iconColor: _saved ? Colors.amberAccent : Colors.white,
+                    label: _saved ? 'Saved' : 'Save',
+                    tooltip: _saved ? 'Remove from saved' : 'Save video',
+                    onTap: _toggleSaveReel,
+                  ),
+                  const SizedBox(height: 14),
+                  _ReelRailButton(
+                    icon: Icons.share_outlined,
+                    label: 'Share',
                     tooltip: 'Share video',
-                    color: Colors.white,
-                    onPressed: () {
+                    onTap: () {
                       final shareUrl =
                           'https://ispilo.co.ke/social/posts/${Uri.encodeComponent(post.id)}';
+                      final preview = _socialSharePreview(post);
                       IspiloShareSheet.show(
                         context,
                         category: 'VIDEO POST',
                         title: post.displayHandle,
-                        subtitle: post.body.isEmpty ? 'ISPilo Social Video' : post.body,
+                        subtitle: post.body.isEmpty
+                            ? 'ISPilo Social Video'
+                            : post.body,
                         url: shareUrl,
                         badge: 'ISPilo Social',
+                        previewImageUrl: preview.previewUrl,
+                        previewIsVideo: preview.isVideo,
                       );
                     },
-                    icon: const Icon(Icons.share_outlined, size: 20),
                   ),
-                  const Spacer(),
-                  TextButton(
-                    style: TextButton.styleFrom(foregroundColor: Colors.white),
-                    onPressed: () => context.push(
+                  const SizedBox(height: 14),
+                  _ReelRailButton(
+                    icon: Icons.open_in_full_rounded,
+                    label: 'Post',
+                    tooltip: 'Open post details',
+                    onTap: () => context.push(
                       '/social/posts/${Uri.encodeComponent(post.id)}',
                       extra: post,
                     ),
-                    child: const Text('View post'),
                   ),
                 ],
               ),
@@ -1339,18 +2248,78 @@ class _SocialReelPageState extends ConsumerState<_SocialReelPage> {
   }
 }
 
+class _ReelRailButton extends StatelessWidget {
+  const _ReelRailButton({
+    required this.icon,
+    required this.label,
+    required this.tooltip,
+    this.iconColor = Colors.white,
+    this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final String tooltip;
+  final Color iconColor;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: tooltip,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(24),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.42),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white24),
+                ),
+                child: Icon(icon, color: iconColor, size: 22),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                label,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  shadows: [Shadow(color: Colors.black87, blurRadius: 4)],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _SocialMediaGallery extends StatefulWidget {
   const _SocialMediaGallery({
     required this.media,
     required this.post,
     required this.detailMode,
-    required this.autoPlayVideos,
+    this.autoPlayVideos = false,
+    this.videoSurface = 'misc',
+    this.onDoubleTapLike,
   });
 
   final List<SocialMedia> media;
   final SocialPost post;
   final bool detailMode;
   final bool autoPlayVideos;
+  final String videoSurface;
+  final VoidCallback? onDoubleTapLike;
 
   @override
   State<_SocialMediaGallery> createState() => _SocialMediaGalleryState();
@@ -1358,6 +2327,23 @@ class _SocialMediaGallery extends StatefulWidget {
 
 class _SocialMediaGalleryState extends State<_SocialMediaGallery> {
   int _page = 0;
+  bool _showHeartBurst = false;
+  Timer? _heartTimer;
+
+  @override
+  void dispose() {
+    _heartTimer?.cancel();
+    super.dispose();
+  }
+
+  void _triggerDoubleTapLike() {
+    widget.onDoubleTapLike?.call();
+    _heartTimer?.cancel();
+    setState(() => _showHeartBurst = true);
+    _heartTimer = Timer(const Duration(milliseconds: 650), () {
+      if (mounted) setState(() => _showHeartBurst = false);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1387,90 +2373,150 @@ class _SocialMediaGalleryState extends State<_SocialMediaGallery> {
                     aspectRatio: widget.detailMode
                         ? ratio
                         : ratio.clamp(.9, 1.6),
-                    child: PageView.builder(
-                      itemCount: media.length,
-                      onPageChanged: (value) => setState(() => _page = value),
-                      itemBuilder: (context, index) {
-                        final item = media[index];
-                        if (item.isVideo) {
-                          return _SocialVideoTile(
-                            media: item,
-                            autoPlay: widget.autoPlayVideos,
-                            onOpen: widget.detailMode
-                                ? null
-                                : () => context.push(
-                                    '/social/posts/${Uri.encodeComponent(widget.post.id)}',
-                                    extra: widget.post,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        PageView.builder(
+                          itemCount: media.length,
+                          onPageChanged: (value) =>
+                              setState(() => _page = value),
+                          itemBuilder: (context, index) {
+                            final item = media[index];
+                            if (item.isVideo) {
+                              return SocialVideoTile(
+                                media: item,
+                                surface: widget.videoSurface,
+                                autoPlay:
+                                    widget.autoPlayVideos && index == _page,
+                                onDoubleTap: widget.onDoubleTapLike != null
+                                    ? _triggerDoubleTapLike
+                                    : null,
+                                onOpen: () => _openSocialVideoViewer(
+                                  context,
+                                  widget.post,
+                                  item,
+                                ),
+                              );
+                            }
+                            if (MediaViewer.isPdfUrl(item.url)) {
+                              return Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(16),
+                                  child: MediaPreviewCard(
+                                    url: item.url,
+                                    title: widget.post.body.isNotEmpty
+                                        ? widget.post.body
+                                        : 'Post PDF attachment',
+                                    width: 260,
+                                    height: 150,
+                                    allowDownload: true,
                                   ),
-                          );
-                        }
-                        if (MediaViewer.isPdfUrl(item.url)) {
-                          return Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(16),
-                              child: MediaPreviewCard(
+                                ),
+                              );
+                            }
+                            return GestureDetector(
+                              onDoubleTap: widget.onDoubleTapLike != null
+                                  ? _triggerDoubleTapLike
+                                  : null,
+                              onTap: () => MediaViewer.showPhoto(
+                                context,
                                 url: item.url,
-                                title: widget.post.body.isNotEmpty
+                                title: widget.post.displayHandle,
+                                subtitle: widget.post.body.isNotEmpty
                                     ? widget.post.body
-                                    : 'Post PDF attachment',
-                                width: 260,
-                                height: 150,
+                                    : null,
                                 allowDownload: true,
                               ),
-                            ),
-                          );
-                        }
-                        return GestureDetector(
-                          onTap: () => MediaViewer.showPhoto(
-                            context,
-                            url: item.url,
-                            title: widget.post.displayHandle,
-                            subtitle: widget.post.body.isNotEmpty
-                                ? widget.post.body
-                                : null,
-                            allowDownload: true,
-                          ),
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              _ResilientImage(url: item.url),
-                              Positioned(
-                                right: 10,
-                                bottom: 10,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 5,
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  _ResilientImage(
+                                    url: item.url,
+                                    fit: widget.detailMode
+                                        ? BoxFit.contain
+                                        : BoxFit.cover,
                                   ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.black.withValues(alpha: 0.62),
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: const Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        Icons.open_in_full_rounded,
-                                        size: 13,
-                                        color: Colors.white,
+                                  Positioned(
+                                    right: 10,
+                                    bottom: 10,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 5,
                                       ),
-                                      SizedBox(width: 5),
-                                      Text(
-                                        'View · Download',
-                                        style: TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w700,
+                                      decoration: BoxDecoration(
+                                        color: Colors.black.withValues(
+                                          alpha: 0.62,
+                                        ),
+                                        borderRadius: BorderRadius.circular(
+                                          999,
                                         ),
                                       ),
-                                    ],
+                                      child: const Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.open_in_full_rounded,
+                                            size: 13,
+                                            color: Colors.white,
+                                          ),
+                                          SizedBox(width: 5),
+                                          Text(
+                                            'View · Download',
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                        if (media.length > 1)
+                          Positioned(
+                            top: 10,
+                            right: 10,
+                            child: IgnorePointer(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.6),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  '${_page + 1} / ${media.length}',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
                                   ),
                                 ),
                               ),
-                            ],
+                            ),
                           ),
-                        );
-                      },
+                        if (_showHeartBurst)
+                          const Center(
+                            child: IgnorePointer(
+                              child: Icon(
+                                Icons.favorite_rounded,
+                                color: Colors.redAccent,
+                                size: 80,
+                                shadows: [
+                                  Shadow(color: Colors.black45, blurRadius: 20),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
@@ -1504,6 +2550,207 @@ class _SocialMediaGalleryState extends State<_SocialMediaGallery> {
   }
 }
 
+({String previewUrl, bool isVideo}) _socialSharePreview(SocialPost post) {
+  var imageUrl = '';
+  var videoThumb = '';
+  var hasVideo = false;
+  for (final media in post.media) {
+    if (media.isVideo) {
+      hasVideo = true;
+      if (videoThumb.isEmpty) {
+        videoThumb = (media.thumbnailUrl ?? '').trim();
+      }
+    } else if (imageUrl.isEmpty) {
+      imageUrl = media.url.trim();
+    }
+  }
+  if (videoThumb.isNotEmpty) {
+    return (previewUrl: videoThumb, isVideo: true);
+  }
+  return (previewUrl: imageUrl, isVideo: imageUrl.isEmpty && hasVideo);
+}
+
+Future<void> _openSocialVideoViewer(
+  BuildContext context,
+  SocialPost post,
+  SocialMedia media,
+) {
+  return showDialog<void>(
+    context: context,
+    barrierColor: Colors.black,
+    useSafeArea: false,
+    builder: (_) => _SocialVideoViewerDialog(post: post, media: media),
+  );
+}
+
+class _SocialVideoViewerDialog extends ConsumerStatefulWidget {
+  const _SocialVideoViewerDialog({required this.post, required this.media});
+
+  final SocialPost post;
+  final SocialMedia media;
+
+  @override
+  ConsumerState<_SocialVideoViewerDialog> createState() =>
+      _SocialVideoViewerDialogState();
+}
+
+class _SocialVideoViewerDialogState
+    extends ConsumerState<_SocialVideoViewerDialog> {
+  @override
+  void initState() {
+    super.initState();
+    SocialVideoPool.instance.disposeSurface('viewer');
+  }
+
+  @override
+  void dispose() {
+    SocialVideoPool.instance.disposeSurface('viewer');
+    super.dispose();
+  }
+
+  void _share() {
+    final post = widget.post;
+    final preview = _socialSharePreview(post);
+    IspiloShareSheet.show(
+      context,
+      category: post.media.any((m) => m.isVideo) ? 'VIDEO POST' : 'SOCIAL POST',
+      title: post.displayHandle,
+      subtitle: post.body.isEmpty ? 'ISPilo Social Video' : post.body,
+      url: 'https://ispilo.co.ke/social/posts/${Uri.encodeComponent(post.id)}',
+      badge: 'ISPilo Social',
+      previewImageUrl: preview.previewUrl,
+      previewIsVideo: preview.isVideo,
+    );
+  }
+
+  void _comments() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (_) => _SocialCommentsSheet(
+        postId: widget.post.id,
+        initialComments: const [],
+        onChanged: () async {},
+      ),
+    );
+  }
+
+  void _openPost() {
+    final router = GoRouter.of(context);
+    Navigator.of(context).pop();
+    router.push(
+      '/social/posts/${Uri.encodeComponent(widget.post.id)}',
+      extra: widget.post,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final post = widget.post;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          SocialVideoTile(
+            media: widget.media,
+            surface: 'viewer',
+            reel: true,
+            autoPlay: true,
+          ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.black.withValues(alpha: 0.72),
+                    Colors.transparent,
+                  ],
+                ),
+              ),
+              child: SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 4,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      IconButton(
+                        tooltip: 'Close full screen',
+                        onPressed: () => Navigator.of(context).pop(),
+                        color: Colors.white,
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                post.displayHandle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 14,
+                                ),
+                              ),
+                              if (post.body.trim().isNotEmpty)
+                                Text(
+                                  post.body.trim(),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Comments',
+                        onPressed: _comments,
+                        color: Colors.white,
+                        icon: const Icon(Icons.chat_bubble_outline_rounded),
+                      ),
+                      IconButton(
+                        tooltip: 'Share video',
+                        onPressed: _share,
+                        color: Colors.white,
+                        icon: const Icon(Icons.share_outlined),
+                      ),
+                      IconButton(
+                        tooltip: 'Open post details',
+                        onPressed: _openPost,
+                        color: Colors.white,
+                        icon: const Icon(Icons.article_outlined),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 void _openAuthorProfile(BuildContext context, SocialPost post, bool isOwner) {
   if (post.authorRole == 'technician' && post.authorProfileId.isNotEmpty) {
     context.push('/technicians/${post.authorProfileId}');
@@ -1518,7 +2765,6 @@ void _openAuthorProfile(BuildContext context, SocialPost post, bool isOwner) {
     showDragHandle: true,
     useSafeArea: true,
     builder: (sheetContext) {
-      final scheme = Theme.of(sheetContext).colorScheme;
       return Padding(
         padding: const EdgeInsets.fromLTRB(
           AppSpacing.screen,
@@ -1550,16 +2796,6 @@ void _openAuthorProfile(BuildContext context, SocialPost post, bool isOwner) {
               style: Theme.of(sheetContext).textTheme.titleLarge
                   ?.copyWith(fontWeight: FontWeight.w800),
             ),
-            if (post.authorName.isNotEmpty &&
-                post.authorName.toLowerCase() !=
-                    post.displayHandle.replaceFirst('@', '').toLowerCase()) ...[
-              const SizedBox(height: 2),
-              Text(
-                post.authorName,
-                style: Theme.of(sheetContext).textTheme.bodyMedium
-                    ?.copyWith(color: scheme.onSurfaceVariant),
-              ),
-            ],
             const SizedBox(height: AppSpacing.xs),
             Chip(
               label: Text(
@@ -1591,455 +2827,15 @@ void _openAuthorProfile(BuildContext context, SocialPost post, bool isOwner) {
 }
 
 class _ResilientImage extends StatelessWidget {
-  const _ResilientImage({required this.url});
+  const _ResilientImage({required this.url, this.fit = BoxFit.contain});
   final String url;
+  final BoxFit fit;
   @override
   Widget build(BuildContext context) {
     return SecureMediaImage(
       url: url,
-      fit: BoxFit.contain,
+      fit: fit,
       error: const _UnavailableMedia(label: 'Image unavailable'),
-    );
-  }
-}
-
-class _SocialVideoTile extends ConsumerStatefulWidget {
-  const _SocialVideoTile({
-    required this.media,
-    this.onOpen,
-    this.autoPlay = false,
-    this.reel = false,
-  });
-  final SocialMedia media;
-  final VoidCallback? onOpen;
-  final bool autoPlay;
-  final bool reel;
-  @override
-  ConsumerState<_SocialVideoTile> createState() => _SocialVideoTileState();
-}
-
-class _SocialVideoTileState extends ConsumerState<_SocialVideoTile> {
-  VideoPlayerController? _controller;
-  Object? _error;
-  bool _muted = SocialVideoPool.instance.userMuted;
-  bool _wantPlaying = false;
-  ScrollPosition? _scrollPosition;
-  Timer? _bufferTimer;
-  Timer? _controlsTimer;
-  bool _showControls = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _wantPlaying = widget.autoPlay && widget.reel;
-    _load();
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final nextPosition = widget.reel
-        ? null
-        : Scrollable.maybeOf(context)?.position;
-    if (!identical(nextPosition, _scrollPosition)) {
-      _scrollPosition?.removeListener(_updateViewportPlayback);
-      _scrollPosition = nextPosition;
-      _scrollPosition?.addListener(_updateViewportPlayback);
-    }
-    if (widget.autoPlay && !widget.reel) {
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _updateViewportPlayback(),
-      );
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _SocialVideoTile oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.autoPlay == widget.autoPlay) return;
-    if (!widget.reel) {
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _updateViewportPlayback(),
-      );
-      return;
-    }
-    _wantPlaying = widget.autoPlay;
-    final controller = _controller;
-    if (controller == null || !controller.value.isInitialized) return;
-    if (widget.autoPlay) {
-      SocialVideoPool.instance.pauseAllExcept(widget.media.url);
-      controller.setVolume(_muted ? 0 : 1);
-      controller.play();
-      _scheduleControlsHide();
-    } else {
-      controller.pause();
-    }
-  }
-
-  void _updateViewportPlayback() {
-    if (!mounted || !widget.autoPlay || widget.reel) return;
-    final renderObject = context.findRenderObject();
-    if (renderObject is! RenderBox || !renderObject.attached) return;
-    final top = renderObject.localToGlobal(Offset.zero).dy;
-    final bottom = top + renderObject.size.height;
-    final viewport = MediaQuery.sizeOf(context).height;
-    final visible = bottom > viewport * .18 && top < viewport * .78;
-    if (visible == _wantPlaying) return;
-    _wantPlaying = visible;
-    final controller = _controller;
-    if (controller == null || !controller.value.isInitialized) return;
-    if (visible) {
-      SocialVideoPool.instance.pauseAllExcept(widget.media.url);
-      controller.setVolume(_muted ? 0 : 1);
-      controller.play();
-      _scheduleControlsHide();
-      SocialVideoPool.instance.preloadNextFor(
-        widget.media.url,
-        ref.read(mediaTicketManagerProvider),
-      );
-    } else {
-      controller.pause();
-    }
-    if (mounted) setState(() {});
-  }
-
-  Future<void> _load({bool recover = false}) async {
-    final media = MediaUrlPolicy.parse(widget.media.url);
-    if (media == null) {
-      if (mounted) setState(() => _error = 'unavailable');
-      return;
-    }
-    try {
-      final controller = recover
-          ? await SocialVideoPool.instance.recover(
-              media.original,
-              ref.read(mediaTicketManagerProvider),
-            )
-          : await SocialVideoPool.instance.acquire(
-              media.original,
-              ref.read(mediaTicketManagerProvider),
-            );
-      if (!mounted) return;
-      controller.addListener(_onPlayerUpdate);
-      setState(() {
-        _controller = controller;
-        _error = null;
-        _muted = SocialVideoPool.instance.userMuted;
-      });
-      if (_wantPlaying && !controller.value.isPlaying) {
-        SocialVideoPool.instance.pauseAllExcept(media.original.toString());
-        await controller.setVolume(_muted ? 0 : 1);
-        await controller.play();
-        _scheduleControlsHide();
-      }
-      // Once current video is ready, silently preload the next video in the feed.
-      SocialVideoPool.instance.preloadNextFor(
-        widget.media.url,
-        ref.read(mediaTicketManagerProvider),
-      );
-    } catch (e) {
-      if (mounted) setState(() => _error = e);
-    }
-  }
-
-  void _onPlayerUpdate() {
-    if (!mounted) return;
-    final c = _controller;
-    if (c == null) return;
-    if (c.value.hasError && _error == null) {
-      setState(() => _error = c.value.errorDescription ?? 'Playback error');
-    } else if (c.value.isBuffering && _wantPlaying) {
-      _bufferTimer ??= Timer(const Duration(seconds: 8), () {
-        _bufferTimer = null;
-        if (mounted && (_controller?.value.isBuffering ?? false)) {
-          _load(recover: true);
-        }
-      });
-    } else {
-      _bufferTimer?.cancel();
-      _bufferTimer = null;
-      setState(() {});
-    }
-  }
-
-  void _togglePlayback() {
-    final controller = _controller;
-    if (controller == null || !controller.value.isInitialized) return;
-    _controlsTimer?.cancel();
-    if (controller.value.isPlaying) {
-      _wantPlaying = false;
-      controller.pause();
-      setState(() => _showControls = true);
-      return;
-    }
-    _wantPlaying = true;
-    _showControls = true;
-    SocialVideoPool.instance.pauseAllExcept(widget.media.url);
-    controller.setVolume(_muted ? 0 : 1);
-    controller.play();
-    SocialVideoPool.instance.preloadNextFor(
-      widget.media.url,
-      ref.read(mediaTicketManagerProvider),
-    );
-    setState(() {});
-    _scheduleControlsHide();
-  }
-
-  String _formatVideoClock(Duration d) {
-    final total = d.inSeconds < 0 ? 0 : d.inSeconds;
-    final m = (total ~/ 60).toString().padLeft(2, '0');
-    final s = (total % 60).toString().padLeft(2, '0');
-    return '$m:$s';
-  }
-
-  void _scheduleControlsHide() {
-    _controlsTimer?.cancel();
-    _controlsTimer = Timer(const Duration(seconds: 2), () {
-      if (mounted && (_controller?.value.isPlaying ?? false)) {
-        setState(() => _showControls = false);
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _bufferTimer?.cancel();
-    _controlsTimer?.cancel();
-    _scrollPosition?.removeListener(_updateViewportPlayback);
-    final c = _controller;
-    if (c != null) {
-      c.removeListener(_onPlayerUpdate);
-      if (c.value.isPlaying) {
-        c.pause();
-      }
-    }
-    // Keep controller in SocialVideoPool so resume position & buffer survive scroll.
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // Auto-recover & resume from the exact saved position when internet returns.
-    ref.listen<int>(connectivityStateProvider.select((s) => s.recoveryTick), (
-      prev,
-      next,
-    ) {
-      if (prev != null && next != prev) {
-        final c = _controller;
-        if (_error != null ||
-            c == null ||
-            c.value.hasError ||
-            c.value.isBuffering) {
-          _load(recover: true);
-        }
-      }
-    });
-
-    final c = _controller;
-    if (_error != null) {
-      return _UnavailableMedia(
-        label: 'Video paused (slow or offline network)',
-        onRetry: () {
-          setState(() => _error = null);
-          _load(recover: true);
-        },
-      );
-    }
-    if (c == null || !c.value.isInitialized) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    final isBuffering = c.value.isBuffering;
-    final hasFirstFrame =
-        c.value.position > Duration.zero ||
-        (c.value.isPlaying && !c.value.isBuffering);
-    final showThumbnail =
-        !hasFirstFrame && (widget.media.thumbnailUrl ?? '').trim().isNotEmpty;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: _togglePlayback,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (showThumbnail) _ResilientImage(url: widget.media.thumbnailUrl!),
-          if (hasFirstFrame)
-            widget.reel
-                ? FittedBox(
-                    fit: BoxFit.contain,
-                    child: SizedBox(
-                      width: c.value.size.width > 0 ? c.value.size.width : 16,
-                      height: c.value.size.height > 0 ? c.value.size.height : 9,
-                      child: VideoPlayer(c),
-                    ),
-                  )
-                : Center(
-                    child: AspectRatio(
-                      aspectRatio: c.value.aspectRatio > 0
-                          ? c.value.aspectRatio
-                          : 16 / 9,
-                      child: VideoPlayer(c),
-                    ),
-                  ),
-          if (isBuffering)
-            Container(
-              color: Colors.black.withValues(alpha: showThumbnail ? 0.12 : 0.3),
-              alignment: Alignment.center,
-              child: const SizedBox.square(
-                dimension: 34,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2.5,
-                  color: Colors.white,
-                ),
-              ),
-            )
-          else if (!c.value.isPlaying || _showControls)
-            Center(
-              child: AnimatedOpacity(
-                opacity: _showControls || !c.value.isPlaying ? 1 : 0,
-                duration: const Duration(milliseconds: 180),
-                child: IgnorePointer(
-                  ignoring: c.value.isPlaying && !_showControls,
-                  child: Container(
-                    width: widget.reel ? 64 : 54,
-                    height: widget.reel ? 64 : 54,
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.52),
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.75),
-                      ),
-                      boxShadow: const [
-                        BoxShadow(color: Colors.black26, blurRadius: 16),
-                      ],
-                    ),
-                    child: Icon(
-                      c.value.isPlaying
-                          ? Icons.pause_rounded
-                          : Icons.play_arrow_rounded,
-                      color: Colors.white,
-                      size: widget.reel ? 38 : 32,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          Positioned(
-            left: 10,
-            top: 10,
-            child: IgnorePointer(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.55),
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: Colors.white24),
-                ),
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.play_circle_outline_rounded,
-                      color: Colors.white,
-                      size: 14,
-                    ),
-                    SizedBox(width: 5),
-                    Text(
-                      'VIDEO',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.7,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          if (widget.onOpen != null)
-            Positioned(
-              top: 8,
-              right: 8,
-              child: IconButton.filledTonal(
-                tooltip: 'Open post details',
-                style: IconButton.styleFrom(
-                  backgroundColor: Colors.black.withValues(alpha: 0.48),
-                  foregroundColor: Colors.white,
-                ),
-                onPressed: widget.onOpen,
-                icon: const Icon(Icons.open_in_full_rounded, size: 19),
-              ),
-            ),
-          if (c.value.duration > Duration.zero)
-            Positioned(
-              left: 10,
-              bottom: 14,
-              child: IgnorePointer(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.55),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    '${_formatVideoClock(c.value.position)} / ${_formatVideoClock(c.value.duration)}',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          Positioned(
-            right: 8,
-            bottom: 14,
-            child: Semantics(
-              button: true,
-              label: _muted ? 'Unmute video' : 'Mute video',
-              child: InkWell(
-                onTap: () {
-                  _muted = !_muted;
-                  SocialVideoPool.instance.setUserMuted(_muted);
-                  c.setVolume(_muted ? 0 : 1);
-                  setState(() {});
-                },
-                child: CircleAvatar(
-                  radius: 16,
-                  backgroundColor: Colors.black54,
-                  child: Icon(
-                    _muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-                    size: 16,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: Container(
-              height: 5,
-              color: Colors.black.withValues(alpha: 0.35),
-              alignment: Alignment.center,
-              child: VideoProgressIndicator(
-                c,
-                allowScrubbing: true,
-                padding: EdgeInsets.zero,
-                colors: VideoProgressColors(
-                  playedColor: Theme.of(context).colorScheme.primary,
-                  bufferedColor: Colors.white.withValues(alpha: 0.6),
-                  backgroundColor: Colors.white.withValues(alpha: 0.22),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
@@ -2092,9 +2888,8 @@ class _SocialAuthorAvatar extends StatelessWidget {
 }
 
 class _UnavailableMedia extends StatelessWidget {
-  const _UnavailableMedia({required this.label, this.onRetry});
+  const _UnavailableMedia({required this.label});
   final String label;
-  final VoidCallback? onRetry;
   @override
   Widget build(BuildContext context) => ColoredBox(
     color: Theme.of(context).colorScheme.surfaceContainerHighest,
@@ -2105,12 +2900,6 @@ class _UnavailableMedia extends StatelessWidget {
           const Icon(Icons.broken_image_outlined),
           const SizedBox(height: 6),
           Text(label),
-          if (onRetry != null)
-            TextButton.icon(
-              onPressed: onRetry,
-              icon: const Icon(Icons.refresh, size: 18),
-              label: const Text('Retry'),
-            ),
         ],
       ),
     ),
@@ -2126,20 +2915,84 @@ class SocialCreatePostScreen extends ConsumerStatefulWidget {
 
 class _SocialCreatePostScreenState
     extends ConsumerState<SocialCreatePostScreen> {
+  static const _kDraftBodyKey = 'ispilo_social_post_draft_body_v1';
+  static const _kDraftPolicyKey = 'ispilo_social_post_draft_policy_v1';
   final _body = TextEditingController();
   final List<XFile> _files = [];
   final Map<String, int> _videoDurationsMs = {};
   final Map<String, String> _uploadedMedia = {};
   static const _maxVideoDuration = Duration(minutes: 3);
   bool _busy = false;
+  bool _restoredDraft = false;
   MediaTransferProgress? _uploadProgress;
   int _uploadIndex = 0;
   int? _failedFileIndex;
   Timer? _retryTimer;
+  Timer? _draftSaveDebounce;
   String _replyPolicy = 'everyone';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSavedDraft();
+    _body.addListener(_scheduleDraftSave);
+  }
+
+  Future<void> _loadSavedDraft() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedBody = prefs.getString(_kDraftBodyKey) ?? '';
+      final savedPolicy = prefs.getString(_kDraftPolicyKey) ?? '';
+      if (!mounted) return;
+      if (savedBody.trim().isNotEmpty && _body.text.isEmpty) {
+        _body.text = savedBody;
+        _body.selection = TextSelection.collapsed(offset: savedBody.length);
+        setState(() {
+          _restoredDraft = true;
+          if (const {
+            'everyone',
+            'following',
+            'mentioned',
+          }.contains(savedPolicy)) {
+            _replyPolicy = savedPolicy;
+          }
+        });
+      }
+    } catch (_) {}
+  }
+
+  void _scheduleDraftSave() {
+    _draftSaveDebounce?.cancel();
+    _draftSaveDebounce = Timer(const Duration(milliseconds: 450), () async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final trimmed = _body.text.trim();
+        if (trimmed.isEmpty) {
+          await prefs.remove(_kDraftBodyKey);
+        } else {
+          await prefs.setString(_kDraftBodyKey, _body.text);
+          await prefs.setString(_kDraftPolicyKey, _replyPolicy);
+        }
+      } catch (_) {}
+    });
+  }
+
+  Future<void> _clearSavedDraft({bool clearField = false}) async {
+    _draftSaveDebounce?.cancel();
+    if (clearField) _body.clear();
+    if (mounted) setState(() => _restoredDraft = false);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_kDraftBodyKey);
+      await prefs.remove(_kDraftPolicyKey);
+    } catch (_) {}
+  }
+
   @override
   void dispose() {
+    _draftSaveDebounce?.cancel();
     _retryTimer?.cancel();
+    _body.removeListener(_scheduleDraftSave);
     _body.dispose();
     super.dispose();
   }
@@ -2296,6 +3149,7 @@ class _SocialCreatePostScreenState
             replyPolicy: _replyPolicy,
             media: media,
           );
+      await _clearSavedDraft();
       if (mounted) Navigator.pop(context, true);
     } on MediaUploadFailure catch (e) {
       if (mounted) {
@@ -2330,6 +3184,40 @@ class _SocialCreatePostScreenState
     body: ListView(
       padding: const EdgeInsets.all(AppSpacing.md),
       children: [
+        if (_restoredDraft)
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+            child: Material(
+              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(12),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.restore_rounded,
+                      size: 18,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Restored your unsent draft',
+                        style: TextStyle(fontSize: 13),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => _clearSavedDraft(clearField: true),
+                      child: const Text('Discard'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         if (_busy && _uploadProgress != null) ...[
           Padding(
             padding: const EdgeInsets.only(bottom: AppSpacing.sm),

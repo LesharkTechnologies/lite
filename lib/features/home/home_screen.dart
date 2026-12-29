@@ -11,6 +11,7 @@ import '../../features/discovery/data/isp_card.dart';
 import '../../features/discovery/data/job_card.dart';
 import '../../features/discovery/data/technician_card.dart';
 import '../auth/providers.dart';
+import '../chat/providers.dart';
 import '../profile/profile_screen.dart';
 import '../profile/providers.dart';
 import '../media/widgets/secure_media_image.dart';
@@ -293,6 +294,9 @@ class _HomeHeader extends ConsumerWidget {
     final unreadCount = session.asData?.value == true
         ? ref.watch(unreadNotificationCountProvider).asData?.value
         : null;
+    final unreadChats = session.asData?.value == true
+        ? ref.watch(unreadChatCountProvider)
+        : 0;
     final profile = session.asData?.value == true
         ? ref.watch(currentProfileProvider).asData?.value
         : null;
@@ -325,6 +329,16 @@ class _HomeHeader extends ConsumerWidget {
                 onPressed: () => context.push('/technician'),
                 icon: const Icon(Icons.handyman_outlined),
               ),
+            IconButton(
+              tooltip: 'Chats',
+              onPressed: () => context.push('/chats'),
+              icon: unreadChats > 0
+                  ? Badge(
+                      label: Text(unreadChats > 9 ? '9+' : '$unreadChats'),
+                      child: const Icon(Icons.chat_bubble_outline_rounded),
+                    )
+                  : const Icon(Icons.chat_bubble_outline_rounded),
+            ),
             IconButton(
               tooltip: 'Notifications',
               onPressed: () => context.push('/notifications'),

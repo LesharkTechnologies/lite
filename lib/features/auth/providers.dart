@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/app_providers.dart';
+import '../../app/guest_browse_policy.dart';
 import 'data/auth_repository.dart';
 
 final authRepositoryProvider = Provider<AuthRepository>((ref) {
@@ -57,6 +58,17 @@ class AuthContinuationController extends Notifier<String?> {
   void viewRequestsAfterSignIn() {
     state = '/?tab=requests';
   }
+
+  /// Preserves the exact local screen the user was trying to open before the
+  /// router sent them to sign in.
+  void rememberAfterSignIn(String? next) {
+    final safe = safePostAuthDestination(next);
+    if (safe != null) state = safe;
+  }
+
+  String? peek() => state;
+
+  void clear() => state = null;
 
   String take() {
     final destination = state ?? '/';
@@ -124,10 +136,7 @@ final forgotPasswordDraftProvider =
 /// typed their phone/username and password on the wrong auth screen doesn't
 /// have to retype them. Never persisted to disk and cleared on sign-in.
 class AuthCredentialsHandoff {
-  const AuthCredentialsHandoff({
-    this.identifier = '',
-    this.password = '',
-  });
+  const AuthCredentialsHandoff({this.identifier = '', this.password = ''});
 
   final String identifier;
   final String password;

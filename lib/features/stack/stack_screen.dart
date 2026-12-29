@@ -673,8 +673,11 @@ class _StackQuestionDetailScreenState
   Widget build(BuildContext context) {
     final questionID = widget.questionID;
     final result = ref.watch(stackQuestionProvider(questionID));
-    final role = ref.watch(sessionRoleProvider).asData?.value;
-    final userID = ref.watch(currentProfileProvider).asData?.value.userId;
+    final signedIn = ref.watch(hasSessionProvider).asData?.value ?? false;
+    final role = signedIn ? ref.watch(sessionRoleProvider).asData?.value : null;
+    final userID = signedIn
+        ? ref.watch(currentProfileProvider).asData?.value.userId
+        : null;
     final canWrite = stackCanWrite(role);
     return Scaffold(
       appBar: AppBar(
@@ -719,364 +722,404 @@ class _StackQuestionDetailScreenState
                     32,
                   ),
                   children: [
-                if (userID == item['author_id'] || role == 'admin')
-                  Wrap(
-                    children: [
-                      TextButton.icon(
-                        onPressed: () => context.push(
-                          '/stack/questions/$questionID/edit',
-                          extra: item,
-                        ),
-                        icon: const Icon(Icons.edit_outlined),
-                        label: const Text('Edit'),
-                      ),
-                      TextButton.icon(
-                        onPressed: () => context.push(
-                          '/stack/questions/$questionID/history',
-                          extra: {
-                            'can_restore': true,
-                            'current_revision': item['revision'],
-                          },
-                        ),
-                        icon: const Icon(Icons.history),
-                        label: const Text('History'),
-                      ),
-                      TextButton.icon(
-                        onPressed: () => _run(
-                          context,
-                          ref,
-                          () => ref
-                              .read(stackRepositoryProvider)
-                              .lockComments(
-                                questionID,
-                                item['comments_locked'] != true,
-                              ),
-                        ),
-                        icon: Icon(
-                          item['comments_locked'] == true
-                              ? Icons.lock_open
-                              : Icons.lock_outline,
-                        ),
-                        label: Text(
-                          item['comments_locked'] == true
-                              ? 'Unlock comments'
-                              : 'Lock comments',
-                        ),
-                      ),
-                      TextButton.icon(
-                        onPressed: () async {
-                          if (await _pickStackImage(
+                    if (userID == item['author_id'] || role == 'admin')
+                      Wrap(
+                        children: [
+                          TextButton.icon(
+                            onPressed: () => context.push(
+                              '/stack/questions/$questionID/edit',
+                              extra: item,
+                            ),
+                            icon: const Icon(Icons.edit_outlined),
+                            label: const Text('Edit'),
+                          ),
+                          TextButton.icon(
+                            onPressed: () => context.push(
+                              '/stack/questions/$questionID/history',
+                              extra: {
+                                'can_restore': true,
+                                'current_revision': item['revision'],
+                              },
+                            ),
+                            icon: const Icon(Icons.history),
+                            label: const Text('History'),
+                          ),
+                          TextButton.icon(
+                            onPressed: () => _run(
+                              context,
+                              ref,
+                              () => ref
+                                  .read(stackRepositoryProvider)
+                                  .lockComments(
+                                    questionID,
+                                    item['comments_locked'] != true,
+                                  ),
+                            ),
+                            icon: Icon(
+                              item['comments_locked'] == true
+                                  ? Icons.lock_open
+                                  : Icons.lock_outline,
+                            ),
+                            label: Text(
+                              item['comments_locked'] == true
+                                  ? 'Unlock comments'
+                                  : 'Lock comments',
+                            ),
+                          ),
+                          TextButton.icon(
+                            onPressed: () async {
+                              if (await _pickStackImage(
+                                    context,
+                                    ref,
+                                    'question',
+                                    questionID,
+                                  ) &&
+                                  context.mounted) {
+                                ref.invalidate(
+                                  stackQuestionProvider(questionID),
+                                );
+                              }
+                            },
+                            icon: const Icon(Icons.attach_file),
+                            label: const Text('Attach image'),
+                          ),
+                          TextButton.icon(
+                            onPressed: () async {
+                              if (await _confirmDelete(context) != true) return;
+                              if (!context.mounted) return;
+                              final deleted = await _run(
                                 context,
                                 ref,
-                                'question',
-                                questionID,
-                              ) &&
-                              context.mounted) {
-                            ref.invalidate(stackQuestionProvider(questionID));
-                          }
-                        },
-                        icon: const Icon(Icons.attach_file),
-                        label: const Text('Attach image'),
-                      ),
-                      TextButton.icon(
-                        onPressed: () async {
-                          if (await _confirmDelete(context) != true) return;
-                          if (!context.mounted) return;
-                          final deleted = await _run(
-                            context,
-                            ref,
-                            () => ref
-                                .read(stackRepositoryProvider)
-                                .remove(questionID),
-                          );
-                          if (deleted && context.mounted) context.pop();
-                        },
-                        icon: const Icon(Icons.delete_outline),
-                        label: const Text('Delete'),
-                      ),
-                    ],
-                  ),
-                if (userID != null && userID != item['author_id'])
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: () =>
-                          _reportContent(context, ref, 'question', questionID),
-                      icon: const Icon(Icons.flag_outlined),
-                      label: const Text('Report'),
-                    ),
-                  ),
-                Text(
-                  '${item['title'] ?? ''}',
-                  style: Theme.of(context).textTheme.headlineSmall
-                      ?.copyWith(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                _VoteSummary(
-                  likes: item['likes'],
-                  dislikes: item['dislikes'],
-                  viewerVote: item['viewer_vote'] as int? ?? 0,
-                  enabled: canWrite && userID != item['author_id'],
-                  onVote: (v) => _run(
-                    context,
-                    ref,
-                    () => ref.read(stackRepositoryProvider).vote(questionID, v),
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.md),
-                Text('${item['body'] ?? ''}'),
-                if ((item['attachments'] as List? ?? const []).isNotEmpty)
-                  _AttachmentStrip(
-                    attachments: (item['attachments'] as List)
-                        .whereType<Map>()
-                        .map((v) => Map<String, dynamic>.from(v))
-                        .toList(),
-                  ),
-                if ((item['tags'] as List? ?? const []).isNotEmpty)
-                  Wrap(
-                    spacing: 4,
-                    children: [
-                      for (final raw in item['tags'] as List)
-                        if (raw is Map)
-                          ActionChip(
-                            visualDensity: VisualDensity.compact,
-                            label: Text('${raw['name'] ?? raw['slug'] ?? ''}'),
-                            onPressed: () => context.go(
-                              '/stack?tag=${Uri.encodeComponent('${raw['slug'] ?? ''}')}',
-                            ),
+                                () => ref
+                                    .read(stackRepositoryProvider)
+                                    .remove(questionID),
+                              );
+                              if (deleted && context.mounted) context.pop();
+                            },
+                            icon: const Icon(Icons.delete_outline),
+                            label: const Text('Delete'),
                           ),
-                    ],
-                  ),
-                if (item['author_id'] != null)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(12),
-                      onTap: () =>
-                          context.push('/stack/profile/${item['author_id']}'),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 4,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _StackAvatar(
-                              avatarUrl:
-                                  '${item['author_avatar'] ?? item['avatar_url'] ?? item['profile_picture'] ?? ''}',
-                              label: _stackDisplayAuthor(
-                                item,
-                                fallback: 'Contributor',
-                              ),
-                              radius: 13,
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              '${_stackDisplayAuthor(item, fallback: 'Contributor')}'
-                              '${item['author_role'] != null ? ' · ${item['author_role']}' : ''}',
-                              style: Theme.of(context).textTheme.labelLarge
-                                  ?.copyWith(color: Theme.of(context).colorScheme.primary),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                if ((item['rating_count'] as int? ?? 0) > 0 ||
-                    ((item['help_yes'] as int? ?? 0) +
-                            (item['help_no'] as int? ?? 0)) >
-                        0)
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      if ((item['rating_count'] as int? ?? 0) > 0)
-                        Chip(
-                          avatar: const Icon(Icons.star_outline, size: 18),
-                          label: Text(
-                            '${(item['rating_average'] as num?)?.toStringAsFixed(1) ?? '–'} · ${item['rating_count']} ratings',
-                          ),
-                        ),
-                      if ((item['help_yes'] as int? ?? 0) +
-                              (item['help_no'] as int? ?? 0) >
-                          0)
-                        Chip(
-                          avatar: const Icon(Icons.thumb_up_outlined, size: 18),
-                          label: Text(
-                            '${(item['helpful_percentage'] as num?)?.toStringAsFixed(0) ?? '–'}% found this helpful',
-                          ),
-                        ),
-                    ],
-                  ),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    ActionChip(
-                      avatar: Icon(
-                        item['bookmarked'] == true
-                            ? Icons.bookmark
-                            : Icons.bookmark_border,
-                      ),
-                      label: Text(
-                        item['bookmarked'] == true ? 'Saved' : 'Save',
-                      ),
-                      onPressed: () => _run(
-                        context,
-                        ref,
-                        () => ref
-                            .read(stackRepositoryProvider)
-                            .subscription(
-                              questionID,
-                              bookmark: true,
-                              active: item['bookmarked'] != true,
-                            ),
-                      ),
-                    ),
-                    ActionChip(
-                      avatar: Icon(
-                        item['following'] == true
-                            ? Icons.notifications_active
-                            : Icons.notifications_none,
-                      ),
-                      label: Text(
-                        item['following'] == true ? 'Following' : 'Follow',
-                      ),
-                      onPressed: () => _run(
-                        context,
-                        ref,
-                        () => ref
-                            .read(stackRepositoryProvider)
-                            .subscription(
-                              questionID,
-                              bookmark: false,
-                              active: item['following'] != true,
-                            ),
-                      ),
-                    ),
-                  ],
-                ),
-                _Comments(
-                  comments: item['comments'],
-                  userID: userID,
-                  admin: role == 'admin',
-                  onDeleteComment: canWrite
-                      ? (id) async {
-                          await _run(
-                            context,
-                            ref,
-                            () => ref
-                                .read(stackRepositoryProvider)
-                                .deleteComment(id),
-                          );
-                        }
-                      : null,
-                  onReportComment: userID == null
-                      ? null
-                      : (id) => _reportContent(context, ref, 'comment', id),
-                  onReply: canWrite && item['comments_locked'] != true
-                      ? () => _writeText(
-                          context,
-                          'Comment on question',
-                          2000,
-                          (text) => _run(
-                            context,
-                            ref,
-                            () => ref
-                                .read(stackRepositoryProvider)
-                                .comment(questionID, text),
-                          ),
-                        )
-                      : null,
-                ),
-                if (canWrite && userID != item['author_id'])
-                  Wrap(
-                    children: [
-                      TextButton(
-                        onPressed: () => _run(
-                          context,
-                          ref,
-                          () => ref
-                              .read(stackRepositoryProvider)
-                              .helpful(questionID, true),
-                        ),
-                        child: const Text('Helpful'),
-                      ),
-                      TextButton(
-                        onPressed: () => _run(
-                          context,
-                          ref,
-                          () => ref
-                              .read(stackRepositoryProvider)
-                              .helpful(questionID, false),
-                        ),
-                        child: const Text('Not helpful'),
-                      ),
-                      PopupMenuButton<int>(
-                        tooltip: 'Rate discussion',
-                        onSelected: (stars) => _run(
-                          context,
-                          ref,
-                          () => ref
-                              .read(stackRepositoryProvider)
-                              .rate(questionID, stars),
-                        ),
-                        itemBuilder: (_) => [
-                          for (var i = 1; i <= 5; i++)
-                            PopupMenuItem(value: i, child: Text('$i stars')),
                         ],
                       ),
-                    ],
-                  ),
-                const Divider(height: 40),
-                Text(
-                  '${item['answer_count'] ?? 0} answers',
-                  style: Theme.of(context).textTheme.titleLarge
-                      ?.copyWith(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                for (final raw in (item['answers'] as List? ?? const []))
-                  if (raw is Map)
-                    KeyedSubtree(
-                      key: widget.answerID == '${raw['id']}'
-                          ? _answerKey
-                          : ValueKey('${raw['id']}'),
-                      child: _AnswerCard(
-                        answer: Map<String, dynamic>.from(raw),
-                        questionID: questionID,
-                        canWrite: canWrite,
-                        userID: userID,
-                        owner: userID == item['author_id'],
-                        admin: role == 'admin',
-                        locked: item['comments_locked'] == true,
-                        onAction: (operation) => _run(context, ref, operation),
-                        repository: ref.read(stackRepositoryProvider),
-                        onReport: (type, id) =>
-                            _reportContent(context, ref, type, id),
-                        onAttachImage: () async {
-                          if (await _pickStackImage(
-                                context,
-                                ref,
-                                'answer',
-                                '${raw['id']}',
-                              ) &&
-                              context.mounted) {
-                            ref.invalidate(stackQuestionProvider(questionID));
-                          }
-                        },
+                    if (userID != null && userID != item['author_id'])
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: () => _reportContent(
+                            context,
+                            ref,
+                            'question',
+                            questionID,
+                          ),
+                          icon: const Icon(Icons.flag_outlined),
+                          label: const Text('Report'),
+                        ),
+                      ),
+                    Text(
+                      '${item['title'] ?? ''}',
+                      style: Theme.of(context).textTheme.headlineSmall
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    _VoteSummary(
+                      likes: item['likes'],
+                      dislikes: item['dislikes'],
+                      viewerVote: item['viewer_vote'] as int? ?? 0,
+                      enabled: canWrite && userID != item['author_id'],
+                      onVote: (v) => _run(
+                        context,
+                        ref,
+                        () => ref
+                            .read(stackRepositoryProvider)
+                            .vote(questionID, v),
                       ),
                     ),
-                if (canWrite)
-                  FilledButton.icon(
-                    onPressed: () =>
-                        context.push('/stack/questions/$questionID/answer'),
-                    icon: const Icon(Icons.edit_note),
-                    label: const Text('Write an answer'),
-                  ),
-              ],
+                    if (!signedIn)
+                      Padding(
+                        padding: const EdgeInsets.only(top: AppSpacing.sm),
+                        child: Text(
+                          'Read-only discussion · Sign in to vote, save, follow, or reply.',
+                          style: Theme.of(context).textTheme.labelMedium
+                              ?.copyWith(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                              ),
+                        ),
+                      ),
+                    const SizedBox(height: AppSpacing.md),
+                    Text('${item['body'] ?? ''}'),
+                    if ((item['attachments'] as List? ?? const []).isNotEmpty)
+                      _AttachmentStrip(
+                        attachments: (item['attachments'] as List)
+                            .whereType<Map>()
+                            .map((v) => Map<String, dynamic>.from(v))
+                            .toList(),
+                      ),
+                    if ((item['tags'] as List? ?? const []).isNotEmpty)
+                      Wrap(
+                        spacing: 4,
+                        children: [
+                          for (final raw in item['tags'] as List)
+                            if (raw is Map)
+                              ActionChip(
+                                visualDensity: VisualDensity.compact,
+                                label: Text(
+                                  '${raw['name'] ?? raw['slug'] ?? ''}',
+                                ),
+                                onPressed: () => context.go(
+                                  '/stack?tag=${Uri.encodeComponent('${raw['slug'] ?? ''}')}',
+                                ),
+                              ),
+                        ],
+                      ),
+                    if (item['author_id'] != null)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () => context.push(
+                            '/stack/profile/${item['author_id']}',
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 4,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _StackAvatar(
+                                  avatarUrl:
+                                      '${item['author_avatar'] ?? item['avatar_url'] ?? item['profile_picture'] ?? ''}',
+                                  label: _stackDisplayAuthor(
+                                    item,
+                                    fallback: 'Contributor',
+                                  ),
+                                  radius: 13,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  '${_stackDisplayAuthor(item, fallback: 'Contributor')}'
+                                  '${item['author_role'] != null ? ' · ${item['author_role']}' : ''}',
+                                  style: Theme.of(context).textTheme.labelLarge
+                                      ?.copyWith(
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .primary,
+                                      ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    if ((item['rating_count'] as int? ?? 0) > 0 ||
+                        ((item['help_yes'] as int? ?? 0) +
+                                (item['help_no'] as int? ?? 0)) >
+                            0)
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          if ((item['rating_count'] as int? ?? 0) > 0)
+                            Chip(
+                              avatar: const Icon(Icons.star_outline, size: 18),
+                              label: Text(
+                                '${(item['rating_average'] as num?)?.toStringAsFixed(1) ?? '–'} · ${item['rating_count']} ratings',
+                              ),
+                            ),
+                          if ((item['help_yes'] as int? ?? 0) +
+                                  (item['help_no'] as int? ?? 0) >
+                              0)
+                            Chip(
+                              avatar: const Icon(
+                                Icons.thumb_up_outlined,
+                                size: 18,
+                              ),
+                              label: Text(
+                                '${(item['helpful_percentage'] as num?)?.toStringAsFixed(0) ?? '–'}% found this helpful',
+                              ),
+                            ),
+                        ],
+                      ),
+                    if (signedIn)
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          ActionChip(
+                            avatar: Icon(
+                              item['bookmarked'] == true
+                                  ? Icons.bookmark
+                                  : Icons.bookmark_border,
+                            ),
+                            label: Text(
+                              item['bookmarked'] == true ? 'Saved' : 'Save',
+                            ),
+                            onPressed: () => _run(
+                              context,
+                              ref,
+                              () => ref
+                                  .read(stackRepositoryProvider)
+                                  .subscription(
+                                    questionID,
+                                    bookmark: true,
+                                    active: item['bookmarked'] != true,
+                                  ),
+                            ),
+                          ),
+                          ActionChip(
+                            avatar: Icon(
+                              item['following'] == true
+                                  ? Icons.notifications_active
+                                  : Icons.notifications_none,
+                            ),
+                            label: Text(
+                              item['following'] == true
+                                  ? 'Following'
+                                  : 'Follow',
+                            ),
+                            onPressed: () => _run(
+                              context,
+                              ref,
+                              () => ref
+                                  .read(stackRepositoryProvider)
+                                  .subscription(
+                                    questionID,
+                                    bookmark: false,
+                                    active: item['following'] != true,
+                                  ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    _Comments(
+                      comments: item['comments'],
+                      userID: userID,
+                      admin: role == 'admin',
+                      onDeleteComment: canWrite
+                          ? (id) async {
+                              await _run(
+                                context,
+                                ref,
+                                () => ref
+                                    .read(stackRepositoryProvider)
+                                    .deleteComment(id),
+                              );
+                            }
+                          : null,
+                      onReportComment: userID == null
+                          ? null
+                          : (id) => _reportContent(context, ref, 'comment', id),
+                      onReply: canWrite && item['comments_locked'] != true
+                          ? () => _writeText(
+                              context,
+                              'Comment on question',
+                              2000,
+                              (text) => _run(
+                                context,
+                                ref,
+                                () => ref
+                                    .read(stackRepositoryProvider)
+                                    .comment(questionID, text),
+                              ),
+                            )
+                          : null,
+                    ),
+                    if (canWrite && userID != item['author_id'])
+                      Wrap(
+                        children: [
+                          TextButton(
+                            onPressed: () => _run(
+                              context,
+                              ref,
+                              () => ref
+                                  .read(stackRepositoryProvider)
+                                  .helpful(questionID, true),
+                            ),
+                            child: const Text('Helpful'),
+                          ),
+                          TextButton(
+                            onPressed: () => _run(
+                              context,
+                              ref,
+                              () => ref
+                                  .read(stackRepositoryProvider)
+                                  .helpful(questionID, false),
+                            ),
+                            child: const Text('Not helpful'),
+                          ),
+                          PopupMenuButton<int>(
+                            tooltip: 'Rate discussion',
+                            onSelected: (stars) => _run(
+                              context,
+                              ref,
+                              () => ref
+                                  .read(stackRepositoryProvider)
+                                  .rate(questionID, stars),
+                            ),
+                            itemBuilder: (_) => [
+                              for (var i = 1; i <= 5; i++)
+                                PopupMenuItem(
+                                  value: i,
+                                  child: Text('$i stars'),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    const Divider(height: 40),
+                    Text(
+                      '${item['answer_count'] ?? 0} answers',
+                      style: Theme.of(context).textTheme.titleLarge
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    for (final raw in (item['answers'] as List? ?? const []))
+                      if (raw is Map)
+                        KeyedSubtree(
+                          key: widget.answerID == '${raw['id']}'
+                              ? _answerKey
+                              : ValueKey('${raw['id']}'),
+                          child: _AnswerCard(
+                            answer: Map<String, dynamic>.from(raw),
+                            questionID: questionID,
+                            canWrite: canWrite,
+                            userID: userID,
+                            owner: userID == item['author_id'],
+                            admin: role == 'admin',
+                            locked: item['comments_locked'] == true,
+                            onAction: (operation) =>
+                                _run(context, ref, operation),
+                            repository: ref.read(stackRepositoryProvider),
+                            onReport: (type, id) =>
+                                _reportContent(context, ref, type, id),
+                            onAttachImage: () async {
+                              if (await _pickStackImage(
+                                    context,
+                                    ref,
+                                    'answer',
+                                    '${raw['id']}',
+                                  ) &&
+                                  context.mounted) {
+                                ref.invalidate(
+                                  stackQuestionProvider(questionID),
+                                );
+                              }
+                            },
+                          ),
+                        ),
+                    if (canWrite)
+                      FilledButton.icon(
+                        onPressed: () =>
+                            context.push('/stack/questions/$questionID/answer'),
+                        icon: const Icon(Icons.edit_note),
+                        label: const Text('Write an answer'),
+                      ),
+                  ],
+                ),
+              ),
             ),
-          ),
-        ),
-      );
+          );
         },
       ),
     );
@@ -1183,7 +1226,9 @@ class _AnswerCard extends StatelessWidget {
                     subtitle: snippet.isNotEmpty
                         ? snippet
                         : 'Read this networking answer on ISPilo Stack Kenya.',
-                    badge: answer['accepted'] == true ? 'Accepted' : 'Stack Q&A',
+                    badge: answer['accepted'] == true
+                        ? 'Accepted'
+                        : 'Stack Q&A',
                     url:
                         'https://ispilo.co.ke/stack/questions/${Uri.encodeComponent(questionID)}',
                   );
@@ -1367,6 +1412,12 @@ class _Comments extends StatelessWidget {
                 child: ListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
+                  leading: _StackAvatar(
+                    avatarUrl:
+                        '${raw['author_avatar'] ?? raw['avatar_url'] ?? ''}',
+                    label: _stackDisplayAuthor(raw),
+                    radius: 14,
+                  ),
                   title: Text('${raw['body'] ?? ''}'),
                   subtitle: Text(_stackDisplayAuthor(raw)),
                   trailing: _commentMenu(raw),
@@ -1495,8 +1546,9 @@ class _IspiloStackScreenState extends ConsumerState<IspiloStackScreen> {
     final key = (query: _query, filter: _filter, tag: _tag);
     final questions = ref.watch(stackListingProvider(key));
     final categories = ref.watch(stackCategoriesProvider);
+    final signedIn = ref.watch(hasSessionProvider).asData?.value ?? false;
     final canWrite = stackCanWrite(
-      ref.watch(sessionRoleProvider).asData?.value,
+      signedIn ? ref.watch(sessionRoleProvider).asData?.value : null,
     );
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
@@ -1523,237 +1575,262 @@ class _IspiloStackScreenState extends ConsumerState<IspiloStackScreen> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 840),
           child: RefreshIndicator(
-        onRefresh: () async {
-          setState(() {
-            _resetListing();
-            _reshuffle();
-          });
-          ref.invalidate(stackListingProvider(key));
-        },
-        child: ListView(
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.screen,
-            AppSpacing.md,
-            AppSpacing.screen,
-            32,
-          ),
-          children: [
-            Container(
-              padding: const EdgeInsets.all(AppSpacing.md),
-              decoration: SoftSurface.cardDecoration(
-                context,
-                radius: 20,
-                color: Theme.of(context).brightness == Brightness.dark
-                    ? scheme.primaryContainer.withValues(alpha: 0.28)
-                    : scheme.primaryContainer.withValues(alpha: 0.55),
+            onRefresh: () async {
+              setState(() {
+                _resetListing();
+                _reshuffle();
+              });
+              ref.invalidate(stackListingProvider(key));
+            },
+            child: ListView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.screen,
+                AppSpacing.md,
+                AppSpacing.screen,
+                32,
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Solve it together.',
-                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.w800,
-                      color: scheme.onSurface,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Practical networking knowledge shared by ISPs and technicians.',
-                    style: TextStyle(color: scheme.onSurfaceVariant),
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                  TextField(
-                    onChanged: (v) {
-                      _debounce?.cancel();
-                      _input = v;
-                      _debounce = Timer(const Duration(milliseconds: 400), () {
-                        if (mounted)
-                          setState(() {
-                            _query = _input.trim();
-                            _resetListing();
-                          });
-                      });
-                    },
-                    decoration: InputDecoration(
-                      prefixIcon: const Icon(Icons.search),
-                      hintText: 'Search PPPoE, fiber, MikroTik…',
-                      filled: true,
-                      fillColor: scheme.surface,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-              spacing: 8,
               children: [
-                for (final filter in const [
-                  'Discover',
-                  'Newest',
-                  'Unanswered',
-                  'Solved',
-                  'Saved',
-                ])
-                  ChoiceChip(
-                    label: Text(filter),
-                    selected: _filter == filter,
-                    onSelected: (_) => setState(() {
-                      _filter = filter;
-                      _resetListing();
-                    }),
+                Container(
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  decoration: SoftSurface.cardDecoration(
+                    context,
+                    radius: 20,
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? scheme.primaryContainer.withValues(alpha: 0.28)
+                        : scheme.primaryContainer.withValues(alpha: 0.55),
                   ),
-              ],
-              ),
-            ),
-            if (_tag.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: AppSpacing.sm),
-                child: InputChip(
-                  label: Text('Tag: $_tag'),
-                  onDeleted: () {
-                    context.go('/stack');
-                    setState(() {
-                      _tag = '';
-                      _resetListing();
-                    });
-                  },
-                ),
-              ),
-            if (_filter == 'Discover' && _query.isEmpty && _tag.isEmpty)
-              TextButton.icon(
-                onPressed: () {
-                  setState(() {
-                    _resetListing();
-                    _reshuffle();
-                  });
-                  ref.invalidate(stackListingProvider(key));
-                },
-                icon: const Icon(Icons.shuffle),
-                label: const Text('Show more questions'),
-              ),
-            const SizedBox(height: AppSpacing.sm),
-            Text('Categories', style: Theme.of(context).textTheme.titleMedium),
-            categories.when(
-              loading: () => const LinearProgressIndicator(),
-              error: (_, _) => TextButton(
-                onPressed: () => ref.invalidate(stackCategoriesProvider),
-                child: const Text('Retry categories'),
-              ),
-              data: (items) => SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                spacing: 8,
-                children: [
-                  for (final c in items)
-                    ActionChip(
-                      label: Text('${c['name']}'),
-                      onPressed: () =>
-                          context.push('/stack/categories/${c['id']}'),
-                    ),
-                ],
-                ),
-              ),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            Text(
-              _query.isNotEmpty ? 'Search results' : '$_filter questions',
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            questions.when(
-              loading: () => Column(
-                children: [
-                  for (var i = 0; i < 3; i++)
-                    Container(
-                      margin: const EdgeInsets.only(bottom: AppSpacing.sm),
-                      padding: const EdgeInsets.all(AppSpacing.md),
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainerLow,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                          color: scheme.outlineVariant.withValues(alpha: 0.6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Solve it together.',
+                        style: Theme.of(context).textTheme.headlineSmall
+                            ?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              color: scheme.onSurface,
+                            ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Practical networking knowledge shared by ISPs and technicians.',
+                        style: TextStyle(color: scheme.onSurfaceVariant),
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                      TextField(
+                        onChanged: (v) {
+                          _debounce?.cancel();
+                          _input = v;
+                          _debounce = Timer(
+                            const Duration(milliseconds: 400),
+                            () {
+                              if (mounted)
+                                setState(() {
+                                  _query = _input.trim();
+                                  _resetListing();
+                                });
+                            },
+                          );
+                        },
+                        decoration: InputDecoration(
+                          prefixIcon: const Icon(Icons.search),
+                          hintText: 'Search PPPoE, fiber, MikroTik…',
+                          filled: true,
+                          fillColor: scheme.surface,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
                         ),
                       ),
-                      child: const Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          AppSkeletonBox(width: 110, height: 14, radius: 999),
-                          SizedBox(height: 10),
-                          AppSkeletonBox(width: double.infinity, height: 18),
-                          SizedBox(height: 8),
-                          AppSkeletonBox(width: 180, height: 12),
-                        ],
-                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    spacing: 8,
+                    children: [
+                      for (final filter in const [
+                        'Discover',
+                        'Newest',
+                        'Unanswered',
+                        'Solved',
+                        'Saved',
+                      ])
+                        if (filter != 'Saved' || signedIn)
+                          ChoiceChip(
+                            label: Text(filter),
+                            selected: _filter == filter,
+                            onSelected: (_) => setState(() {
+                              _filter = filter;
+                              _resetListing();
+                            }),
+                          ),
+                    ],
+                  ),
+                ),
+                if (_tag.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: AppSpacing.sm),
+                    child: InputChip(
+                      label: Text('Tag: $_tag'),
+                      onDeleted: () {
+                        context.go('/stack');
+                        setState(() {
+                          _tag = '';
+                          _resetListing();
+                        });
+                      },
                     ),
-                ],
-              ),
-              error: (_, _) => const Padding(
-                padding: EdgeInsets.all(24),
-                child: Text('Stack discussions could not load. Pull to retry.'),
-              ),
-              data: (page) {
-                final unique = <String, StackQuestion>{
-                  for (final q in page.items) q.id: q,
-                  for (final q in _additional) q.id: q,
-                };
-                final items = _filter == 'Discover'
-                    ? FeedShuffler.seededShuffle<StackQuestion>(
-                        unique.values,
-                        (q) => q.id,
-                        _shuffleSeed,
-                      )
-                    : unique.values.toList();
-                final stackAds =
-                    ref.watch(mallFeedAdsProvider('stack_feed')).asData?.value ??
-                    const [];
-                return items.isEmpty
-                    ? const Padding(
-                        padding: EdgeInsets.all(24),
-                        child: Text(
-                          'No questions yet. Be the first to start a technical discussion.',
-                        ),
-                      )
-                    : Column(
-                        children: [
-                          for (var i = 0; i < items.length; i++) ...[
-                            _StackQuestionCard(question: items[i]),
-                            if (stackAds.isNotEmpty && (i + 1) % 5 == 0)
-                              MallInlineAdCard(
-                                ad: stackAds[((i + 1) ~/ 5 - 1) % stackAds.length],
-                              ),
-                          ],
-                          if (_filter != 'Discover' &&
-                              _filter != 'Saved' &&
-                              (_hasAdvanced ? _nextCursor : page.nextCursor) !=
-                                  null)
-                            TextButton(
-                              onPressed: _loadingMore
-                                  ? null
-                                  : () => _more(page.nextCursor),
-                              child: Text(
-                                _loadingMore
-                                    ? 'Loading…'
-                                    : 'Load more questions',
+                  ),
+                if (_filter == 'Discover' && _query.isEmpty && _tag.isEmpty)
+                  TextButton.icon(
+                    onPressed: () {
+                      setState(() {
+                        _resetListing();
+                        _reshuffle();
+                      });
+                      ref.invalidate(stackListingProvider(key));
+                    },
+                    icon: const Icon(Icons.shuffle),
+                    label: const Text('Show more questions'),
+                  ),
+                const SizedBox(height: AppSpacing.sm),
+                Text(
+                  'Categories',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                categories.when(
+                  loading: () => const LinearProgressIndicator(),
+                  error: (_, _) => TextButton(
+                    onPressed: () => ref.invalidate(stackCategoriesProvider),
+                    child: const Text('Retry categories'),
+                  ),
+                  data: (items) => SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      spacing: 8,
+                      children: [
+                        for (final c in items)
+                          ActionChip(
+                            label: Text('${c['name']}'),
+                            onPressed: () =>
+                                context.push('/stack/categories/${c['id']}'),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                Text(
+                  _query.isNotEmpty ? 'Search results' : '$_filter questions',
+                  style: Theme.of(context).textTheme.titleLarge
+                      ?.copyWith(fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                questions.when(
+                  loading: () => Column(
+                    children: [
+                      for (var i = 0; i < 3; i++)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: AppSpacing.sm),
+                          padding: const EdgeInsets.all(AppSpacing.md),
+                          decoration: BoxDecoration(
+                            color: scheme.surfaceContainerLow,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: scheme.outlineVariant.withValues(
+                                alpha: 0.6,
                               ),
                             ),
-                        ],
-                      );
-              },
+                          ),
+                          child: const Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              AppSkeletonBox(
+                                width: 110,
+                                height: 14,
+                                radius: 999,
+                              ),
+                              SizedBox(height: 10),
+                              AppSkeletonBox(
+                                width: double.infinity,
+                                height: 18,
+                              ),
+                              SizedBox(height: 8),
+                              AppSkeletonBox(width: 180, height: 12),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                  error: (_, _) => const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text(
+                      'Stack discussions could not load. Pull to retry.',
+                    ),
+                  ),
+                  data: (page) {
+                    final unique = <String, StackQuestion>{
+                      for (final q in page.items) q.id: q,
+                      for (final q in _additional) q.id: q,
+                    };
+                    final items = _filter == 'Discover'
+                        ? FeedShuffler.seededShuffle<StackQuestion>(
+                            unique.values,
+                            (q) => q.id,
+                            _shuffleSeed,
+                          )
+                        : unique.values.toList();
+                    final stackAds =
+                        ref
+                            .watch(mallFeedAdsProvider('stack_feed'))
+                            .asData
+                            ?.value ??
+                        const [];
+                    return items.isEmpty
+                        ? const Padding(
+                            padding: EdgeInsets.all(24),
+                            child: Text(
+                              'No questions yet. Be the first to start a technical discussion.',
+                            ),
+                          )
+                        : Column(
+                            children: [
+                              for (var i = 0; i < items.length; i++) ...[
+                                _StackQuestionCard(question: items[i]),
+                                if (stackAds.isNotEmpty && (i + 1) % 5 == 0)
+                                  MallInlineAdCard(
+                                    ad:
+                                        stackAds[((i + 1) ~/ 5 - 1) %
+                                            stackAds.length],
+                                  ),
+                              ],
+                              if (_filter != 'Discover' &&
+                                  _filter != 'Saved' &&
+                                  (_hasAdvanced
+                                          ? _nextCursor
+                                          : page.nextCursor) !=
+                                      null)
+                                TextButton(
+                                  onPressed: _loadingMore
+                                      ? null
+                                      : () => _more(page.nextCursor),
+                                  child: Text(
+                                    _loadingMore
+                                        ? 'Loading…'
+                                        : 'Load more questions',
+                                  ),
+                                ),
+                            ],
+                          );
+                  },
+                ),
+              ],
             ),
-          ],
-        ),
-      ),
+          ),
         ),
       ),
     );
@@ -2141,7 +2218,8 @@ class _AttachmentStrip extends StatelessWidget {
         itemBuilder: (context, index) {
           final item = attachments[index];
           final rawUrl = '${item['media_url'] ?? ''}'.trim();
-          final caption = '${item['caption'] ?? item['file_name'] ?? ''}'.trim();
+          final caption = '${item['caption'] ?? item['file_name'] ?? ''}'
+              .trim();
           final contentType = '${item['content_type'] ?? ''}'.trim();
           return MediaPreviewCard(
             url: rawUrl,
@@ -2300,37 +2378,69 @@ class StackContributorScreen extends ConsumerWidget {
             child: const Text('Retry contributor profile'),
           ),
         ),
-        data: (profile) => ListView(
-          padding: const EdgeInsets.all(AppSpacing.screen),
-          children: [
-            Text(
-              '${profile['name'] ?? 'Contributor'}',
-              style: Theme.of(context).textTheme.headlineSmall,
-            ),
-            Text(
-              '${profile['role'] ?? ''} · ISPilo Stack community recognition',
-            ),
-            const SizedBox(height: AppSpacing.lg),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                Chip(label: Text('${profile['reputation'] ?? 0} reputation')),
-                Chip(label: Text('${profile['questions'] ?? 0} questions')),
-                Chip(label: Text('${profile['answers'] ?? 0} answers')),
-                Chip(
-                  label: Text(
-                    '${profile['accepted_solutions'] ?? 0} accepted solutions',
+        data: (profile) {
+          final name = '${profile['name'] ?? 'Contributor'}';
+          final avatarUrl = '${profile['avatar_url'] ?? ''}'.trim();
+          final myId = ref.watch(currentProfileProvider).asData?.value.userId;
+          final canMessage = userID.isNotEmpty && userID != myId;
+          return ListView(
+            padding: const EdgeInsets.all(AppSpacing.screen),
+            children: [
+              Row(
+                children: [
+                  _StackAvatar(avatarUrl: avatarUrl, label: name, radius: 30),
+                  const SizedBox(width: AppSpacing.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          name,
+                          style: Theme.of(context).textTheme.headlineSmall,
+                        ),
+                        Text(
+                          '${profile['role'] ?? ''} · ISPilo Stack community recognition',
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (canMessage) ...[
+                const SizedBox(height: AppSpacing.md),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: FilledButton.icon(
+                    onPressed: () => context.push(
+                      '/social/chat/${Uri.encodeComponent(userID)}?name=${Uri.encodeQueryComponent(name)}&avatar=${Uri.encodeQueryComponent(avatarUrl)}',
+                    ),
+                    icon: const Icon(Icons.chat_bubble_outline_rounded),
+                    label: const Text('Message'),
                   ),
                 ),
               ],
-            ),
-            const SizedBox(height: AppSpacing.md),
-            const Text(
-              'Community reputation is separate from professional verification and service ratings.',
-            ),
-          ],
-        ),
+              const SizedBox(height: AppSpacing.lg),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  Chip(label: Text('${profile['reputation'] ?? 0} reputation')),
+                  Chip(label: Text('${profile['questions'] ?? 0} questions')),
+                  Chip(label: Text('${profile['answers'] ?? 0} answers')),
+                  Chip(
+                    label: Text(
+                      '${profile['accepted_solutions'] ?? 0} accepted solutions',
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.md),
+              const Text(
+                'Community reputation is separate from professional verification and service ratings.',
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -2736,185 +2846,185 @@ class _StackComposerScreenState extends ConsumerState<StackComposerScreen> {
           child: ListView(
             padding: const EdgeInsets.all(AppSpacing.screen),
             children: [
-          if (!isAnswer && !editAnswer)
-            TextField(
-              controller: title,
-              maxLength: 180,
-              onChanged: widget.questionID == null ? suggest : null,
-              decoration: const InputDecoration(
-                labelText: 'Clear technical question title',
-              ),
-            ),
-          if (matches.isNotEmpty) ...[
-            const Text('Possible existing solutions'),
-            for (final m in matches)
-              ListTile(
-                title: Text('${m['title']}'),
-                onTap: () => context.push('/stack/${m['id']}'),
-              ),
-          ],
-          if (!isAnswer && !editQuestion && !editAnswer)
-            categories.when(
-              loading: () => const LinearProgressIndicator(),
-              error: (_, _) => const Text('Categories unavailable. Retry.'),
-              data: (values) => DropdownButtonFormField<String>(
-                initialValue: category,
-                decoration: const InputDecoration(
-                  labelText: 'Primary category',
+              if (!isAnswer && !editAnswer)
+                TextField(
+                  controller: title,
+                  maxLength: 180,
+                  onChanged: widget.questionID == null ? suggest : null,
+                  decoration: const InputDecoration(
+                    labelText: 'Clear technical question title',
+                  ),
                 ),
-                items: [
-                  for (final c in values)
-                    DropdownMenuItem(
-                      value: '${c['id']}',
-                      child: Text('${c['name']}'),
-                    ),
-                ],
-                onChanged: (v) {
-                  setState(() => category = v);
-                  _scheduleDraft();
-                },
-              ),
-            ),
-          if (!isAnswer && !editAnswer) ...[
-            const SizedBox(height: AppSpacing.md),
-            Text(
-              'Tags (up to 5)',
-              style: Theme.of(context).textTheme.labelLarge,
-            ),
-            tags.when(
-              loading: () => const LinearProgressIndicator(),
-              error: (_, _) => TextButton(
-                onPressed: () => ref.invalidate(stackTagsProvider),
-                child: const Text('Tags unavailable. Retry.'),
-              ),
-              data: (values) => Wrap(
-                spacing: 6,
-                runSpacing: 4,
-                children: [
-                  for (final tag in values)
-                    FilterChip(
-                      label: Text(tag.name),
-                      selected: _tagIDs.contains(tag.id),
-                      onSelected: (selected) {
-                        if (selected && _tagIDs.length >= 5) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Choose up to five tags.'),
-                            ),
-                          );
-                          return;
-                        }
-                        setState(() {
-                          if (selected)
-                            _tagIDs.add(tag.id);
-                          else
-                            _tagIDs.remove(tag.id);
-                        });
-                        _scheduleDraft();
-                      },
-                    ),
-                ],
-              ),
-            ),
-          ],
-          const SizedBox(height: AppSpacing.md),
-          TextField(
-            controller: body,
-            maxLength: 30000,
-            maxLines: 12,
-            decoration: InputDecoration(
-              labelText: isAnswer || editAnswer
-                  ? 'Your technical solution'
-                  : 'Problem, equipment, expected vs actual, attempted fixes',
-              alignLabelWithHint: true,
-              border: const OutlineInputBorder(),
-            ),
-          ),
-          const Text(
-            'Remove passwords, PPPoE credentials, tokens and customer information before publishing.',
-          ),
-          if (!isAnswer && !editAnswer) ...[
-            const SizedBox(height: AppSpacing.md),
-            Text(
-              'Question image',
-              style: Theme.of(context).textTheme.titleSmall
-                  ?.copyWith(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Add an image now and publish it together with your question. One JPEG, PNG, or WebP image, up to 5 MB.',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            if (_attachmentPreview == null)
-              SizedBox(
-                height: 120,
-                child: OutlinedButton.icon(
-                  onPressed: saving ? null : _pickAttachment,
-                  icon: const Icon(
-                    Icons.add_photo_alternate_outlined,
-                    size: 30,
+              if (matches.isNotEmpty) ...[
+                const Text('Possible existing solutions'),
+                for (final m in matches)
+                  ListTile(
+                    title: Text('${m['title']}'),
+                    onTap: () => context.push('/stack/${m['id']}'),
                   ),
-                  label: const Text('Choose question image'),
+              ],
+              if (!isAnswer && !editQuestion && !editAnswer)
+                categories.when(
+                  loading: () => const LinearProgressIndicator(),
+                  error: (_, _) => const Text('Categories unavailable. Retry.'),
+                  data: (values) => DropdownButtonFormField<String>(
+                    initialValue: category,
+                    decoration: const InputDecoration(
+                      labelText: 'Primary category',
+                    ),
+                    items: [
+                      for (final c in values)
+                        DropdownMenuItem(
+                          value: '${c['id']}',
+                          child: Text('${c['name']}'),
+                        ),
+                    ],
+                    onChanged: (v) {
+                      setState(() => category = v);
+                      _scheduleDraft();
+                    },
+                  ),
                 ),
-              )
-            else
-              Stack(
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: Image.memory(
-                      _attachmentPreview!,
-                      height: 180,
-                      width: double.infinity,
-                      fit: BoxFit.contain,
-                    ),
+              if (!isAnswer && !editAnswer) ...[
+                const SizedBox(height: AppSpacing.md),
+                Text(
+                  'Tags (up to 5)',
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+                tags.when(
+                  loading: () => const LinearProgressIndicator(),
+                  error: (_, _) => TextButton(
+                    onPressed: () => ref.invalidate(stackTagsProvider),
+                    child: const Text('Tags unavailable. Retry.'),
                   ),
-                  Positioned(
-                    right: 8,
-                    top: 8,
-                    child: IconButton.filled(
-                      tooltip: 'Remove image',
-                      onPressed: saving
-                          ? null
-                          : () => setState(() {
-                              _attachment = null;
-                              _attachmentPreview = null;
-                              _attachmentType = null;
-                            }),
-                      icon: const Icon(Icons.close_rounded),
-                    ),
+                  data: (values) => Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      for (final tag in values)
+                        FilterChip(
+                          label: Text(tag.name),
+                          selected: _tagIDs.contains(tag.id),
+                          onSelected: (selected) {
+                            if (selected && _tagIDs.length >= 5) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Choose up to five tags.'),
+                                ),
+                              );
+                              return;
+                            }
+                            setState(() {
+                              if (selected)
+                                _tagIDs.add(tag.id);
+                              else
+                                _tagIDs.remove(tag.id);
+                            });
+                            _scheduleDraft();
+                          },
+                        ),
+                    ],
                   ),
-                  Positioned(
-                    left: 8,
-                    bottom: 8,
-                    child: FilledButton.tonal(
+                ),
+              ],
+              const SizedBox(height: AppSpacing.md),
+              TextField(
+                controller: body,
+                maxLength: 30000,
+                maxLines: 12,
+                decoration: InputDecoration(
+                  labelText: isAnswer || editAnswer
+                      ? 'Your technical solution'
+                      : 'Problem, equipment, expected vs actual, attempted fixes',
+                  alignLabelWithHint: true,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              const Text(
+                'Remove passwords, PPPoE credentials, tokens and customer information before publishing.',
+              ),
+              if (!isAnswer && !editAnswer) ...[
+                const SizedBox(height: AppSpacing.md),
+                Text(
+                  'Question image',
+                  style: Theme.of(context).textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Add an image now and publish it together with your question. One JPEG, PNG, or WebP image, up to 5 MB.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                if (_attachmentPreview == null)
+                  SizedBox(
+                    height: 120,
+                    child: OutlinedButton.icon(
                       onPressed: saving ? null : _pickAttachment,
-                      child: const Text('Replace'),
+                      icon: const Icon(
+                        Icons.add_photo_alternate_outlined,
+                        size: 30,
+                      ),
+                      label: const Text('Choose question image'),
                     ),
+                  )
+                else
+                  Stack(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: Image.memory(
+                          _attachmentPreview!,
+                          height: 180,
+                          width: double.infinity,
+                          fit: BoxFit.contain,
+                        ),
+                      ),
+                      Positioned(
+                        right: 8,
+                        top: 8,
+                        child: IconButton.filled(
+                          tooltip: 'Remove image',
+                          onPressed: saving
+                              ? null
+                              : () => setState(() {
+                                  _attachment = null;
+                                  _attachmentPreview = null;
+                                  _attachmentType = null;
+                                }),
+                          icon: const Icon(Icons.close_rounded),
+                        ),
+                      ),
+                      Positioned(
+                        left: 8,
+                        bottom: 8,
+                        child: FilledButton.tonal(
+                          onPressed: saving ? null : _pickAttachment,
+                          child: const Text('Replace'),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+              ],
+              const SizedBox(height: AppSpacing.md),
+              FilledButton(
+                onPressed: saving ? null : save,
+                child: Text(
+                  saving
+                      ? _attachment == null
+                            ? 'Publishing…'
+                            : 'Publishing question and image…'
+                      : editQuestion || editAnswer
+                      ? 'Save revision'
+                      : 'Publish',
+                ),
               ),
-          ],
-          const SizedBox(height: AppSpacing.md),
-          FilledButton(
-            onPressed: saving ? null : save,
-            child: Text(
-              saving
-                  ? _attachment == null
-                        ? 'Publishing…'
-                        : 'Publishing question and image…'
-                  : editQuestion || editAnswer
-                  ? 'Save revision'
-                  : 'Publish',
-            ),
+            ],
           ),
-        ],
+        ),
       ),
-    ),
-    ),
     );
   }
 }

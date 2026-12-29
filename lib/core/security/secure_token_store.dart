@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'token_store_sync.dart';
+
 /// A short-lived access token and the refresh credential for the session.
 ///
 /// The API rotates the refresh credential whenever it issues a new access
@@ -31,11 +33,18 @@ abstract interface class TokenStore {
   Future<void> clear();
 }
 
+/// Optional capability for stores shared with another browser tab or process.
+/// A refresh conflict can force a backing-storage read even when a change
+/// marker has not been observed yet.
+abstract interface class ReloadableTokenStore implements TokenStore {
+  Future<TokenPair?> readFresh();
+}
+
 /// Keychain/Keystore-backed token storage.
 ///
 /// Tokens must never be written to `SharedPreferences`, Hive, Drift, or a plain
 /// file. The refresh token is the highest-value secret in the app.
-class SecureTokenStore implements TokenStore {
+class SecureTokenStore implements ReloadableTokenStore {
   SecureTokenStore({FlutterSecureStorage? storage})
     : _storage =
           storage ??
@@ -54,6 +63,8 @@ class SecureTokenStore implements TokenStore {
   Future<void> _tail = Future<void>.value();
   TokenPair? _cached;
   bool _loaded = false;
+  bool _forceFreshRead = false;
+  String? _loadedRevision;
 
   Future<T> _serialized<T>(Future<T> Function() operation) {
     final completer = Completer<T>();
@@ -67,12 +78,11 @@ class SecureTokenStore implements TokenStore {
     return completer.future;
   }
 
-  @override
-  Future<TokenPair?> read() => _serialized(() async {
-    if (_loaded) return _cached;
+  Future<TokenPair?> _loadFromStorage(String? revision) async {
     final access = await _storage.read(key: _accessKey);
     if (access == null || access.trim().isEmpty) {
       _loaded = true;
+      _loadedRevision = revision;
       _cached = null;
       return null;
     }
@@ -87,8 +97,32 @@ class SecureTokenStore implements TokenStore {
       role: role,
     );
     _loaded = true;
+    _loadedRevision = revision;
     return _cached;
+  }
+
+  @override
+  Future<TokenPair?> read() => _serialized(() async {
+    final revision = readTokenStoreRevision();
+    if (!_forceFreshRead &&
+        _loaded &&
+        (revision == null || revision == _loadedRevision)) {
+      return _cached;
+    }
+    return _loadFromStorage(revision);
   });
+
+  @override
+  Future<TokenPair?> readFresh() async {
+    // Calling the virtual read() keeps subclass/test overrides working while
+    // bypassing the production cache through the flag.
+    _forceFreshRead = true;
+    try {
+      return await read();
+    } finally {
+      _forceFreshRead = false;
+    }
+  }
 
   @override
   Future<void> write(TokenPair tokens) => _serialized(() async {
@@ -115,6 +149,8 @@ class SecureTokenStore implements TokenStore {
     } else {
       await _storage.delete(key: _roleKey);
     }
+    final revision = bumpTokenStoreRevision();
+    if (revision != null) _loadedRevision = revision;
     _cached = tokens;
     _loaded = true;
   });
@@ -127,6 +163,8 @@ class SecureTokenStore implements TokenStore {
       _storage.delete(key: _expiryKey),
       _storage.delete(key: _roleKey),
     ]);
+    final revision = bumpTokenStoreRevision();
+    if (revision != null) _loadedRevision = revision;
     _cached = null;
     _loaded = true;
   });

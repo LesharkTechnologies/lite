@@ -344,6 +344,7 @@ class MediaRepository {
       String value when value.endsWith('.mp3') => 'audio/mpeg',
       String value when value.endsWith('.ogg') => 'audio/ogg',
       String value when value.endsWith('.wav') => 'audio/wav',
+      String value when value.endsWith('.pdf') => 'application/pdf',
       _ => null,
     };
     if (inferred == null) {
@@ -378,12 +379,19 @@ class MediaRepository {
           'image/webp',
           'video/mp4',
           'video/quicktime',
+          'audio/mp4',
+          'audio/aac',
+          'audio/mpeg',
+          'audio/ogg',
+          'audio/wav',
+          'video/webm',
+          'application/pdf',
         }.contains(inferred),
         _ => true,
       };
       if (!allowed) {
         throw const MediaUploadFailure(
-          'Use JPEG, PNG, WebP, MP4, or MOV as supported for this attachment.',
+          'Use JPEG, PNG, WebP, MP4, MOV, audio, or PDF for chat attachments.',
         );
       }
       final normalizedSupplied = supplied == 'image/jpg'

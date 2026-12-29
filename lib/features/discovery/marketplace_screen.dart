@@ -21,6 +21,7 @@ import '../../widgets/skeletons.dart';
 import '../../widgets/soft_surface.dart';
 import '../auth/providers.dart';
 import '../market_summary/widgets/platform_stats_strip.dart';
+import 'data/customer_with_jobs_card.dart';
 import 'data/isp_card.dart';
 import 'data/job_card.dart';
 import 'data/technician_card.dart';
@@ -71,9 +72,10 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
       description: 'Browse verified Internet Service Providers, fiber and Wi-Fi plans, field technicians, and open installation jobs across Kenya on ISPilo.',
     );
     WidgetsBinding.instance.addObserver(this);
-    _kind = (widget.allowJobs == false && widget.initialKind == 'jobs')
-        ? 'isp'
-        : widget.initialKind;
+    _kind = _normalizeKind(widget.initialKind);
+    if (widget.allowJobs == false && _kind == 'jobs') {
+      _kind = 'isp';
+    }
     _liveJobsTimer = startLiveRefreshTimer(const Duration(seconds: 10), () {
       if (!mounted) return;
       if (_kind == 'jobs') {
@@ -99,12 +101,35 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
     }
   }
 
+  static String _normalizeKind(String raw) {
+    switch (raw.trim().toLowerCase()) {
+      case 'technician':
+      case 'technicians':
+      case 'tech':
+        return 'technician';
+      case 'job':
+      case 'jobs':
+      case 'job_cards':
+        return 'jobs';
+      case 'customer':
+      case 'customers':
+      case 'customer_with_jobs':
+      case 'customers_with_jobs':
+      case 'customer_jobs':
+        return 'customers';
+      default:
+        return 'isp';
+    }
+  }
+
   void _refreshKind(String kind) {
     final county = ref.read(selectedCountyProvider);
     if (kind == 'technician') {
       ref.invalidate(allTechniciansProvider(county));
     } else if (kind == 'jobs') {
       ref.invalidate(allPublicJobsProvider(county));
+    } else if (kind == 'customers') {
+      ref.invalidate(allCustomersWithJobsProvider(county));
     } else {
       ref.invalidate(allIspsProvider(county));
     }
@@ -116,6 +141,8 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
         return 'Technicians';
       case 'jobs':
         return 'Open job listings';
+      case 'customers':
+        return 'Customers with jobs';
       default:
         return 'Internet providers';
     }
@@ -161,6 +188,10 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
             } else if (_kind == 'jobs' && canSeeJobs) {
               await ref
                   .refresh(allPublicJobsProvider(county).future)
+                  .then((_) {}, onError: (_, _) {});
+            } else if (_kind == 'customers') {
+              await ref
+                  .refresh(allCustomersWithJobsProvider(county).future)
                   .then((_) {}, onError: (_, _) {});
             } else {
               await ref
@@ -227,6 +258,8 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
                                 ref.invalidate(allTechniciansProvider);
                                 ref.invalidate(technicianDirectoryProvider);
                                 ref.invalidate(technicianSearchProvider);
+                                ref.invalidate(allPublicJobsProvider);
+                                ref.invalidate(allCustomersWithJobsProvider);
                               }
                             },
                           ),
@@ -280,6 +313,25 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
                                           _query = '';
                                         });
                                         _refreshKind('technician');
+                                      },
+                                    ),
+                                    ChoiceChip(
+                                      avatar: const Icon(
+                                        Icons.person_pin_circle_outlined,
+                                        size: 16,
+                                      ),
+                                      label: const Text('Customers'),
+                                      selected: _kind == 'customers',
+                                      onSelected: (_) {
+                                        _searchDebounce?.cancel();
+                                        if (_kind != 'customers') {
+                                          _searchCtrl.clear();
+                                        }
+                                        setState(() {
+                                          _kind = 'customers';
+                                          _query = '';
+                                        });
+                                        _refreshKind('customers');
                                       },
                                     ),
                                     if (canSeeJobs)
@@ -336,6 +388,8 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
                                   ? 'Search technician name, skill, town...'
                                   : (_kind == 'jobs' && canSeeJobs)
                                   ? 'Search job ID, service, location...'
+                                  : _kind == 'customers'
+                                  ? 'Search customer username, job, town...'
                                   : 'Search provider name, town, speed...',
                               prefixIcon: const Icon(Icons.search_rounded),
                               filled: true,
@@ -385,6 +439,7 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
                       seed: _shuffleSeed,
                       onOpenIsp: _openIsp,
                       onOpenTechnician: _openTechnician,
+                      onOpenCustomer: _openCustomer,
                       onOpenJob: _openJob,
                     ),
                   ],
@@ -423,6 +478,8 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
                 ref.invalidate(allTechniciansProvider);
                 ref.invalidate(technicianDirectoryProvider);
                 ref.invalidate(technicianSearchProvider);
+                ref.invalidate(allPublicJobsProvider);
+                ref.invalidate(allCustomersWithJobsProvider);
               }
             },
             icon: const Icon(Icons.location_on_outlined, size: 16),
@@ -443,6 +500,17 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
 
   void _openTechnician(TechnicianDirectoryCard card) {
     context.push('/technicians/${Uri.encodeComponent(card.id)}', extra: card);
+  }
+
+  void _openCustomer(CustomerWithJobsCard customer) {
+    showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      showDragHandle: true,
+      constraints: const BoxConstraints(maxWidth: 600),
+      builder: (context) => _MarketCustomerQuickView(customer: customer),
+    );
   }
 
   void _openJob(PublicJobCard job) {
@@ -469,6 +537,7 @@ class _MarketplaceSection extends StatelessWidget {
     required this.seed,
     required this.onOpenIsp,
     required this.onOpenTechnician,
+    required this.onOpenCustomer,
     required this.onOpenJob,
   });
 
@@ -478,6 +547,7 @@ class _MarketplaceSection extends StatelessWidget {
   final int seed;
   final ValueChanged<IspCard> onOpenIsp;
   final ValueChanged<TechnicianDirectoryCard> onOpenTechnician;
+  final ValueChanged<CustomerWithJobsCard> onOpenCustomer;
   final ValueChanged<PublicJobCard> onOpenJob;
 
   @override
@@ -487,6 +557,12 @@ class _MarketplaceSection extends StatelessWidget {
       query: query,
       seed: seed,
       onOpen: onOpenTechnician,
+    ),
+    'customers' => _CustomerMarketList(
+      county: county,
+      query: query,
+      seed: seed,
+      onOpen: onOpenCustomer,
     ),
     'jobs' => _JobMarketList(county: county, query: query, onOpen: onOpenJob),
     _ => _IspMarketList(
@@ -631,6 +707,215 @@ class _TechnicianMarketList extends ConsumerWidget {
           ],
         );
       },
+    );
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Customer with jobs listing (GET /cards/customers-with-jobs)
+// -----------------------------------------------------------------------------
+
+class _CustomerMarketList extends ConsumerWidget {
+  const _CustomerMarketList({
+    required this.county,
+    required this.query,
+    required this.seed,
+    required this.onOpen,
+  });
+
+  final String? county;
+  final String query;
+  final int seed;
+  final ValueChanged<CustomerWithJobsCard> onOpen;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final result = ref.watch(allCustomersWithJobsProvider(county));
+    return result.when(
+      loading: () => const _MarketListSkeleton(),
+      error: (_, _) => _MarketMessage(
+        icon: Icons.cloud_off_outlined,
+        title: 'Customers are temporarily unavailable',
+        body: 'Check your connection and try again.',
+        action: 'Try again',
+        onAction: () => ref.invalidate(allCustomersWithJobsProvider(county)),
+      ),
+      data: (items) {
+        final active = items
+            .where((customer) => customer.activeJobsCount > 0)
+            .toList(growable: false);
+        final filtered = query.isEmpty
+            ? active
+            : active
+                  .where(
+                    (customer) => [
+                      customer.publicName,
+                      customer.username,
+                      customer.county,
+                      customer.town,
+                      customer.latestJobLabel,
+                      customer.ispName,
+                    ].join(' ').toLowerCase().contains(query),
+                  )
+                  .toList(growable: false);
+        final customers = FeedShuffler.seededShuffle<CustomerWithJobsCard>(
+          filtered,
+          (customer) => customer.customerId,
+          seed,
+        );
+        if (customers.isEmpty) {
+          return const _MarketEmpty(
+            icon: Icons.person_search_outlined,
+            title: 'No customers with open jobs yet',
+            body: 'Try exploring another area or check back soon.',
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (index, customer) in customers.indexed) ...[
+              if (index > 0) const SizedBox(height: AppSpacing.md),
+              EntityCard(
+                data: customer.toEntityCard(),
+                onTap: () => onOpen(customer),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _MarketCustomerQuickView extends ConsumerWidget {
+  const _MarketCustomerQuickView({required this.customer});
+
+  final CustomerWithJobsCard customer;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final latestJob = customer.latestJobLabel;
+    final budget = customer.latestJobBudget;
+    final location = customer.location;
+    final hasSession = ref.watch(hasSessionProvider).asData?.value ?? false;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        AppSpacing.xl,
+        AppSpacing.md,
+        AppSpacing.xl,
+        MediaQuery.viewInsetsOf(context).bottom + AppSpacing.xl,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        customer.publicName,
+                        style: theme.textTheme.headlineSmall,
+                      ),
+                      if (customer.verified &&
+                          customer.badgeLabel.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          customer.badgeLabel,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: scheme.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Close',
+                  icon: const Icon(Icons.close_rounded),
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            if (location.isNotEmpty)
+              _ListingMetaLine(icon: Icons.place_outlined, label: location),
+            const SizedBox(height: AppSpacing.xs),
+            _ListingMetaLine(
+              icon: Icons.work_outline_rounded,
+              label:
+                  '${customer.activeJobsCount} active ${customer.activeJobsCount == 1 ? 'job' : 'jobs'}',
+            ),
+            if (customer.ispName.isNotEmpty) ...[
+              const SizedBox(height: AppSpacing.xs),
+              _ListingMetaLine(
+                icon: Icons.wifi_rounded,
+                label: 'ISP: ${customer.ispName}',
+              ),
+            ],
+            if (latestJob.isNotEmpty) ...[
+              const SizedBox(height: AppSpacing.md),
+              Text(
+                'Latest request',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Text(latestJob, style: theme.textTheme.titleMedium),
+            ],
+            if (budget > 0) ...[
+              const SizedBox(height: AppSpacing.sm),
+              Text(
+                NumberFormat.currency(
+                  locale: 'en',
+                  symbol: 'KES ',
+                  decimalDigits: budget.roundToDouble() == budget ? 0 : 2,
+                ).format(budget),
+                style: theme.textTheme.titleMedium?.copyWith(
+                  color: scheme.primary,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+            const SizedBox(height: AppSpacing.lg),
+            OutlinedButton.icon(
+              onPressed: () {
+                Navigator.of(context).pop();
+                final query = Uri(
+                  queryParameters: {
+                    'name': customer.publicName,
+                    'role': 'customer',
+                    if (customer.imageUrl != null)
+                      'avatar': customer.imageUrl!,
+                  },
+                ).query;
+                context.push(
+                  '/social/user/${Uri.encodeComponent(customer.customerId)}?$query',
+                );
+              },
+              icon: const Icon(Icons.person_outline_rounded, size: 18),
+              label: const Text('View public profile'),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              hasSession
+                  ? 'Contact and request details stay private until both sides agree to work together.'
+                  : 'Public customer preview only. Sign in to contact or apply for open jobs.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

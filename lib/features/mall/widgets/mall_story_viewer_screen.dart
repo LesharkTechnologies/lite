@@ -8,6 +8,8 @@ import '../../../core/cache/media_local_store.dart';
 import '../../../core/network/media_url_policy.dart';
 import '../../../theme/app_tokens.dart';
 import '../../../widgets/ispilo_share_sheet.dart';
+import '../../auth/providers.dart';
+import '../../auth/widgets/guest_browse_overlay.dart';
 import '../../media/widgets/secure_media_image.dart';
 import '../data/mall_models.dart';
 import '../data/mall_story_progress_store.dart';
@@ -57,6 +59,8 @@ class _MallStoryViewerScreenState extends ConsumerState<MallStoryViewerScreen>
   bool _advancing = false;
   bool _loadingMoreStories = false;
   bool _hasMoreStories = true;
+  String? _reactionBurstEmoji;
+  Timer? _reactionBurstTimer;
 
   @override
   void initState() {
@@ -78,10 +82,19 @@ class _MallStoryViewerScreenState extends ConsumerState<MallStoryViewerScreen>
 
   @override
   void dispose() {
+    _reactionBurstTimer?.cancel();
     _progress.removeStatusListener(_handleProgressStatus);
     _progress.dispose();
     _pageController.dispose();
     super.dispose();
+  }
+
+  void _triggerReactionBurst(String emoji) {
+    _reactionBurstTimer?.cancel();
+    setState(() => _reactionBurstEmoji = emoji);
+    _reactionBurstTimer = Timer(const Duration(milliseconds: 900), () {
+      if (mounted) setState(() => _reactionBurstEmoji = null);
+    });
   }
 
   void _handleProgressStatus(AnimationStatus status) {
@@ -304,6 +317,16 @@ class _MallStoryViewerScreenState extends ConsumerState<MallStoryViewerScreen>
   }) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty || story.shopSlug.isEmpty) return;
+    final shopRoute = story.shopSlug.isNotEmpty
+        ? '/mall/shop/${Uri.encodeComponent(story.shopSlug)}'
+        : '/mall';
+    final allowed = await requireSignedIn(
+      context,
+      ref,
+      next: shopRoute,
+      reason: 'Sign in to reply or react to this shop story.',
+    );
+    if (!allowed || !mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     final nav = Navigator.of(context);
     final repo = ref.read(mallRepositoryProvider);
@@ -324,7 +347,9 @@ class _MallStoryViewerScreenState extends ConsumerState<MallStoryViewerScreen>
           MaterialPageRoute<void>(
             builder: (_) => MallShopChatScreen(
               shopSlug: story.shopSlug,
-              shopName: story.shopName.isNotEmpty ? story.shopName : 'Shop Chat',
+              shopName: story.shopName.isNotEmpty
+                  ? story.shopName
+                  : 'Shop Chat',
             ),
           ),
         );
@@ -348,6 +373,15 @@ class _MallStoryViewerScreenState extends ConsumerState<MallStoryViewerScreen>
   }
 
   Future<void> _showReplySheet(MallStory story) async {
+    final allowed = await requireSignedIn(
+      context,
+      ref,
+      next: story.shopSlug.isNotEmpty
+          ? '/mall/shop/${Uri.encodeComponent(story.shopSlug)}'
+          : '/mall',
+      reason: 'Sign in to reply to this shop story.',
+    );
+    if (!allowed || !mounted) return;
     _pause();
     final ctrl = TextEditingController();
     final sent = await showModalBottomSheet<String>(
@@ -435,6 +469,7 @@ class _MallStoryViewerScreenState extends ConsumerState<MallStoryViewerScreen>
 
     final story = _stories[_currentIndex];
     final linked = _linkedListingFor(story);
+    final signedIn = ref.watch(hasSessionProvider).asData?.value ?? false;
     final nextStory = _currentIndex + 1 < _stories.length
         ? _stories[_currentIndex + 1]
         : null;
@@ -679,6 +714,8 @@ class _MallStoryViewerScreenState extends ConsumerState<MallStoryViewerScreen>
                                 : story.caption,
                             url:
                                 'https://mall.ispilo.co.ke/shops/${Uri.encodeComponent(slug)}',
+                            inAppRoute:
+                                '/mall/shop/${Uri.encodeComponent(slug)}',
                             badge: 'ISPilo Mall',
                           ).whenComplete(_resume);
                         },
@@ -747,48 +784,91 @@ class _MallStoryViewerScreenState extends ConsumerState<MallStoryViewerScreen>
                         ),
                         const SizedBox(height: AppSpacing.sm),
                       ],
-                      // Quick reaction & reply bar
-                      Row(
-                        children: [
-                          for (final emoji in const ['❤️', '🔥', '👍', '💰'])
-                            Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(999),
-                                onTap: () => _sendStoryReply(
-                                  story,
-                                  emoji,
-                                  openChatAfter: false,
-                                ),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 6,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: 0.16),
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: Text(
-                                    emoji,
-                                    style: const TextStyle(fontSize: 15),
+                      // Quick reaction & reply bar (signed-in shoppers only)
+                      if (signedIn)
+                        Row(
+                          children: [
+                            for (final emoji in const ['❤️', '🔥', '👍', '💰'])
+                              Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(999),
+                                  onTap: () {
+                                    _triggerReactionBurst(emoji);
+                                    _sendStoryReply(
+                                      story,
+                                      emoji,
+                                      openChatAfter: false,
+                                    );
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withValues(
+                                        alpha: 0.16,
+                                      ),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      emoji,
+                                      style: const TextStyle(fontSize: 15),
+                                    ),
                                   ),
                                 ),
                               ),
+                            const Spacer(),
+                            TextButton.icon(
+                              style: TextButton.styleFrom(
+                                foregroundColor: Colors.white,
+                                backgroundColor: Colors.white.withValues(
+                                  alpha: 0.16,
+                                ),
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              onPressed: () => _showReplySheet(story),
+                              icon: const Icon(
+                                Icons.chat_bubble_outline,
+                                size: 15,
+                              ),
+                              label: const Text('Reply'),
                             ),
-                          const Spacer(),
-                          TextButton.icon(
-                            style: TextButton.styleFrom(
-                              foregroundColor: Colors.white,
-                              backgroundColor: Colors.white.withValues(alpha: 0.16),
-                              visualDensity: VisualDensity.compact,
-                            ),
-                            onPressed: () => _showReplySheet(story),
-                            icon: const Icon(Icons.chat_bubble_outline, size: 15),
-                            label: const Text('Reply'),
+                          ],
+                        )
+                      else
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.sm,
+                            vertical: AppSpacing.xs,
                           ),
-                        ],
-                      ),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.visibility_outlined,
+                                size: 15,
+                                color: Colors.white70,
+                              ),
+                              SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  'Read-only story preview · Sign in to reply or react',
+                                  style: TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       const SizedBox(height: AppSpacing.sm),
                       if (nextStory != null) ...[
                         Row(
@@ -840,6 +920,30 @@ class _MallStoryViewerScreenState extends ConsumerState<MallStoryViewerScreen>
               ],
             ),
           ),
+          if (_reactionBurstEmoji != null)
+            IgnorePointer(
+              child: Center(
+                child: TweenAnimationBuilder<double>(
+                  key: ValueKey('$_currentIndex-$_reactionBurstEmoji'),
+                  tween: Tween(begin: 0.5, end: 1.35),
+                  duration: const Duration(milliseconds: 520),
+                  curve: Curves.elasticOut,
+                  builder: (_, scale, child) =>
+                      Transform.scale(scale: scale, child: child),
+                  child: Container(
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.45),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Text(
+                      _reactionBurstEmoji!,
+                      style: const TextStyle(fontSize: 54),
+                    ),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );

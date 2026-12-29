@@ -7,6 +7,7 @@ import '../../media/widgets/secure_media_image.dart';
 import '../../../theme/app_tokens.dart';
 import '../../../widgets/brand_mark.dart';
 import '../../../widgets/theme_mode_toggle_button.dart';
+import '../../auth/providers.dart';
 import '../../chat/providers.dart';
 
 /// Shared, theme-driven building blocks for every role's Home tab so the
@@ -79,6 +80,7 @@ class HomeTopBar extends ConsumerWidget {
     this.showSettings = true,
     this.trailing,
     this.center,
+    this.isGuest = false,
   });
 
   final String title;
@@ -88,13 +90,15 @@ class HomeTopBar extends ConsumerWidget {
   final bool showSettings;
   final Widget? trailing;
   final Widget? center;
+  final bool isGuest;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final avatar = UrlAllowlist.parse(avatarUrl ?? '');
-    final unreadMessages = ref.watch(unreadChatCountProvider);
+    final signedIn = ref.watch(hasSessionProvider).asData?.value ?? !isGuest;
+    final unreadMessages = signedIn ? ref.watch(unreadChatCountProvider) : 0;
     return LayoutBuilder(
       builder: (context, constraints) {
         final centerInHeader = center != null && constraints.maxWidth >= 720;
@@ -151,29 +155,47 @@ class HomeTopBar extends ConsumerWidget {
             ],
             ?trailing,
             const ThemeModeToggleButton(),
-            IconButton(
-              tooltip: 'Chats',
-              onPressed: () => context.push('/chats'),
-              icon: unreadMessages > 0
-                  ? Badge(
-                      label: Text(
-                        unreadMessages > 99 ? '99+' : '$unreadMessages',
-                      ),
-                      child: const Icon(Icons.forum_outlined),
-                    )
-                  : const Icon(Icons.forum_outlined),
-            ),
-            IconButton(
-              tooltip: 'Notifications',
-              onPressed: () => context.push('/notifications'),
-              icon: unreadCount > 0
-                  ? Badge(
-                      label: Text(unreadCount > 9 ? '9+' : '$unreadCount'),
-                      child: const Icon(Icons.notifications_outlined),
-                    )
-                  : const Icon(Icons.notifications_outlined),
-            ),
-            if (showSettings)
+            if (isGuest)
+              Padding(
+                padding: const EdgeInsets.only(left: 2),
+                child: TextButton(
+                  onPressed: () => context.push('/sign-in'),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    foregroundColor: scheme.primary,
+                  ),
+                  child: const Text(
+                    'Sign in',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              )
+            else ...[
+              IconButton(
+                tooltip: 'Chats',
+                onPressed: () => context.push('/chats'),
+                icon: unreadMessages > 0
+                    ? Badge(
+                        label: Text(
+                          unreadMessages > 99 ? '99+' : '$unreadMessages',
+                        ),
+                        child: const Icon(Icons.forum_outlined),
+                      )
+                    : const Icon(Icons.forum_outlined),
+              ),
+              IconButton(
+                tooltip: 'Notifications',
+                onPressed: () => context.push('/notifications'),
+                icon: unreadCount > 0
+                    ? Badge(
+                        label: Text(unreadCount > 9 ? '9+' : '$unreadCount'),
+                        child: const Icon(Icons.notifications_outlined),
+                      )
+                    : const Icon(Icons.notifications_outlined),
+              ),
+            ],
+            if (showSettings && !isGuest)
               IconButton(
                 tooltip: 'Settings',
                 onPressed: () => context.push('/settings'),

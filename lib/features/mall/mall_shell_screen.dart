@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/network/connectivity_service.dart';
@@ -9,6 +10,8 @@ import '../../core/utils/live_refresh_timer.dart';
 import '../../theme/app_tokens.dart';
 import '../../widgets/soft_surface.dart';
 import '../../widgets/theme_mode_toggle_button.dart';
+import '../auth/providers.dart';
+import '../auth/widgets/guest_browse_overlay.dart';
 import '../media/widgets/secure_media_image.dart';
 import 'data/mall_models.dart';
 import 'mall_buyer_hub_screen.dart';
@@ -169,7 +172,7 @@ class _MallShellScreenState extends ConsumerState<MallShellScreen>
                   ),
                   const SizedBox(height: AppSpacing.sm),
                   Text(
-                    'Launch with --dart-define=ENABLE_MALL=true to preview the Mall marketplace.',
+                    'Rebuild without --dart-define=ENABLE_MALL=false to enable the Mall marketplace.',
                     style: Theme.of(context).textTheme.bodySmall,
                     textAlign: TextAlign.center,
                   ),
@@ -190,56 +193,93 @@ class _MallShellScreenState extends ConsumerState<MallShellScreen>
       }
     });
     final discovery = ref.watch(mallDiscoveryProvider);
-    final myAccount = ref.watch(mallMyAccountProvider).asData?.value;
+    final signedIn = ref.watch(hasSessionProvider).asData?.value ?? false;
+    final myAccount = signedIn
+        ? ref.watch(mallMyAccountProvider).asData?.value
+        : null;
     final isSeller = myAccount?.isSeller == true;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('ISPilo Mall'),
         actions: [
-          const ThemeModeToggleButton(),
-          IconButton(
-            tooltip: 'My Cart',
-            icon: const Icon(Icons.shopping_cart_outlined),
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const MallBuyerHubScreen(initialTab: 0),
-                ),
-              );
-            },
-          ),
-          IconButton(
-            tooltip: 'Orders, Wishlist & Calculator',
-            icon: const Icon(Icons.dashboard_customize_outlined),
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const MallBuyerHubScreen(initialTab: 1),
-                ),
-              );
-            },
-          ),
-          TextButton.icon(
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) =>
-                      MallSellerStudioScreen(initialTab: isSeller ? 0 : 1),
-                ),
-              );
-            },
-            icon: Icon(
-              isSeller ? Icons.store_outlined : Icons.add_business_outlined,
-              size: 18,
+          if (signedIn) ...[
+            IconButton(
+              tooltip: 'My Cart',
+              icon: const Icon(Icons.shopping_cart_outlined),
+              onPressed: () async {
+                final allowed = await requireSignedIn(
+                  context,
+                  ref,
+                  next: '/mall',
+                  reason:
+                      'Sign in to open your Mall cart and return to the Mall.',
+                );
+                if (!allowed || !context.mounted) return;
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const MallBuyerHubScreen(initialTab: 0),
+                  ),
+                );
+              },
             ),
-            label: const Text('My Shop'),
-          ),
+            IconButton(
+              tooltip: 'Orders, Wishlist & Calculator',
+              icon: const Icon(Icons.dashboard_customize_outlined),
+              onPressed: () async {
+                final allowed = await requireSignedIn(
+                  context,
+                  ref,
+                  next: '/mall',
+                  reason: 'Sign in to open your orders and wishlist and return to the Mall.',
+                );
+                if (!allowed || !context.mounted) return;
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const MallBuyerHubScreen(initialTab: 1),
+                  ),
+                );
+              },
+            ),
+            TextButton.icon(
+              onPressed: () async {
+                final allowed = await requireSignedIn(
+                  context,
+                  ref,
+                  next: '/mall',
+                  reason: 'Sign in to manage your shop and return to the Mall.',
+                );
+                if (!allowed || !context.mounted) return;
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        MallSellerStudioScreen(initialTab: isSeller ? 0 : 1),
+                  ),
+                );
+              },
+              icon: Icon(
+                isSeller ? Icons.store_outlined : Icons.add_business_outlined,
+                size: 18,
+              ),
+              label: const Text('My Shop'),
+            ),
+          ] else
+            TextButton.icon(
+              onPressed: () => requireSignedIn(
+                context,
+                ref,
+                next: '/mall',
+                reason: 'Sign in to save products, add to cart, follow shops, and chat with sellers.',
+              ),
+              icon: const Icon(Icons.login_rounded, size: 18),
+              label: const Text('Sign in'),
+            ),
           IconButton(
             tooltip: 'Refresh live deals',
             icon: const Icon(Icons.refresh),
             onPressed: _refreshAll,
           ),
+          const ThemeModeToggleButton(),
         ],
       ),
       body: MallResponsiveFrame(
@@ -270,6 +310,7 @@ class _MallShellScreenState extends ConsumerState<MallShellScreen>
                 _runSearch();
               },
             ),
+            if (!signedIn) const _MallGuestReadOnlyBanner(),
             Expanded(
               child: discovery.when(
                 loading: () => const Center(child: CircularProgressIndicator()),
@@ -300,6 +341,7 @@ class _MallShellScreenState extends ConsumerState<MallShellScreen>
                   child: _MallMarketplaceBody(
                     snapshot: snapshot,
                     searchResult: _searchResult,
+                    signedIn: signedIn,
                     selectedParentCategoryId: _selectedParentCategoryId,
                     selectedSubCategoryId: _selectedSubCategoryId,
                     onCategorySelected: (parentId, subId) {
@@ -310,9 +352,11 @@ class _MallShellScreenState extends ConsumerState<MallShellScreen>
                       _runSearch();
                     },
                     onOpenListing: (item) {
-                      ref
-                          .read(mallRepositoryProvider)
-                          .recordListingClick(item.id);
+                      if (signedIn) {
+                        ref
+                            .read(mallRepositoryProvider)
+                            .recordListingClick(item.id);
+                      }
                       Navigator.of(context).push(
                         MaterialPageRoute<void>(
                           builder: (_) =>
@@ -332,6 +376,13 @@ class _MallShellScreenState extends ConsumerState<MallShellScreen>
                       );
                     },
                     onAddToCart: (item) async {
+                      final allowed = await requireSignedIn(
+                        context,
+                        ref,
+                        next: '/mall/listing/${Uri.encodeComponent(item.id)}',
+                        reason: 'Sign in to add this product to your cart and return to it.',
+                      );
+                      if (!allowed || !context.mounted) return;
                       try {
                         await ref
                             .read(mallRepositoryProvider)
@@ -347,7 +398,7 @@ class _MallShellScreenState extends ConsumerState<MallShellScreen>
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
-                              content: Text('Sign in to add to cart: $e'),
+                              content: Text('Could not add to cart: $e'),
                             ),
                           );
                         }
@@ -359,6 +410,50 @@ class _MallShellScreenState extends ConsumerState<MallShellScreen>
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _MallGuestReadOnlyBanner extends ConsumerWidget {
+  const _MallGuestReadOnlyBanner();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.xs,
+        AppSpacing.sm,
+        AppSpacing.xs,
+      ),
+      color: scheme.primaryContainer.withValues(alpha: 0.45),
+      child: Row(
+        children: [
+          Icon(Icons.visibility_outlined, size: 18, color: scheme.primary),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text(
+              'Browsing products read-only as a guest. Sign in to save, chat, follow, or buy.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onPrimaryContainer,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: () => requireSignedIn(
+              context,
+              ref,
+              next: '/mall',
+              reason: 'Sign in to save products, add to cart, follow shops, and chat with sellers.',
+            ),
+            child: const Text('Sign in'),
+          ),
+        ],
       ),
     );
   }
@@ -536,6 +631,7 @@ class _MallMarketplaceBody extends ConsumerWidget {
   const _MallMarketplaceBody({
     required this.snapshot,
     required this.searchResult,
+    required this.signedIn,
     required this.selectedParentCategoryId,
     required this.selectedSubCategoryId,
     required this.onCategorySelected,
@@ -546,6 +642,7 @@ class _MallMarketplaceBody extends ConsumerWidget {
 
   final MallDiscoverySnapshot snapshot;
   final MallSearchResult? searchResult;
+  final bool signedIn;
   final String? selectedParentCategoryId;
   final String? selectedSubCategoryId;
   final void Function(String? parentId, String? subId) onCategorySelected;
@@ -591,103 +688,184 @@ class _MallMarketplaceBody extends ConsumerWidget {
               separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.md),
               itemBuilder: (context, index) {
                 final sp = snapshot.sponsored[index];
-                return SizedBox(
-                  width: 260,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(AppRadius.md),
-                    onTap: () async {
-                      final destination = sp.targetUrl.trim();
-                      final uri = Uri.tryParse(destination);
-                      if ((sp.targetType == 'url' ||
-                              sp.targetType == 'external') &&
-                          uri?.scheme == 'https') {
-                        await openExternalShareUrl(destination);
-                        return;
-                      }
-                      if (sp.targetType == 'listing' &&
-                          sp.targetId.isNotEmpty) {
-                        try {
+                return _SponsorshipImpressionTracker(
+                  ad: sp,
+                  signedIn: signedIn,
+                  child: SizedBox(
+                    width: 260,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                      onTap: () async {
+                        if (signedIn && sp.id.isNotEmpty) {
                           await ref
                               .read(mallRepositoryProvider)
-                              .recordListingClick(sp.targetId);
-                          final detail = await ref
-                              .read(mallRepositoryProvider)
-                              .fetchListingDetail(sp.targetId);
+                              .recordSponsorshipClick(sp.id);
+                        }
+                        final destination = sp.targetUrl.trim();
+                        final uri = Uri.tryParse(destination);
+                        if (destination.isNotEmpty && uri?.scheme == 'https') {
+                          await openExternalShareUrl(destination);
+                          return;
+                        }
+                        if (destination.startsWith('/')) {
                           if (context.mounted) {
+                            final router = GoRouter.maybeOf(context);
+                            if (router != null) {
+                              router.push(destination);
+                            } else {
+                              Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => const MallShellScreen(),
+                                ),
+                              );
+                            }
+                          }
+                          return;
+                        }
+                        if (sp.targetType == 'listing' &&
+                            sp.targetId.isNotEmpty) {
+                          try {
+                            if (signedIn) {
+                              await ref
+                                  .read(mallRepositoryProvider)
+                                  .recordListingClick(sp.targetId);
+                            }
+                            final detail = await ref
+                                .read(mallRepositoryProvider)
+                                .fetchListingDetail(sp.targetId);
+                            if (context.mounted) {
+                              Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => MallProductDetailScreen(
+                                    initialListing: detail.listing,
+                                  ),
+                                ),
+                              );
+                            }
+                          } catch (_) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'This promoted product is unavailable.',
+                                  ),
+                                ),
+                              );
+                            }
+                          }
+                          return;
+                        }
+                        if (sp.targetType == 'shop' && sp.targetId.isNotEmpty) {
+                          MallShopSummary? shop;
+                          for (final candidate in snapshot.shops) {
+                            if (candidate.id == sp.targetId ||
+                                candidate.slug == sp.targetId) {
+                              shop = candidate;
+                              break;
+                            }
+                          }
+                          if (shop == null) {
+                            try {
+                              final fresh = await ref
+                                  .read(mallRepositoryProvider)
+                                  .fetchDiscovery();
+                              for (final candidate in fresh.shops) {
+                                if (candidate.id == sp.targetId ||
+                                    candidate.slug == sp.targetId) {
+                                  shop = candidate;
+                                  break;
+                                }
+                              }
+                            } catch (_) {}
+                          }
+                          if (!context.mounted) return;
+                          if (shop != null) {
+                            final matchedShop = shop;
                             Navigator.of(context).push(
                               MaterialPageRoute<void>(
-                                builder: (_) => MallProductDetailScreen(
-                                  initialListing: detail.listing,
+                                builder: (_) => MallShopStorefrontScreen(
+                                  shopSlug: matchedShop.slug,
+                                  shopName: matchedShop.name,
                                 ),
                               ),
                             );
-                          }
-                        } catch (_) {
-                          if (context.mounted) {
+                          } else if (!RegExp(r'^[0-9a-fA-F-]{36}$')
+                              .hasMatch(sp.targetId)) {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => MallShopStorefrontScreen(
+                                  shopSlug: sp.targetId,
+                                  shopName: sp.headline,
+                                ),
+                              ),
+                            );
+                          } else {
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
                                 content: Text(
-                                  'This promoted product is unavailable.',
+                                  'This promoted shop is unavailable.',
                                 ),
                               ),
                             );
                           }
+                          return;
                         }
-                        return;
-                      }
-                      if (context.mounted) {
-                        Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => const MallShellScreen(),
-                          ),
-                        );
-                      }
-                    },
-                    child: SoftSurface(
-                      padding: const EdgeInsets.all(AppSpacing.md),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
+                        if (context.mounted) {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const MallShellScreen(),
                             ),
-                            decoration: BoxDecoration(
-                              color: Colors.deepOrange.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              'SPONSORED DEAL',
-                              style: textTheme.labelSmall?.copyWith(
-                                color: Colors.deepOrange,
-                                fontWeight: FontWeight.w800,
+                          );
+                        }
+                      },
+                      child: SoftSurface(
+                        padding: const EdgeInsets.all(AppSpacing.md),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
                               ),
-                            ),
-                          ),
-                          Text(
-                            sp.headline,
-                            style: textTheme.titleSmall,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          Row(
-                            children: [
-                              const Icon(Icons.open_in_new_rounded, size: 14),
-                              const SizedBox(width: 4),
-                              Text(
-                                sp.targetType == 'listing'
-                                    ? 'View product & message seller'
-                                    : 'View shop',
+                              decoration: BoxDecoration(
+                                color: Colors.deepOrange.withValues(
+                                  alpha: 0.14,
+                                ),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                'SPONSORED DEAL',
                                 style: textTheme.labelSmall?.copyWith(
-                                  color: scheme.primary,
-                                  fontWeight: FontWeight.w700,
+                                  color: Colors.deepOrange,
+                                  fontWeight: FontWeight.w800,
                                 ),
                               ),
-                            ],
-                          ),
-                        ],
+                            ),
+                            Text(
+                              sp.headline,
+                              style: textTheme.titleSmall,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            Row(
+                              children: [
+                                const Icon(Icons.open_in_new_rounded, size: 14),
+                                const SizedBox(width: 4),
+                                Text(
+                                  sp.targetType == 'listing'
+                                      ? 'View product & message seller'
+                                      : 'View shop',
+                                  style: textTheme.labelSmall?.copyWith(
+                                    color: scheme.primary,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -720,7 +898,7 @@ class _MallMarketplaceBody extends ConsumerWidget {
                     item: item,
                     onTap: () => onOpenListing(item),
                     onShopTap: () => onOpenShop(item.shopSlug, item.shopName),
-                    onAddToCart: () => onAddToCart(item),
+                    onAddToCart: signedIn ? () => onAddToCart(item) : null,
                   ),
                 );
               },
@@ -752,7 +930,7 @@ class _MallMarketplaceBody extends ConsumerWidget {
                     highlightViews: true,
                     onTap: () => onOpenListing(item),
                     onShopTap: () => onOpenShop(item.shopSlug, item.shopName),
-                    onAddToCart: () => onAddToCart(item),
+                    onAddToCart: signedIn ? () => onAddToCart(item) : null,
                   ),
                 );
               },
@@ -940,7 +1118,7 @@ class _MallMarketplaceBody extends ConsumerWidget {
                 item: item,
                 onTap: () => onOpenListing(item),
                 onShopTap: () => onOpenShop(item.shopSlug, item.shopName),
-                onAddToCart: () => onAddToCart(item),
+                onAddToCart: signedIn ? () => onAddToCart(item) : null,
               );
             },
           ),
@@ -1009,14 +1187,14 @@ class _MallProductCard extends StatelessWidget {
     required this.item,
     required this.onTap,
     required this.onShopTap,
-    required this.onAddToCart,
+    this.onAddToCart,
     this.highlightViews = false,
   });
 
   final MallListingSummary item;
   final VoidCallback onTap;
   final VoidCallback onShopTap;
-  final VoidCallback onAddToCart;
+  final VoidCallback? onAddToCart;
   final bool highlightViews;
 
   @override
@@ -1099,30 +1277,31 @@ class _MallProductCard extends StatelessWidget {
                         ),
                       ),
                     ),
-                  // Circular quick-add "+" button
-                  Positioned(
-                    top: 5,
-                    right: 5,
-                    child: Material(
-                      color: isDark
-                          ? Colors.black.withValues(alpha: 0.65)
-                          : const Color(0xFF2B2B2B).withValues(alpha: 0.82),
-                      shape: const CircleBorder(),
-                      child: InkWell(
-                        customBorder: const CircleBorder(),
-                        onTap: onAddToCart,
-                        child: const SizedBox(
-                          width: 24,
-                          height: 24,
-                          child: Icon(
-                            Icons.add_rounded,
-                            size: 16,
-                            color: Colors.white,
+                  // Circular quick-add "+" button (signed-in shoppers only)
+                  if (onAddToCart != null)
+                    Positioned(
+                      top: 5,
+                      right: 5,
+                      child: Material(
+                        color: isDark
+                            ? Colors.black.withValues(alpha: 0.65)
+                            : const Color(0xFF2B2B2B).withValues(alpha: 0.82),
+                        shape: const CircleBorder(),
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: onAddToCart,
+                          child: const SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: Icon(
+                              Icons.add_rounded,
+                              size: 16,
+                              color: Colors.white,
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -1220,6 +1399,15 @@ class _MallProductCard extends StatelessWidget {
                   const SizedBox(height: 2),
                   Row(
                     children: [
+                      MallShopProfileAvatar(
+                        shopName: item.shopName.isNotEmpty
+                            ? item.shopName
+                            : 'Shop',
+                        shopAvatarUrl: item.shopLogoUrl,
+                        ownerAvatarUrl: item.shopOwnerAvatarUrl,
+                        radius: 7.5,
+                      ),
+                      const SizedBox(width: 4),
                       Expanded(
                         child: GestureDetector(
                           onTap: onShopTap,
@@ -1263,5 +1451,42 @@ class _MallProductCard extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+class _SponsorshipImpressionTracker extends ConsumerStatefulWidget {
+  const _SponsorshipImpressionTracker({
+    required this.ad,
+    required this.signedIn,
+    required this.child,
+  });
+
+  final MallSponsoredItem ad;
+  final bool signedIn;
+  final Widget child;
+
+  @override
+  ConsumerState<_SponsorshipImpressionTracker> createState() =>
+      _SponsorshipImpressionTrackerState();
+}
+
+class _SponsorshipImpressionTrackerState
+    extends ConsumerState<_SponsorshipImpressionTracker> {
+  bool _recorded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_recorded && widget.signedIn && widget.ad.id.isNotEmpty) {
+      _recorded = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(
+          ref
+              .read(mallRepositoryProvider)
+              .recordSponsorshipImpression(widget.ad.id),
+        );
+      });
+    }
+    return widget.child;
   }
 }

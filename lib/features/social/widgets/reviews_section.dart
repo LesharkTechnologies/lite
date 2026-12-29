@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../theme/app_tokens.dart';
 import '../../auth/providers.dart';
+import '../../auth/widgets/guest_browse_overlay.dart';
 import '../../profile/providers.dart';
 import '../data/social_repository.dart';
 import '../providers.dart';
@@ -45,6 +46,39 @@ class _FollowFavoriteBarState extends ConsumerState<FollowFavoriteBar> {
     final stats = statsAsync.asData?.value;
     final isFollowing = stats?.isFollowing ?? false;
     final followers = stats?.followersCount ?? 0;
+    final profileRoute = widget.entityType == 'isp'
+        ? '/isps/${Uri.encodeComponent(widget.entityId)}'
+        : '/technicians/${Uri.encodeComponent(widget.entityId)}';
+
+    if (!hasSession) {
+      return Wrap(
+        spacing: AppSpacing.sm,
+        runSpacing: AppSpacing.xs,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Chip(
+            visualDensity: VisualDensity.compact,
+            avatar: const Icon(Icons.visibility_outlined, size: 16),
+            label: Text(
+              followers > 0
+                  ? '$followers followers · Read-only profile'
+                  : 'Read-only profile',
+            ),
+          ),
+          TextButton.icon(
+            onPressed: () => requireSignedIn(
+              context,
+              ref,
+              next: profileRoute,
+              reason:
+                  'Sign in to follow or save this profile and return to it.',
+            ),
+            icon: const Icon(Icons.login_rounded, size: 17),
+            label: const Text('Sign in to follow or save'),
+          ),
+        ],
+      );
+    }
 
     return Wrap(
       spacing: AppSpacing.sm,
@@ -52,7 +86,7 @@ class _FollowFavoriteBarState extends ConsumerState<FollowFavoriteBar> {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         FilledButton.tonalIcon(
-          onPressed: !hasSession || _busyFollow
+          onPressed: _busyFollow
               ? null
               : () async {
                   setState(() => _busyFollow = true);
@@ -88,7 +122,7 @@ class _FollowFavoriteBarState extends ConsumerState<FollowFavoriteBar> {
         ),
         IconButton.filledTonal(
           tooltip: isFav ? 'Remove from favorites' : 'Save to favorites',
-          onPressed: !hasSession || _busyFav
+          onPressed: _busyFav
               ? null
               : () async {
                   setState(() => _busyFav = true);
@@ -164,6 +198,16 @@ class _EntityReviewsSectionState extends ConsumerState<EntityReviewsSection> {
       );
       return;
     }
+    final profileRoute = widget.entityType == 'isp'
+        ? '/isps/${Uri.encodeComponent(widget.entityId)}'
+        : '/technicians/${Uri.encodeComponent(widget.entityId)}';
+    final allowed = await requireSignedIn(
+      context,
+      ref,
+      next: profileRoute,
+      reason: 'Sign in to post a review and return to this profile.',
+    );
+    if (!allowed || !mounted) return;
     setState(() => _submitting = true);
     try {
       final repo = ref.read(socialRepositoryProvider);
@@ -200,6 +244,16 @@ class _EntityReviewsSectionState extends ConsumerState<EntityReviewsSection> {
   }
 
   Future<void> _reportReview(ReviewItem item) async {
+    final profileRoute = widget.entityType == 'isp'
+        ? '/isps/${Uri.encodeComponent(widget.entityId)}'
+        : '/technicians/${Uri.encodeComponent(widget.entityId)}';
+    final allowed = await requireSignedIn(
+      context,
+      ref,
+      next: profileRoute,
+      reason: 'Sign in to report a review and return to this profile.',
+    );
+    if (!allowed || !mounted) return;
     final ctrl = TextEditingController();
     final reason = await showDialog<String>(
       context: context,
@@ -245,8 +299,13 @@ class _EntityReviewsSectionState extends ConsumerState<EntityReviewsSection> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final role = ref.watch(sessionRoleProvider).asData?.value?.toLowerCase();
-    final currentProfile = ref.watch(currentProfileProvider).asData?.value;
+    final hasSession = ref.watch(hasSessionProvider).asData?.value ?? false;
+    final role = hasSession
+        ? ref.watch(sessionRoleProvider).asData?.value?.toLowerCase()
+        : null;
+    final currentProfile = hasSession
+        ? ref.watch(currentProfileProvider).asData?.value
+        : null;
     final reviewsAsync = widget.entityType == 'isp'
         ? ref.watch(ispReviewsProvider(widget.entityId))
         : ref.watch(technicianReviewsProvider(widget.entityId));
@@ -348,49 +407,66 @@ class _EntityReviewsSectionState extends ConsumerState<EntityReviewsSection> {
                           ],
                         ),
                         subtitle: Text(r.comment),
-                        trailing: PopupMenuButton<String>(
-                          itemBuilder: (ctx) => [
-                            const PopupMenuItem(
-                              value: 'helpful',
-                              child: Text('Mark helpful'),
-                            ),
-                            const PopupMenuItem(
-                              value: 'unhelpful',
-                              child: Text('Remove helpful'),
-                            ),
-                            if (currentProfile != null &&
-                                currentProfile.userId == r.authorId)
-                              const PopupMenuItem(
-                                value: 'delete',
-                                child: Text('Delete review'),
+                        trailing: !hasSession
+                            ? null
+                            : PopupMenuButton<String>(
+                                itemBuilder: (ctx) => [
+                                  const PopupMenuItem(
+                                    value: 'helpful',
+                                    child: Text('Mark helpful'),
+                                  ),
+                                  const PopupMenuItem(
+                                    value: 'unhelpful',
+                                    child: Text('Remove helpful'),
+                                  ),
+                                  if (currentProfile != null &&
+                                      currentProfile.userId == r.authorId)
+                                    const PopupMenuItem(
+                                      value: 'delete',
+                                      child: Text('Delete review'),
+                                    ),
+                                  const PopupMenuItem(
+                                    value: 'report',
+                                    child: Text('Report review'),
+                                  ),
+                                ],
+                                onSelected: (action) async {
+                                  final profileRoute =
+                                      widget.entityType == 'isp'
+                                      ? '/isps/${Uri.encodeComponent(widget.entityId)}'
+                                      : '/technicians/${Uri.encodeComponent(widget.entityId)}';
+                                  final allowed = await requireSignedIn(
+                                    context,
+                                    ref,
+                                    next: profileRoute,
+                                    reason: 'Sign in to manage reviews and return to this profile.',
+                                  );
+                                  if (!allowed) return;
+                                  final repo = ref.read(
+                                    socialRepositoryProvider,
+                                  );
+                                  if (action == 'helpful') {
+                                    await repo.react('review', r.id, 'helpful');
+                                  } else if (action == 'unhelpful') {
+                                    await repo.unreact('review', r.id);
+                                  } else if (action == 'delete') {
+                                    await repo.deleteReview(r.id);
+                                    if (widget.entityType == 'isp') {
+                                      ref.invalidate(
+                                        ispReviewsProvider(widget.entityId),
+                                      );
+                                    } else {
+                                      ref.invalidate(
+                                        technicianReviewsProvider(
+                                          widget.entityId,
+                                        ),
+                                      );
+                                    }
+                                  } else if (action == 'report') {
+                                    await _reportReview(r);
+                                  }
+                                },
                               ),
-                            const PopupMenuItem(
-                              value: 'report',
-                              child: Text('Report review'),
-                            ),
-                          ],
-                          onSelected: (action) async {
-                            final repo = ref.read(socialRepositoryProvider);
-                            if (action == 'helpful') {
-                              await repo.react('review', r.id, 'helpful');
-                            } else if (action == 'unhelpful') {
-                              await repo.unreact('review', r.id);
-                            } else if (action == 'delete') {
-                              await repo.deleteReview(r.id);
-                              if (widget.entityType == 'isp') {
-                                ref.invalidate(
-                                  ispReviewsProvider(widget.entityId),
-                                );
-                              } else {
-                                ref.invalidate(
-                                  technicianReviewsProvider(widget.entityId),
-                                );
-                              }
-                            } else if (action == 'report') {
-                              await _reportReview(r);
-                            }
-                          },
-                        ),
                       ),
                   ],
                 );

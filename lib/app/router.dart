@@ -15,7 +15,9 @@ import '../features/discovery/compare_plans_screen.dart';
 import '../features/discovery/isp_detail_screen.dart';
 import '../features/discovery/marketplace_screen.dart';
 import '../features/mall/mall_admin_console_screen.dart';
+import '../features/mall/mall_product_detail_screen.dart';
 import '../features/mall/mall_shell_screen.dart';
+import '../features/mall/mall_shop_storefront_screen.dart';
 import '../features/discovery/technician_detail_screen.dart';
 import '../features/discovery/data/isp_card.dart';
 import '../features/discovery/data/technician_card.dart';
@@ -71,10 +73,10 @@ import '../features/stack/stack_history_screen.dart';
 import '../features/stack/stack_hidden_screen.dart';
 import '../core/security/secure_screen.dart';
 import '../core/utils/session_route_memory.dart';
+import 'guest_browse_policy.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
   final refresh = ValueNotifier<int>(0);
-  String? pendingAuthNext;
   ref.listen(hasSessionProvider, (prev, next) {
     if (prev?.asData?.value == true && next.asData?.value == false) {
       SessionRouteMemory.clear();
@@ -89,59 +91,23 @@ final routerProvider = Provider<GoRouter>((ref) {
     refreshListenable: refresh,
     redirect: (context, state) async {
       final loc = state.uri.path;
-      final isAuthPath =
-          loc == '/sign-in' ||
-          loc == '/register' ||
-          loc == '/verify-phone' ||
-          loc == '/forgot-password' ||
-          loc == '/reset-password' ||
-          loc == '/sign-in/verify' ||
-          loc.startsWith('/sign-in/');
-
-      final isStackReadOnlyPath =
-          loc == '/stack' ||
-          loc == '/stack/home' ||
-          loc == '/stack/search' ||
-          loc == '/stack/categories' ||
-          loc.startsWith('/stack/categories/') ||
-          (loc.startsWith('/stack/questions/') &&
-              loc != '/stack/questions/ask' &&
-              !loc.endsWith('/answer') &&
-              !loc.endsWith('/edit') &&
-              !loc.endsWith('/history'));
-
-      final isPublicBrowsePath =
-          loc == '/marketplace' ||
-          loc == '/mall' ||
-          loc == '/compare-plans' ||
-          loc == '/area-check' ||
-          loc == '/search' ||
-          loc == '/market-summary' ||
-          loc == '/briefings' ||
-          loc.startsWith('/briefings/') ||
-          loc.startsWith('/isps/') ||
-          loc.startsWith('/technicians/') ||
-          loc.startsWith('/social/posts/') ||
-          loc.startsWith('/social/user/') ||
-          loc.startsWith('/quotation/') ||
-          (loc.startsWith('/jobs/') && !loc.endsWith('/chat')) ||
-          isStackReadOnlyPath;
+      final isAuthPath = isAuthAppPath(loc);
+      final isPublicBrowsePath = isGuestBrowsePath(loc);
 
       final hasSession = await ref.read(hasSessionProvider.future);
       if (!hasSession && !isAuthPath && !isPublicBrowsePath) {
         final target = state.uri.toString();
         if (target.isNotEmpty && target != '/') {
-          pendingAuthNext = target;
+          ref
+              .read(authContinuationProvider.notifier)
+              .rememberAfterSignIn(target);
           return '/sign-in?next=${Uri.encodeQueryComponent(target)}';
         }
         return '/sign-in';
       }
       if (hasSession && isAuthPath) {
-        final next = state.uri.queryParameters['next'] ?? pendingAuthNext;
-        pendingAuthNext = null;
-        if (next != null && next.startsWith('/') && !next.startsWith('//')) {
-          return next;
-        }
+        final next = safePostAuthDestination(state.uri.queryParameters['next']);
+        if (next != null) return next;
         return '/';
       }
       if (hasSession) {
@@ -209,12 +175,14 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => SocialChatScreen(
           recipientId: state.pathParameters['userId']!,
           recipientName: state.uri.queryParameters['name'] ?? 'ISPilo user',
+          recipientAvatar: state.uri.queryParameters['avatar'] ?? '',
         ),
       ),
       GoRoute(
         path: '/social/search',
         builder: (context, state) => const SocialUserSearchScreen(),
       ),
+      GoRoute(path: '/social/users', redirect: (_, _) => '/social/search'),
       GoRoute(
         path: '/social/user/:userId',
         builder: (context, state) => SocialUserProfileScreen(
@@ -366,6 +334,19 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/mall',
         builder: (context, state) => const MallShellScreen(),
+      ),
+      GoRoute(
+        path: '/mall/listing/:id',
+        builder: (context, state) => MallProductDetailScreen.byId(
+          listingId: state.pathParameters['id']!,
+        ),
+      ),
+      GoRoute(
+        path: '/mall/shop/:slug',
+        builder: (context, state) => MallShopStorefrontScreen(
+          shopSlug: state.pathParameters['slug']!,
+          shopName: state.uri.queryParameters['name'] ?? '',
+        ),
       ),
       GoRoute(
         path: '/compare-plans',

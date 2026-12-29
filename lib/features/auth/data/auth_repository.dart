@@ -185,6 +185,21 @@ class AuthFailure implements Exception {
         statusCode: status,
       );
     }
+    if (status == 409) {
+      final innerData = data is Map ? data['data'] : null;
+      final isUsernameField =
+          (innerData is Map && innerData['field']?.toString() == 'username') ||
+          (message != null &&
+              (message.toLowerCase().contains('username') ||
+                  message.toLowerCase().contains('not available')));
+      if (isUsernameField) {
+        return AuthFailure(
+          AuthFailureKind.invalid,
+          serverMessage: message ?? 'That username is already taken.',
+          statusCode: status,
+        );
+      }
+    }
     if (status == 409 ||
         (message != null &&
             (message.toLowerCase().contains('already exists') ||
@@ -236,6 +251,20 @@ class AuthFailure implements Exception {
   }
 }
 
+class UsernameAvailability {
+  const UsernameAvailability({
+    required this.username,
+    required this.available,
+    required this.message,
+    this.suggestions = const [],
+  });
+
+  final String username;
+  final bool available;
+  final String message;
+  final List<String> suggestions;
+}
+
 /// Flutter client for the existing hosted auth routes; this does not modify
 /// server behavior or expose raw API messages to screens.
 class AuthRepository {
@@ -246,6 +275,31 @@ class AuthRepository {
   final TokenStore _tokens;
   final AuthSessionCoordinator _sessions;
   LogoutResult? lastLogoutResult;
+
+  Future<UsernameAvailability> checkUsername(String rawUsername) async {
+    final clean = rawUsername.trim().replaceFirst(RegExp(r'^@+'), '');
+    final res = await _dio.get<Object?>(
+      '/auth/username/check',
+      queryParameters: {'username': clean},
+    );
+    final root = res.data;
+    final data = (root is Map && root['data'] is Map)
+        ? Map<String, dynamic>.from(root['data'] as Map)
+        : (root is Map ? Map<String, dynamic>.from(root) : <String, dynamic>{});
+    final rawSuggestions = data['suggestions'];
+    final suggestions = rawSuggestions is List
+        ? rawSuggestions
+              .map((e) => e.toString().trim())
+              .where((s) => s.isNotEmpty)
+              .toList(growable: false)
+        : const <String>[];
+    return UsernameAvailability(
+      username: (data['username'] ?? clean).toString(),
+      available: data['available'] == true,
+      message: (data['message'] ?? '').toString(),
+      suggestions: suggestions,
+    );
+  }
 
   Future<PendingOtp> register({
     required String name,

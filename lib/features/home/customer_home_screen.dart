@@ -10,6 +10,7 @@ import '../../core/utils/live_refresh_timer.dart';
 import '../../theme/app_tokens.dart';
 import '../../widgets/brand_mark.dart';
 import '../../widgets/county_picker_sheet.dart';
+import '../auth/providers.dart';
 import '../briefings/widgets/isp_briefing_card.dart';
 import '../discovery/data/isp_card.dart';
 import '../discovery/data/technician_card.dart';
@@ -67,20 +68,23 @@ class _CustomerHomeScreenState extends ConsumerState<CustomerHomeScreen>
 
   void _refreshTab(int tab) {
     final county = ref.read(selectedCountyProvider);
-    ref.invalidate(unreadNotificationCountProvider);
+    final signedIn = ref.read(hasSessionProvider).asData?.value ?? false;
+    if (signedIn) ref.invalidate(unreadNotificationCountProvider);
     if (tab == 0) {
       ref.invalidate(allIspsProvider(county));
       ref.invalidate(allTechniciansProvider(county));
-      ref.invalidate(customerRequestsProvider);
-      ref.invalidate(quotationsProvider(null));
-      ref.invalidate(currentProfileProvider);
+      if (signedIn) {
+        ref.invalidate(customerRequestsProvider);
+        ref.invalidate(quotationsProvider(null));
+        ref.invalidate(currentProfileProvider);
+      }
     } else if (tab == 1) {
       ref.invalidate(allIspsProvider(county));
       ref.invalidate(allTechniciansProvider(county));
     } else if (tab == 2) {
-      ref.invalidate(currentProfileProvider);
+      if (signedIn) ref.invalidate(currentProfileProvider);
     } else if (tab == 3) {
-      ref.invalidate(customerRequestsProvider);
+      if (signedIn) ref.invalidate(customerRequestsProvider);
     }
   }
 
@@ -262,40 +266,68 @@ class _CustomerOverview extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
     final seed = ref.watch(homeRefreshSeedProvider);
     final county = ref.watch(selectedCountyProvider);
-    final profile = ref.watch(currentProfileProvider).asData?.value;
+    final signedIn = ref.watch(hasSessionProvider).asData?.value ?? false;
+    final profile = signedIn
+        ? ref.watch(currentProfileProvider).asData?.value
+        : null;
     final name = profile?.name.trim() ?? '';
     final ispsAsync = ref.watch(allIspsProvider(county));
     final techniciansAsync = ref.watch(allTechniciansProvider(county));
     final mallEnabled = ref.watch(mallEnabledProvider);
-    final unreadCount =
-        ref.watch(unreadNotificationCountProvider).asData?.value ?? 0;
-    final requestsCount =
-        ref.watch(customerRequestsProvider).asData?.value.length ?? 0;
-    final quotesCount =
-        ref.watch(quotationsProvider(null)).asData?.value.length ?? 0;
+    final unreadCount = signedIn
+        ? ref.watch(unreadNotificationCountProvider).asData?.value ?? 0
+        : 0;
+    final requestsCount = signedIn
+        ? ref.watch(customerRequestsProvider).asData?.value.length ?? 0
+        : 0;
+    final quotesCount = signedIn
+        ? ref.watch(quotationsProvider(null)).asData?.value.length ?? 0
+        : 0;
     final areaLabel = county == null || county.isEmpty ? 'Kenya' : county;
 
-    final stats = <HomeStat>[
-      HomeStat(
-        value: '$requestsCount',
-        label: 'My requests',
-        icon: Icons.receipt_long_rounded,
-        onTap: onOpenRequests,
-      ),
-      HomeStat(
-        value: 'New',
-        label: 'Request quote',
-        icon: Icons.add_task_rounded,
-        highlighted: true,
-        onTap: () => context.push('/requests/new'),
-      ),
-      HomeStat(
-        value: '$quotesCount',
-        label: 'Quotations',
-        icon: Icons.request_quote_outlined,
-        onTap: () => context.push('/quotations'),
-      ),
-    ];
+    final stats = signedIn
+        ? <HomeStat>[
+            HomeStat(
+              value: '$requestsCount',
+              label: 'My requests',
+              icon: Icons.receipt_long_rounded,
+              onTap: onOpenRequests,
+            ),
+            HomeStat(
+              value: 'New',
+              label: 'Request quote',
+              icon: Icons.add_task_rounded,
+              highlighted: true,
+              onTap: () => context.push('/requests/new'),
+            ),
+            HomeStat(
+              value: '$quotesCount',
+              label: 'Quotations',
+              icon: Icons.request_quote_outlined,
+              onTap: () => context.push('/quotations'),
+            ),
+          ]
+        : <HomeStat>[
+            HomeStat(
+              value: 'ISPs',
+              label: 'Find providers',
+              icon: Icons.router_outlined,
+              highlighted: true,
+              onTap: () => onOpenDirectory('isp'),
+            ),
+            HomeStat(
+              value: 'Techs',
+              label: 'Find technicians',
+              icon: Icons.handyman_outlined,
+              onTap: () => onOpenDirectory('technician'),
+            ),
+            HomeStat(
+              value: 'Q&A',
+              label: 'ISPilo Stack',
+              icon: Icons.forum_outlined,
+              onTap: () => context.push('/stack'),
+            ),
+          ];
 
     final quickItems = <HomeQuickItem>[
       HomeQuickItem(
@@ -316,18 +348,20 @@ class _CustomerOverview extends ConsumerWidget {
         tone: HomeTone.tertiary,
         onTap: () => context.push('/compare-plans'),
       ),
-      HomeQuickItem(
-        icon: Icons.subscriptions_outlined,
-        label: 'My plans',
-        tone: HomeTone.tertiary,
-        onTap: () => context.push('/my/subscriptions'),
-      ),
-      HomeQuickItem(
-        icon: Icons.receipt_long_outlined,
-        label: 'Billing',
-        tone: HomeTone.neutral,
-        onTap: () => context.push('/billing-systems'),
-      ),
+      if (signedIn) ...[
+        HomeQuickItem(
+          icon: Icons.subscriptions_outlined,
+          label: 'My plans',
+          tone: HomeTone.tertiary,
+          onTap: () => context.push('/my/subscriptions'),
+        ),
+        HomeQuickItem(
+          icon: Icons.receipt_long_outlined,
+          label: 'Billing',
+          tone: HomeTone.neutral,
+          onTap: () => context.push('/billing-systems'),
+        ),
+      ],
       HomeQuickItem(
         icon: Icons.newspaper_rounded,
         label: 'ISP briefing',
@@ -370,12 +404,14 @@ class _CustomerOverview extends ConsumerWidget {
           ref
               .refresh(allTechniciansProvider(county).future)
               .then((_) {}, onError: (_, _) {}),
-          ref
-              .refresh(customerRequestsProvider.future)
-              .then((_) {}, onError: (_, _) {}),
-          ref
-              .refresh(quotationsProvider(null).future)
-              .then((_) {}, onError: (_, _) {}),
+          if (signedIn)
+            ref
+                .refresh(customerRequestsProvider.future)
+                .then((_) {}, onError: (_, _) {}),
+          if (signedIn)
+            ref
+                .refresh(quotationsProvider(null).future)
+                .then((_) {}, onError: (_, _) {}),
           if (mallEnabled)
             ref
                 .refresh(mallDiscoveryProvider.future)
@@ -399,12 +435,15 @@ class _CustomerOverview extends ConsumerWidget {
         children: [
           HomeTopBar(
             title: ref.strings.welcomeToIspilo,
-            subtitle: name.isNotEmpty
-                ? '${ref.strings.isSw ? 'Habari' : 'Hello'}, ${name.split(' ').first} · ${ref.strings.isSw ? 'Mteja' : 'Customer'}'
-                : ref.strings.customerSubtitle,
+            subtitle: signedIn
+                ? (profile?.displayHandle.isNotEmpty == true || name.isNotEmpty)
+                      ? '${ref.strings.isSw ? 'Habari' : 'Hello'}, ${profile != null && profile.username.trim().isNotEmpty ? profile.displayHandle : name.split(' ').first} · ${ref.strings.isSw ? 'Mteja' : 'Customer'}'
+                      : ref.strings.customerSubtitle
+                : ref.strings.keepBrowsingGuest,
             unreadCount: unreadCount,
             avatarUrl: profile?.avatarUrl,
             showSettings: false,
+            isGuest: !signedIn,
             trailing: ActionChip(
               avatar: Icon(
                 Icons.location_on_outlined,
@@ -415,6 +454,11 @@ class _CustomerOverview extends ConsumerWidget {
               onPressed: () => _chooseCounty(context, ref, county),
             ),
           ),
+
+          if (!signedIn) ...[
+            const SizedBox(height: AppSpacing.sm),
+            const _GuestBrowseBanner(),
+          ],
 
           const SizedBox(height: AppSpacing.md),
 
@@ -451,8 +495,9 @@ class _CustomerOverview extends ConsumerWidget {
             ),
             error: (_, _) => const SizedBox.shrink(),
             data: (snapshot) {
-              final selfId =
-                  ref.watch(currentProfileProvider).asData?.value.userId ?? '';
+              final selfId = signedIn
+                  ? ref.watch(currentProfileProvider).asData?.value.userId ?? ''
+                  : '';
               final others = shuffleHomeItems(
                 snapshot.cards
                     .where((c) => c.id != selfId)
@@ -511,6 +556,81 @@ class _CustomerOverview extends ConsumerWidget {
 
           // ── 8. Mixed 5 Social Posts + 5 Stack Questions ───────────────
           HomeCommunityMixSection(seed: seed),
+        ],
+      ),
+    );
+  }
+}
+
+class _GuestBrowseBanner extends ConsumerWidget {
+  const _GuestBrowseBanner();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final strings = ref.strings;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+      decoration: BoxDecoration(
+        color: scheme.primaryContainer.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: scheme.primary.withValues(alpha: 0.18)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: scheme.surface.withValues(alpha: 0.85),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              Icons.explore_outlined,
+              size: 19,
+              color: scheme.primary,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  strings.isSw
+                      ? 'Unatafuta kama mgeni'
+                      : 'You are browsing as a guest',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: scheme.onPrimaryContainer,
+                  ),
+                ),
+                const SizedBox(height: 1),
+                Text(
+                  strings.isSw
+                      ? 'Kurasa za umma, bidhaa za Mall na maoni ziko wazi. Ingia ili kuchapisha, kuomba, kuhifadhi au kuzungumza.'
+                      : 'Browse ISPs, technicians, Mall products, social, and Stack read-only. Sign in to post, request, save, or chat.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onPrimaryContainer.withValues(alpha: 0.82),
+                    height: 1.25,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 4),
+          TextButton(
+            onPressed: () => context.push('/sign-in'),
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+            ),
+            child: Text(
+              strings.signIn,
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
         ],
       ),
     );

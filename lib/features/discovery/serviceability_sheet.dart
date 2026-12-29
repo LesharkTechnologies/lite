@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_providers.dart';
 import '../../theme/app_tokens.dart';
+import '../auth/widgets/guest_browse_overlay.dart';
 import 'data/geo_serviceability_repository.dart';
 
 class ServiceabilitySheet extends ConsumerStatefulWidget {
@@ -19,7 +20,8 @@ class ServiceabilitySheet extends ConsumerStatefulWidget {
   }
 
   @override
-  ConsumerState<ServiceabilitySheet> createState() => _ServiceabilitySheetState();
+  ConsumerState<ServiceabilitySheet> createState() =>
+      _ServiceabilitySheetState();
 }
 
 class _ServiceabilitySheetState extends ConsumerState<ServiceabilitySheet> {
@@ -69,9 +71,18 @@ class _ServiceabilitySheetState extends ConsumerState<ServiceabilitySheet> {
   }
 
   Future<void> _joinWaitlist() async {
+    final allowed = await requireSignedIn(
+      context,
+      ref,
+      next: '/area-check',
+      reason: 'Sign in to join the coverage waitlist for this area and return to area check.',
+    );
+    if (!allowed || !mounted) return;
     setState(() => _joining = true);
     try {
-      await ref.read(geoServiceabilityRepositoryProvider).joinWaitlist(
+      await ref
+          .read(geoServiceabilityRepositoryProvider)
+          .joinWaitlist(
             county: _countyCtrl.text.trim(),
             town: _townCtrl.text.trim(),
             estate: _estateCtrl.text.trim(),
@@ -84,9 +95,9 @@ class _ServiceabilitySheetState extends ConsumerState<ServiceabilitySheet> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not join waitlist: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not join waitlist: $e')));
       }
     } finally {
       if (mounted) setState(() => _joining = false);
@@ -110,7 +121,9 @@ class _ServiceabilitySheetState extends ConsumerState<ServiceabilitySheet> {
           children: [
             Text(
               'Check Area Serviceability',
-              style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
             ),
             const SizedBox(height: AppSpacing.sm),
             TextField(

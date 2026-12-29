@@ -18,8 +18,15 @@ class AuthSessionCoordinator {
   final void Function()? onSessionChanged;
   Future<void> _tail = Future<void>.value();
   int _generation = 0;
+  int _tokenRevision = 0;
 
   int get generation => _generation;
+
+  /// Increases whenever tokens are rotated without changing the signed-in
+  /// identity. Short-lived media tickets keyed by the old credentials are no
+  /// longer reused. [generation] intentionally stays stable so in-flight
+  /// requests survive a routine refresh.
+  int get tokenRevision => _tokenRevision;
 
   Future<T> runSerialized<T>(Future<T> Function() action) {
     final completer = Completer<T>();
@@ -33,12 +40,14 @@ class AuthSessionCoordinator {
     return completer.future;
   }
 
-  Future<AuthSessionSnapshot> snapshot() => runSerialized(() async {
-    return AuthSessionSnapshot(
-      generation: _generation,
-      tokens: await _store.read(),
-    );
-  });
+  Future<AuthSessionSnapshot> snapshot({bool forceReload = false}) =>
+      runSerialized(() async {
+        final store = _store;
+        final tokens = forceReload && store is ReloadableTokenStore
+            ? await store.readFresh()
+            : await store.read();
+        return AuthSessionSnapshot(generation: _generation, tokens: tokens);
+      });
 
   Future<int> replaceSession(TokenPair tokens) => runSerialized(() async {
     _generation++;
@@ -56,6 +65,7 @@ class AuthSessionCoordinator {
     final current = await _store.read();
     if (current?.refreshToken != expectedRefreshToken) return false;
     await _store.write(tokens);
+    _tokenRevision++;
     return true;
   });
 

@@ -16,6 +16,7 @@ import 'mall_shop_chat_screen.dart';
 import 'providers.dart';
 import 'widgets/mall_edit_shop_sheet.dart';
 import 'widgets/mall_responsive_frame.dart';
+import 'widgets/mall_story_rings_rail.dart';
 
 /// Seller Operations Console inside My Shop Portal:
 /// - **Products**: edit price/stock, mark as sold, delete.
@@ -63,7 +64,25 @@ class _MallSellerOpsScreenState extends ConsumerState<MallSellerOpsScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text('${_shop.name} · Portal'),
+        titleSpacing: 0,
+        title: Row(
+          children: [
+            MallShopProfileAvatar(
+              shopName: _shop.name,
+              shopAvatarUrl: _shop.logoUrl,
+              ownerAvatarUrl: _shop.ownerAvatarUrl,
+              radius: 17,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                '${_shop.name} · Portal',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
         actions: [
           IconButton(
             tooltip: 'Edit Shop Profile, Logo & GPS',

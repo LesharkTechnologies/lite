@@ -18,6 +18,7 @@ import '../market_summary/widgets/platform_stats_strip.dart';
 import 'data/auth_repository.dart';
 import 'providers.dart';
 import 'widgets/auth_split_shell.dart';
+import 'widgets/realtime_username_field.dart';
 
 // =============================================================================
 // SCREEN 2: UNIFIED REGISTRATION SCREEN (/register)
@@ -190,6 +191,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen>
         referralCode: widget.referralCode,
       );
       if (!mounted) return;
+      TextInput.finishAutofillContext(shouldSave: true);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('OTP sent to $phone')),
       );
@@ -232,7 +234,9 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen>
     final registrationEnabled = ref
         .watch(appRuntimeStatusProvider)
         .isFeatureEnabled(AppCapability.newRegistration);
-    final registerForm = Form(
+    final registerForm = AutofillGroup(
+      key: const ValueKey('ispilo-register-autofill'),
+      child: Form(
       key: _formKey,
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -405,23 +409,11 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen>
           AuthFieldLabel(
             label: _activeTab == 0 ? 'Username (optional)' : 'Username',
           ),
-          TextFormField(
+          RealtimeUsernameField(
             controller: _usernameController,
-            autofillHints: const [AutofillHints.username],
-            validator: (v) {
-              final value = v?.trim() ?? '';
-              if (value.isEmpty) {
-                return _activeTab == 0
-                    ? null
-                    : 'Username is required for technicians and providers';
-              }
-              return AppValidators.username(value);
-            },
-            decoration: authInputDecoration(
-              context,
-              hintText: 'e.g. jkamau',
-              prefixIcon: Icons.alternate_email_rounded,
-            ),
+            isRequired: _activeTab != 0,
+            useAuthDecoration: true,
+            hintText: 'e.g. jkamau',
           ),
           const SizedBox(height: 14),
 
@@ -430,6 +422,8 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen>
             controller: _passwordController,
             obscureText: _obscurePassword,
             autofillHints: const [AutofillHints.newPassword],
+            autocorrect: false,
+            enableSuggestions: false,
             validator: (v) => v == null || v.length < 8
                 ? 'Password must be at least 8 characters'
                 : null,
@@ -486,6 +480,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen>
             onPressed: _submit,
           ),
         ],
+      ),
       ),
     );
 

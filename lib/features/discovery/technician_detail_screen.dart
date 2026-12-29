@@ -506,7 +506,7 @@ class _TechnicianIdentityCard extends StatelessWidget {
                     child: _TechOverviewCell(
                       label: 'Rate',
                       value: tech.pricePerHour > 0
-                          ? 'KES ${tech.pricePerHour.toStringAsFixed(0)}/day'
+                          ? 'KES ${tech.pricePerHour.toStringAsFixed(0)} / day job'
                           : 'Quote',
                     ),
                   ),
@@ -551,6 +551,32 @@ class _TechnicianIdentityCard extends StatelessWidget {
                     label: Text('Worked with: $company'),
                     visualDensity: VisualDensity.compact,
                   ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.md),
+          Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.xs,
+            children: [
+              FilledButton.tonalIcon(
+                onPressed: () {
+                  final targetUserId = tech.userId.isNotEmpty
+                      ? tech.userId
+                      : tech.id;
+                  context.push(
+                    '/social/chat/${Uri.encodeComponent(targetUserId)}?name=${Uri.encodeQueryComponent(tech.name)}',
+                  );
+                },
+                icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
+                label: const Text('Message'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => context.push(
+                  '/requests/new?tech_id=${Uri.encodeQueryComponent(tech.id)}',
+                ),
+                icon: const Icon(Icons.handyman_outlined, size: 18),
+                label: const Text('Request service'),
+              ),
             ],
           ),
           const SizedBox(height: AppSpacing.md),

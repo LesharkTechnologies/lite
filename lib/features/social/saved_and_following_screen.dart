@@ -3,13 +3,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/security/url_allowlist.dart';
 import '../../theme/app_tokens.dart';
 import '../../widgets/app_back_button.dart';
 import '../../widgets/skeletons.dart';
 import '../../widgets/soft_surface.dart';
 import '../../widgets/system_state_view.dart';
 import '../auth/providers.dart';
+import '../media/widgets/secure_media_image.dart';
 import 'providers.dart';
+import 'social_feed_screen.dart';
 
 class SavedAndFollowingScreen extends ConsumerWidget {
   const SavedAndFollowingScreen({super.key});
@@ -17,6 +20,7 @@ class SavedAndFollowingScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final role = ref.watch(sessionRoleProvider).asData?.value?.toLowerCase();
+    final savedPostsAsync = ref.watch(mySavedSocialPostsProvider);
     final favsAsync = ref.watch(myFavoritesProvider);
     final followingAsync = ref.watch(myFollowingProvider);
     final followersAsync = ref.watch(myFollowersProvider);
@@ -28,7 +32,7 @@ class SavedAndFollowingScreen extends ConsumerWidget {
 
     return DefaultTabController(
       key: ValueKey(role == 'customer'),
-      length: role == 'customer' ? 4 : 3,
+      length: role == 'customer' ? 5 : 4,
       child: Scaffold(
         appBar: AppBar(
           leading: const AppBackButton(),
@@ -36,7 +40,8 @@ class SavedAndFollowingScreen extends ConsumerWidget {
           bottom: TabBar(
             isScrollable: true,
             tabs: [
-              const Tab(text: 'Saved'),
+              const Tab(text: 'Saved posts'),
+              const Tab(text: 'Saved providers'),
               const Tab(text: 'Following'),
               const Tab(text: 'Followers'),
               if (role == 'customer') const Tab(text: 'Referrals'),
@@ -46,6 +51,40 @@ class SavedAndFollowingScreen extends ConsumerWidget {
         body: ResponsivePageFrame(
           child: TabBarView(
             children: [
+              savedPostsAsync.when(
+                loading: () => const _SocialListSkeleton(),
+                error: (_, _) => SystemStateView(
+                  variant: SystemStateVariant.offline,
+                  statusLabel: 'Saved posts unavailable',
+                  title: 'Could not load saved posts',
+                  body: 'Check your connection and try again.',
+                  primaryLabel: 'Try again',
+                  onPrimary: () => ref.invalidate(mySavedSocialPostsProvider),
+                ),
+                data: (posts) => RefreshIndicator(
+                  onRefresh: () =>
+                      ref.refresh(mySavedSocialPostsProvider.future),
+                  child: posts.isEmpty
+                      ? _SocialEmptyState(
+                          icon: Icons.bookmarks_outlined,
+                          message: 'No saved Social posts or videos yet.',
+                          ctaLabel: 'Explore ISPilo Social',
+                          onCta: () => context.push('/social'),
+                        )
+                      : ListView.builder(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.all(AppSpacing.md),
+                          itemCount: posts.length,
+                          itemBuilder: (_, idx) => SocialPostCard(
+                            post: posts[idx],
+                            autoPlayVideos: false,
+                            videoSurface: 'saved',
+                            onChanged: () async =>
+                                ref.invalidate(mySavedSocialPostsProvider),
+                          ),
+                        ),
+                ),
+              ),
               favsAsync.when(
                 loading: () => const _SocialListSkeleton(),
                 error: (_, _) => SystemStateView(
@@ -156,9 +195,22 @@ class SavedAndFollowingScreen extends ConsumerWidget {
                             itemCount: items.length,
                             itemBuilder: (ctx, i) {
                               final u = items[i];
+                              final uri = UrlAllowlist.parse(u.avatarUrl ?? '');
+                              final clean = u.displayHandle
+                                  .replaceFirst('@', '')
+                                  .trim();
+                              final initial = clean.isEmpty
+                                  ? '?'
+                                  : clean[0].toUpperCase();
                               return ListTile(
-                                leading: const CircleAvatar(
-                                  child: Icon(Icons.person_outline),
+                                leading: CircleAvatar(
+                                  child: uri == null
+                                      ? Text(initial)
+                                      : SecureMediaAvatar(
+                                          url: uri.toString(),
+                                          radius: 20,
+                                          fallback: Text(initial),
+                                        ),
                                 ),
                                 title: Text(u.displayHandle),
                                 subtitle: Text(u.subtitle),
@@ -215,9 +267,22 @@ class SavedAndFollowingScreen extends ConsumerWidget {
                             itemCount: items.length,
                             itemBuilder: (ctx, i) {
                               final u = items[i];
+                              final uri = UrlAllowlist.parse(u.avatarUrl ?? '');
+                              final clean = u.displayHandle
+                                  .replaceFirst('@', '')
+                                  .trim();
+                              final initial = clean.isEmpty
+                                  ? '?'
+                                  : clean[0].toUpperCase();
                               return ListTile(
-                                leading: const CircleAvatar(
-                                  child: Icon(Icons.person_outline),
+                                leading: CircleAvatar(
+                                  child: uri == null
+                                      ? Text(initial)
+                                      : SecureMediaAvatar(
+                                          url: uri.toString(),
+                                          radius: 20,
+                                          fallback: Text(initial),
+                                        ),
                                 ),
                                 title: Text(u.displayHandle),
                                 subtitle: Text(u.subtitle),

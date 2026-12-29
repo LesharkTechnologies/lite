@@ -51,6 +51,14 @@ class CurrentProfile {
   final DateTime? createdAt;
   final DateTime? joined;
 
+  /// Prefers `@username` everywhere outside the Profile page; falls back to
+  /// the full/display name when no username is set.
+  String get displayHandle {
+    final u = username.trim();
+    if (u.isNotEmpty) return u.startsWith('@') ? u : '@$u';
+    return name;
+  }
+
   factory CurrentProfile.fromJson(
     Map<String, dynamic> json, {
     String fallbackRole = 'customer',

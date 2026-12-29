@@ -76,6 +76,12 @@ class TechnicianDirectoryCard {
 
     final displayName = text('display_name');
     final primaryName = text('primary_name');
+    final usernameRaw = text('username');
+    final publicName = usernameRaw.isNotEmpty
+        ? (usernameRaw.startsWith('@') ? usernameRaw : '@$usernameRaw')
+        : (primaryName.isNotEmpty
+              ? primaryName
+              : (displayName.isNotEmpty ? displayName : text('name')));
     final rawImage = text('icon_url').isNotEmpty
         ? text('icon_url')
         : text('avatar_url');
@@ -84,12 +90,8 @@ class TechnicianDirectoryCard {
     return TechnicianDirectoryCard(
       id: text('id').isNotEmpty ? text('id') : text('user_id'),
       userId: text('user_id'),
-      username: text('username'),
-      name: displayName.isNotEmpty
-          ? displayName
-          : primaryName.isNotEmpty
-          ? primaryName
-          : text('name'),
+      username: usernameRaw,
+      name: publicName,
       imageUrl: UrlAllowlist.parse(rawImage)?.toString(),
       rating: number('rating'),
       jobsDone: integer('jobs_done'),
@@ -128,7 +130,7 @@ class TechnicianDirectoryCard {
       if (ispName.isNotEmpty) ispName,
     ],
     price: pricePerHour > 0
-        ? PriceValue(amount: pricePerHour, suffix: '/ hour')
+        ? PriceValue(amount: pricePerHour, suffix: '/ day job')
         : null,
     availability: Availability(
       label: available ? 'Available' : 'Not available',

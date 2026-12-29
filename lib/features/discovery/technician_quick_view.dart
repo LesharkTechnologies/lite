@@ -184,7 +184,7 @@ class TechnicianQuickView extends ConsumerWidget {
                         const SizedBox(height: 2),
                         Text(
                           technician.pricePerHour > 0
-                              ? 'KES ${technician.pricePerHour.toStringAsFixed(0)}/day'
+                              ? 'KES ${technician.pricePerHour.toStringAsFixed(0)} / day job'
                               : 'Contact for quote',
                           style: theme.textTheme.titleSmall?.copyWith(
                             fontWeight: FontWeight.bold,
@@ -349,11 +349,16 @@ class TechnicianQuickView extends ConsumerWidget {
             const SizedBox(height: AppSpacing.sm),
             OutlinedButton.icon(
               onPressed: () {
+                final targetUserId = technician.userId.isNotEmpty
+                    ? technician.userId
+                    : technician.id;
                 Navigator.of(context).pop();
-                context.push('/chats');
+                context.push(
+                  '/social/chat/${Uri.encodeComponent(targetUserId)}?name=${Uri.encodeQueryComponent(technician.name)}',
+                );
               },
-              icon: const Icon(Icons.forum_outlined),
-              label: const Text('Open messages'),
+              icon: const Icon(Icons.chat_bubble_outline_rounded),
+              label: const Text('Message technician'),
               style: OutlinedButton.styleFrom(
                 minimumSize: const Size.fromHeight(AppSizes.primaryButton),
               ),

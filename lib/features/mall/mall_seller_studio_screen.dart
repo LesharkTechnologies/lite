@@ -13,7 +13,9 @@ import 'data/mall_models.dart';
 import 'mall_seller_ops_screen.dart';
 import 'mall_shop_storefront_screen.dart';
 import 'providers.dart';
+import 'widgets/mall_edit_shop_sheet.dart';
 import 'widgets/mall_responsive_frame.dart';
+import 'widgets/mall_story_rings_rail.dart';
 
 /// Seller Studio:
 /// - **My Shop & Renewal**: manage your stall, inspect shop licence status,
@@ -79,11 +81,12 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
   // Sponsorship via Palpluss M-Pesa form controllers
   final _sponsorHeadlineCtrl = TextEditingController();
   final _sponsorTargetUrlCtrl = TextEditingController();
-  final _sponsorBidCtrl = TextEditingController(text: '500');
   String _sponsorSlot = 'home_hero';
   String _sponsorTargetType = 'shop';
   String? _sponsorListingId;
-  int _sponsorDurationDays = 7;
+  String? _sponsorPlanId;
+  MallSponsorshipCreateResult? _lastSponsorResult;
+  String? _lastSponsorShopId;
   bool _sponsoring = false;
 
   @override
@@ -114,7 +117,6 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
     _warrantyCtrl.dispose();
     _sponsorHeadlineCtrl.dispose();
     _sponsorTargetUrlCtrl.dispose();
-    _sponsorBidCtrl.dispose();
     super.dispose();
   }
 
@@ -309,24 +311,31 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
   Future<void> _sponsorShopViaPalpluss(
     MallShopSummary shop,
     List<MallListingSummary> listings,
+    MallSponsorshipPlan? plan,
   ) async {
     final headline = _sponsorHeadlineCtrl.text.trim();
-    final bidKes = double.tryParse(_sponsorBidCtrl.text.trim());
     final phone = _mpesaPhoneCtrl.text.trim();
     final targetType = _sponsorTargetType;
     final targetId = targetType == 'listing' ? _sponsorListingId : shop.id;
+    if (plan == null || !plan.active) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Choose an active sponsorship plan. Plans and prices are set by ISPilo Mall admin.',
+          ),
+        ),
+      );
+      return;
+    }
     if (headline.length < 4 ||
         headline.length > 100 ||
-        bidKes == null ||
-        bidKes < 50 ||
-        bidKes > 1000000 ||
         targetId == null ||
         (targetType == 'listing' &&
             !listings.any((item) => item.id == targetId))) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Choose a product or shop, enter a 4–100 character headline, and set a budget from KES 50 to 1,000,000.',
+            'Choose a product or shop and enter a 4–100 character headline.',
           ),
         ),
       );
@@ -343,19 +352,25 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
       );
       return;
     }
-    setState(() => _sponsoring = true);
-    try {
-      final targetUrl = _sponsorTargetUrlCtrl.text.trim();
-      if (targetUrl.isNotEmpty &&
-          !targetUrl.toLowerCase().startsWith('https://')) {
+    final targetUrl = _sponsorTargetUrlCtrl.text.trim();
+    if (targetUrl.isNotEmpty) {
+      final parsed = Uri.tryParse(targetUrl);
+      if (parsed == null ||
+          parsed.scheme.toLowerCase() != 'https' ||
+          parsed.host.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Destination URL must start with https://'),
+            content: Text(
+              'Destination URL must be a valid https:// link (for example https://your-offer-link.co.ke).',
+            ),
           ),
         );
         return;
       }
-      await ref
+    }
+    setState(() => _sponsoring = true);
+    try {
+      final result = await ref
           .read(mallRepositoryProvider)
           .createSponsorship(
             shopId: shop.id,
@@ -364,26 +379,95 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
             slot: _sponsorSlot,
             headline: headline,
             targetUrl: targetUrl,
-            bidMinor: (bidKes * 100).round(),
-            durationDays: _sponsorDurationDays,
+            bidMinor: plan.priceMinor,
+            durationDays: plan.durationDays,
+            planId: plan.id,
             provider: 'mpesa',
-            phone: phone,
+            phone: normalizedPhone,
           );
-      _sponsorHeadlineCtrl.clear();
-      _sponsorTargetUrlCtrl.clear();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Palpluss M-Pesa prompt sent to $phone for KES ${bidKes.toStringAsFixed(0)} · $_sponsorDurationDays days.',
-            ),
-          ),
-        );
+      if (!mounted) return;
+      setState(() {
+        _lastSponsorResult = result;
+        _lastSponsorShopId = shop.id;
+      });
+      if (result.paymentError.isEmpty) {
+        _sponsorHeadlineCtrl.clear();
+        _sponsorTargetUrlCtrl.clear();
       }
+      final message = result.paymentError.isNotEmpty
+          ? result.paymentError
+          : result.promptMessage.isNotEmpty
+          ? result.promptMessage
+          : 'Payment request recorded for ${plan.formattedPrice}.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(message),
+          backgroundColor: result.paymentError.isNotEmpty
+              ? Theme.of(context).colorScheme.error
+              : null,
+        ),
+      );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('Failed to sponsor: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _sponsoring = false);
+    }
+  }
+
+  Future<void> _retrySponsorPayment(
+    MallShopSummary shop,
+    MallSponsorshipCreateResult previous,
+  ) async {
+    final phone = _mpesaPhoneCtrl.text.trim();
+    final normalizedPhone = AppValidators.normalizeKenyanPhone(phone);
+    if (normalizedPhone == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Enter a valid Kenyan M-Pesa phone number before retrying payment.',
+          ),
+        ),
+      );
+      return;
+    }
+    setState(() => _sponsoring = true);
+    try {
+      final result = await ref
+          .read(mallRepositoryProvider)
+          .retrySponsorshipPayment(
+            shopId: shop.id,
+            sponsorshipId: previous.sponsorship.id,
+            phone: normalizedPhone,
+            provider: 'mpesa',
+            idempotencyKey:
+                'spon-retry-${previous.sponsorship.id}-${DateTime.now().millisecondsSinceEpoch}',
+          );
+      if (!mounted) return;
+      setState(() {
+        _lastSponsorResult = result;
+        _lastSponsorShopId = shop.id;
+      });
+      final message = result.paymentError.isNotEmpty
+          ? result.paymentError
+          : result.promptMessage.isNotEmpty
+          ? result.promptMessage
+          : 'Payment prompt retry sent.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(message),
+          backgroundColor: result.paymentError.isNotEmpty
+              ? Theme.of(context).colorScheme.error
+              : null,
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not retry payment: $e')));
       }
     } finally {
       if (mounted) setState(() => _sponsoring = false);
@@ -600,6 +684,22 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
                       shelfId: null,
                     )),
                   );
+            final sponsorPlansAsync = ref.watch(mallSponsorshipPlansProvider);
+            final sponsorPlans =
+                (sponsorPlansAsync.asData?.value ??
+                        const <MallSponsorshipPlan>[])
+                    .where((plan) => plan.active)
+                    .toList(growable: false);
+            MallSponsorshipPlan? selectedSponsorPlan;
+            for (final plan in sponsorPlans) {
+              if (plan.id == _sponsorPlanId) {
+                selectedSponsorPlan = plan;
+                break;
+              }
+            }
+            if (selectedSponsorPlan == null && sponsorPlans.isNotEmpty) {
+              selectedSponsorPlan = sponsorPlans.first;
+            }
 
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -635,6 +735,20 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
                     children: [
                       Row(
                         children: [
+                          MallShopProfileAvatar(
+                            shopName: activeShop.name,
+                            shopAvatarUrl: activeShop.logoUrl,
+                            ownerAvatarUrl: activeShop.ownerAvatarUrl.isNotEmpty
+                                ? activeShop.ownerAvatarUrl
+                                : (ref
+                                          .watch(currentProfileProvider)
+                                          .asData
+                                          ?.value
+                                          .avatarUrl ??
+                                      ''),
+                            radius: 22,
+                          ),
+                          const SizedBox(width: AppSpacing.md),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -650,6 +764,26 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
                                   ),
                               ],
                             ),
+                          ),
+                          TextButton.icon(
+                            onPressed: () async {
+                              final messenger = ScaffoldMessenger.of(context);
+                              final updated = await MallEditShopSheet.show(
+                                context,
+                                activeShop,
+                              );
+                              if (updated != null && mounted) {
+                                messenger.showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'Shop details & profile picture updated!',
+                                    ),
+                                  ),
+                                );
+                              }
+                            },
+                            icon: const Icon(Icons.edit_outlined, size: 16),
+                            label: const Text('Edit Shop'),
                           ),
                           if (activeShop.slug.isNotEmpty)
                             TextButton.icon(
@@ -1175,7 +1309,7 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Choose what to promote, where it appears, and how long it runs. A Palpluss M-Pesa prompt will be sent to the number you enter.',
+                        'Choose what to promote, where it appears, and an admin-priced plan. A Palpluss M-Pesa prompt will be sent to the number you enter.',
                         style: textTheme.bodySmall,
                       ),
                       const SizedBox(height: AppSpacing.sm),
@@ -1259,79 +1393,92 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
                         ),
                       ),
                       const SizedBox(height: AppSpacing.sm),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _sponsorBidCtrl,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(
-                                labelText: 'Ad budget (KES)',
-                                helperText:
-                                    'Minimum KES 50 · maximum KES 1,000,000',
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: AppSpacing.sm),
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              initialValue: _sponsorSlot,
-                              decoration: const InputDecoration(
-                                labelText: 'Placement',
-                              ),
-                              items: const [
-                                DropdownMenuItem(
-                                  value: 'home_hero',
-                                  child: Text('Mall Flash Deals'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'social_feed',
-                                  child: Text('Social Posts Feed'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'stack_feed',
-                                  child: Text('ISPilo Stack Feed'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'search_boost',
-                                  child: Text('Search Boost'),
-                                ),
-                              ],
-                              onChanged: (v) {
-                                if (v != null) {
-                                  setState(() => _sponsorSlot = v);
-                                }
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                      DropdownButtonFormField<int>(
-                        initialValue: _sponsorDurationDays,
+                      DropdownButtonFormField<String>(
+                        initialValue: _sponsorSlot,
                         decoration: const InputDecoration(
-                          labelText: 'Campaign duration',
-                          border: OutlineInputBorder(),
+                          labelText: 'Placement',
                         ),
                         items: const [
                           DropdownMenuItem(
-                            value: 7,
-                            child: Text('1 week · 7 days'),
+                            value: 'home_hero',
+                            child: Text('Mall Flash Deals'),
                           ),
                           DropdownMenuItem(
-                            value: 14,
-                            child: Text('2 weeks · 14 days'),
+                            value: 'category_top',
+                            child: Text('Category Top'),
                           ),
                           DropdownMenuItem(
-                            value: 21,
-                            child: Text('3 weeks · 21 days'),
+                            value: 'flash_deals',
+                            child: Text('Home Flash Deals'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'social_feed',
+                            child: Text('Social Posts Feed'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'stack_feed',
+                            child: Text('ISPilo Stack Feed'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'search_boost',
+                            child: Text('Search Boost'),
                           ),
                         ],
-                        onChanged: (value) {
-                          if (value != null) {
-                            setState(() => _sponsorDurationDays = value);
+                        onChanged: (v) {
+                          if (v != null) {
+                            setState(() => _sponsorSlot = v);
                           }
                         },
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      sponsorPlansAsync.when(
+                        loading: () => const LinearProgressIndicator(),
+                        error: (_, _) => Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Could not load sponsorship plans. Pull to refresh or try again.',
+                                style: textTheme.bodySmall?.copyWith(
+                                  color: scheme.error,
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () =>
+                                  ref.invalidate(mallSponsorshipPlansProvider),
+                              child: const Text('Retry'),
+                            ),
+                          ],
+                        ),
+                        data: (_) => sponsorPlans.isEmpty
+                            ? Text(
+                                'No active sponsorship plans are configured yet. Contact ISPilo Mall admin.',
+                                style: textTheme.bodySmall?.copyWith(
+                                  color: scheme.error,
+                                ),
+                              )
+                            : DropdownButtonFormField<String>(
+                                initialValue: selectedSponsorPlan?.id,
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Sponsorship plan & price',
+                                  helperText: '1, 2 or 3 week plans priced by ISPilo Mall admin.',
+                                  border: OutlineInputBorder(),
+                                ),
+                                items: [
+                                  for (final plan in sponsorPlans)
+                                    DropdownMenuItem(
+                                      value: plan.id,
+                                      child: Text(
+                                        '${plan.displayName} · ${plan.formattedPrice} · ${plan.durationLabel}',
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                ],
+                                onChanged: (value) =>
+                                    setState(() => _sponsorPlanId = value),
+                              ),
                       ),
                       const SizedBox(height: AppSpacing.sm),
                       TextField(
@@ -1356,15 +1503,113 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
                               : () => _sponsorShopViaPalpluss(
                                   activeShop,
                                   shopListingsAsync.asData?.value ?? const [],
+                                  selectedSponsorPlan,
                                 ),
                           icon: const Icon(Icons.campaign_outlined),
                           label: Text(
                             _sponsoring
                                 ? 'Sending Palpluss prompt…'
+                                : selectedSponsorPlan != null
+                                ? 'Pay ${selectedSponsorPlan.formattedPrice} via Palpluss'
                                 : 'Send Palpluss payment prompt',
                           ),
                         ),
                       ),
+                      if (_lastSponsorResult != null &&
+                          _lastSponsorShopId == activeShop.id) ...[
+                        const SizedBox(height: AppSpacing.md),
+                        Container(
+                          padding: const EdgeInsets.all(AppSpacing.md),
+                          decoration: BoxDecoration(
+                            color:
+                                (_lastSponsorResult!.paymentError.isNotEmpty
+                                        ? scheme.errorContainer
+                                        : scheme.secondaryContainer)
+                                    .withValues(alpha: 0.7),
+                            borderRadius: BorderRadius.circular(AppRadius.md),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _lastSponsorResult!.sponsorship.state ==
+                                        'active'
+                                    ? 'Sponsorship active'
+                                    : 'Payment status: ${_lastSponsorResult!.paymentState.isEmpty ? _lastSponsorResult!.sponsorship.state : _lastSponsorResult!.paymentState}',
+                                style: textTheme.titleSmall,
+                              ),
+                              if (_lastSponsorResult!
+                                  .promptMessage
+                                  .isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  _lastSponsorResult!.promptMessage,
+                                  style: textTheme.bodySmall,
+                                ),
+                              ],
+                              if (_lastSponsorResult!
+                                  .paymentError
+                                  .isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  _lastSponsorResult!.paymentError,
+                                  style: textTheme.bodySmall?.copyWith(
+                                    color: scheme.error,
+                                  ),
+                                ),
+                              ],
+                              if (_lastSponsorResult!
+                                  .payerPhone
+                                  .isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                SelectableText(
+                                  'Palpluss payment phone: ${_lastSponsorResult!.payerPhone}',
+                                  style: textTheme.labelSmall,
+                                ),
+                              ],
+                              if (_lastSponsorResult!
+                                  .providerReference
+                                  .isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                SelectableText(
+                                  'Reference: ${_lastSponsorResult!.providerReference}',
+                                  style: textTheme.labelSmall,
+                                ),
+                              ],
+                              if (_lastSponsorResult!.sponsorship.state !=
+                                  'active') ...[
+                                const SizedBox(height: AppSpacing.sm),
+                                Wrap(
+                                  spacing: AppSpacing.sm,
+                                  children: [
+                                    OutlinedButton.icon(
+                                      onPressed: _sponsoring
+                                          ? null
+                                          : () => _retrySponsorPayment(
+                                              activeShop,
+                                              _lastSponsorResult!,
+                                            ),
+                                      icon: const Icon(
+                                        Icons.refresh_rounded,
+                                        size: 18,
+                                      ),
+                                      label: const Text('Retry payment prompt'),
+                                    ),
+                                    TextButton(
+                                      onPressed: _sponsoring
+                                          ? null
+                                          : () => setState(
+                                              () => _lastSponsorResult = null,
+                                            ),
+                                      child: const Text('Dismiss'),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
