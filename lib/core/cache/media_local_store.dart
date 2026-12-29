@@ -1,6 +1,5 @@
-import 'dart:typed_data';
-
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 
 import 'media_local_store_stub.dart'
     if (dart.library.io) 'media_local_store_io.dart'
@@ -56,7 +55,14 @@ class MediaTransferProgress {
 }
 
 abstract class MediaLocalStore {
-  static MediaLocalStore get instance => impl.storeInstance;
+  static MediaLocalStore? _debugInstance;
+
+  static MediaLocalStore get instance => _debugInstance ?? impl.storeInstance;
+
+  @visibleForTesting
+  static set debugInstance(MediaLocalStore? store) {
+    _debugInstance = store;
+  }
 
   Future<String?> getLocalFilePath(
     String canonicalUrl, {
@@ -82,6 +88,22 @@ abstract class MediaLocalStore {
     CancelToken? cancelToken,
     Dio? dio,
   });
+
+  /// Invalidates and removes a single cached entry (and any partial artifacts)
+  /// without clearing unrelated cached files.
+  ///
+  /// When [markUnplayable] is `true`, automatic background caching for
+  /// [canonicalUrl] is temporarily suppressed to avoid repeatedly downloading
+  /// an unplayable remote file.
+  Future<void> invalidate(
+    String canonicalUrl, {
+    MediaStorageTier? tier,
+    bool markUnplayable = false,
+  });
+
+  /// Whether [canonicalUrl] is currently quarantined from automatic local
+  /// caching after failing local playback initialization.
+  bool isMarkedUnplayable(String canonicalUrl);
 
   Future<void> clearEphemeralCache();
 }

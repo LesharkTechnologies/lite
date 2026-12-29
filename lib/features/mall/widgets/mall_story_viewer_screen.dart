@@ -194,6 +194,7 @@ class _MallStoryViewerScreenState extends ConsumerState<MallStoryViewerScreen>
       if (parsed == null) continue;
 
       if (story.isVideo) {
+        if (MediaLocalStore.instance.isMarkedUnplayable(rawUrl)) continue;
         unawaited(() async {
           try {
             final uri = parsed.access == MediaAccess.protected

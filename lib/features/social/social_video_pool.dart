@@ -19,9 +19,21 @@ const _kPreloadAheadCount = 2;
 const _kCoverFrameOffset = Duration(milliseconds: 120);
 
 class _PooledVideo {
-  const _PooledVideo(this.controller, this.expiresAt);
+  _PooledVideo(
+    this.controller,
+    this.expiresAt, {
+    required this.isLocal,
+    required this.lastVolume,
+    required this.lastSpeed,
+    required this.wasPlaying,
+  });
+
   final VideoPlayerController controller;
   final DateTime? expiresAt;
+  final bool isLocal;
+  double lastVolume;
+  double lastSpeed;
+  bool wasPlaying;
 }
 
 /// LRU pool of video controllers.
@@ -41,6 +53,7 @@ class SocialVideoPool {
 
   final LinkedHashMap<String, _PooledVideo> _pool = LinkedHashMap();
   final Map<String, Future<VideoPlayerController>> _inFlight = {};
+  final Set<String> _recoveringKeys = {};
   final Map<String, Duration> _positions = {};
   final Map<String, VoidCallback> _listeners = {};
   final Map<String, int> _leases = {};
@@ -194,7 +207,7 @@ class SocialVideoPool {
         _pool[key] = existing;
         return existing.controller;
       }
-      _disposeEntry(key, existing.controller);
+      await _disposeEntry(key, existing.controller);
     }
     final pending = _inFlight[key];
     if (pending != null) return pending;
@@ -212,20 +225,107 @@ class SocialVideoPool {
     Uri originalUri,
     MediaTicketManager tickets, {
     String surface = 'feed',
-  }) async {
+    bool? wantPlaying,
+    bool? muted,
+  }) {
     final key = keyFor(surface, originalUri.toString());
+    if (_recoveringKeys.contains(key)) {
+      final activeRecovery = _inFlight[key];
+      if (activeRecovery != null) return activeRecovery;
+    }
+
+    final previousInFlight = _inFlight[key];
+    _recoveringKeys.add(key);
+    late final Future<VideoPlayerController> future;
+    future =
+        _performRecover(
+          originalUri,
+          key,
+          tickets,
+          previousInFlight: previousInFlight,
+          wantPlaying: wantPlaying,
+          muted: muted,
+        ).whenComplete(() {
+          _recoveringKeys.remove(key);
+          if (identical(_inFlight[key], future)) {
+            _inFlight.remove(key);
+          }
+        });
+    _inFlight[key] = future;
+    return future;
+  }
+
+  Future<VideoPlayerController> _performRecover(
+    Uri originalUri,
+    String key,
+    MediaTicketManager tickets, {
+    required Future<VideoPlayerController>? previousInFlight,
+    bool? wantPlaying,
+    bool? muted,
+  }) async {
+    if (previousInFlight != null) {
+      try {
+        final candidate = await previousInFlight;
+        if (!candidate.value.hasError && candidate.value.isInitialized) {
+          return candidate;
+        }
+      } on Object {
+        // Proceed with recovery when the in-flight acquire failed.
+      }
+    }
+
     final old = _pool.remove(key);
-    final position = old?.controller.value.position ?? _positions[key];
-    final wasPlaying = old?.controller.value.isPlaying ?? false;
-    final volume = old?.controller.value.volume ?? 0;
-    final speed = old?.controller.value.playbackSpeed ?? 1;
-    if (old != null) _disposeEntry(key, old.controller);
+    final healthyOld =
+        old != null &&
+        old.controller.value.isInitialized &&
+        !old.controller.value.hasError;
+    final position =
+        (healthyOld && old.controller.value.position > Duration.zero)
+        ? old.controller.value.position
+        : _positions[key];
+    final wasPlaying =
+        wantPlaying ??
+        (healthyOld
+            ? old.controller.value.isPlaying
+            : (old?.wasPlaying ?? false));
+    final volume = muted != null
+        ? (muted ? 0.0 : 1.0)
+        : (healthyOld
+              ? old.controller.value.volume
+              : (old?.lastVolume ?? (_userMuted ? 0.0 : 1.0)));
+    final speed = healthyOld
+        ? old.controller.value.playbackSpeed
+        : (old?.lastSpeed ?? 1.0);
+    final failedLocal = old != null && old.isLocal;
+    final parsed = MediaUrlPolicy.parse(originalUri.toString());
+    final isProtected = parsed?.access == MediaAccess.protected;
+    final ticketNeedsRefresh =
+        isProtected &&
+        old != null &&
+        !old.isLocal &&
+        (old.expiresAt == null ||
+            !old.expiresAt!.isAfter(
+              DateTime.now().toUtc().add(tickets.renewalMargin),
+            ));
+
+    if (old != null) await _disposeEntry(key, old.controller);
+    if (failedLocal) {
+      await MediaLocalStore.instance.invalidate(
+        originalUri.toString(),
+        tier: MediaStorageTier.ephemeralCache,
+        markUnplayable: true,
+      );
+    }
+
     return _createAndInit(
       originalUri,
       key,
       tickets,
       _sessionEpoch,
-      forceRefresh: true,
+      isRecovery: true,
+      forceRefresh: ticketNeedsRefresh,
+      allowProtectedRetryWithFreshTicket: isProtected && !ticketNeedsRefresh,
+      skipLocalCache: failedLocal,
       restorePosition: position,
       restorePlaying: wasPlaying,
       restoreVolume: volume,
@@ -238,7 +338,10 @@ class SocialVideoPool {
     String key,
     MediaTicketManager tickets,
     int epoch, {
+    bool isRecovery = false,
     bool forceRefresh = false,
+    bool allowProtectedRetryWithFreshTicket = false,
+    bool skipLocalCache = false,
     Duration? restorePosition,
     bool restorePlaying = false,
     double restoreVolume = 0,
@@ -246,76 +349,184 @@ class SocialVideoPool {
   }) async {
     // The on-disk media cache is shared across surfaces (keyed by raw URL).
     final cacheKey = originalUri.toString();
-    final localPath = await MediaLocalStore.instance.getLocalFilePath(
-      cacheKey,
-      tier: MediaStorageTier.ephemeralCache,
-    );
-    VideoPlayerController? controller;
-    DateTime? expiresAt;
-    if (localPath != null) {
-      controller = createLocalVideoController(localPath);
-    }
-    if (controller == null) {
-      final resolved = await tickets.resolveDetailed(
-        originalUri,
-        forceRefresh: forceRefresh,
+    final store = MediaLocalStore.instance;
+
+    if (!skipLocalCache && !store.isMarkedUnplayable(cacheKey)) {
+      final localPath = await store.getLocalFilePath(
+        cacheKey,
+        tier: MediaStorageTier.ephemeralCache,
       );
       if (epoch != _sessionEpoch) throw StateError('Media session changed');
-      expiresAt = resolved.expiresAt;
-      controller = VideoPlayerController.networkUrl(
+      if (localPath != null) {
+        final localCtrl = createLocalVideoController(localPath);
+        if (localCtrl != null) {
+          try {
+            return await _initializeAndRegister(
+              localCtrl,
+              key: key,
+              epoch: epoch,
+              expiresAt: null,
+              isLocal: true,
+              isRecovery: isRecovery,
+              restorePosition: restorePosition,
+              restorePlaying: restorePlaying,
+              restoreVolume: restoreVolume,
+              restoreSpeed: restoreSpeed,
+            );
+          } catch (_) {
+            await localCtrl.dispose();
+            await store.invalidate(
+              cacheKey,
+              tier: MediaStorageTier.ephemeralCache,
+              markUnplayable: true,
+            );
+            if (epoch != _sessionEpoch) {
+              throw StateError('Media session changed');
+            }
+          }
+        }
+      }
+    }
+
+    final maxNetworkAttempts = allowProtectedRetryWithFreshTicket ? 2 : 1;
+    Object? lastError;
+    StackTrace? lastStack;
+
+    for (var attempt = 0; attempt < maxNetworkAttempts; attempt++) {
+      final refreshTicket = forceRefresh || attempt > 0;
+      final resolved = await tickets.resolveDetailed(
+        originalUri,
+        forceRefresh: refreshTicket,
+      );
+      if (epoch != _sessionEpoch) throw StateError('Media session changed');
+
+      final netCtrl = VideoPlayerController.networkUrl(
         resolved.uri,
         videoPlayerOptions: VideoPlayerOptions(mixWithOthers: false),
       );
-      // Silently cache the video in the background so future views don't re-hit R2.
-      unawaited(
-        MediaLocalStore.instance
-            .downloadToFile(
-              cacheKey,
-              resolved.uri,
-              tier: MediaStorageTier.ephemeralCache,
-            )
-            .catchError((_) => null),
+      try {
+        final initialized = await _initializeAndRegister(
+          netCtrl,
+          key: key,
+          epoch: epoch,
+          expiresAt: resolved.expiresAt,
+          isLocal: false,
+          isRecovery: isRecovery,
+          restorePosition: restorePosition,
+          restorePlaying: restorePlaying,
+          restoreVolume: restoreVolume,
+          restoreSpeed: restoreSpeed,
+        );
+        // Silently cache the video in the background so future views don't
+        // re-hit R2, unless this URL failed local playback initialization.
+        if (!store.isMarkedUnplayable(cacheKey)) {
+          unawaited(
+            store
+                .downloadToFile(
+                  cacheKey,
+                  resolved.uri,
+                  tier: MediaStorageTier.ephemeralCache,
+                )
+                .catchError((_) => null),
+          );
+        }
+        return initialized;
+      } catch (e, st) {
+        await netCtrl.dispose();
+        lastError = e;
+        lastStack = st;
+        if (epoch != _sessionEpoch) rethrow;
+      }
+    }
+
+    Error.throwWithStackTrace(
+      lastError ?? StateError('Video initialization failed'),
+      lastStack ?? StackTrace.current,
+    );
+  }
+
+  Future<VideoPlayerController> _initializeAndRegister(
+    VideoPlayerController controller, {
+    required String key,
+    required int epoch,
+    required DateTime? expiresAt,
+    required bool isLocal,
+    required bool isRecovery,
+    required Duration? restorePosition,
+    required bool restorePlaying,
+    required double restoreVolume,
+    required double restoreSpeed,
+  }) async {
+    await controller.initialize();
+    if (epoch != _sessionEpoch) throw StateError('Media session changed');
+    if (controller.value.hasError || !controller.value.isInitialized) {
+      throw StateError(
+        controller.value.errorDescription ?? 'Video initialization failed',
       );
     }
-    try {
-      await controller.initialize();
-      if (epoch != _sessionEpoch) throw StateError('Media session changed');
-      await controller.setLooping(true);
-      await controller.setVolume(restoreVolume);
-      await controller.setPlaybackSpeed(restoreSpeed);
-      final resumeAt = restorePosition ?? _positions[key] ?? Duration.zero;
-      final duration = controller.value.duration;
-      if (resumeAt > const Duration(seconds: 1) &&
-          duration > const Duration(seconds: 3) &&
-          resumeAt < duration - const Duration(seconds: 2)) {
-        await controller.seekTo(resumeAt);
-      } else if (!restorePlaying && duration > _kCoverFrameOffset * 4) {
-        // Decode a real first frame so the paused video shows a picture.
-        try {
-          await controller.seekTo(_kCoverFrameOffset);
-        } on Object {
-          // Cover frame is best-effort.
-        }
+    await controller.setLooping(true);
+    await controller.setVolume(restoreVolume);
+    await controller.setPlaybackSpeed(restoreSpeed);
+
+    final resumeAt = restorePosition ?? _positions[key] ?? Duration.zero;
+    final duration = controller.value.duration;
+    if (isRecovery &&
+        restorePosition != null &&
+        restorePosition > Duration.zero &&
+        duration > Duration.zero) {
+      final targetPos = restorePosition >= duration
+          ? (duration > const Duration(milliseconds: 200)
+                ? duration - const Duration(milliseconds: 200)
+                : Duration.zero)
+          : restorePosition;
+      if (targetPos > Duration.zero) {
+        await controller.seekTo(targetPos);
       }
-      if (restorePlaying) await controller.play();
-      void listener() {
-        final value = controller!.value;
-        if (value.isInitialized &&
-            !value.hasError &&
-            value.position > _kCoverFrameOffset) {
+    } else if (resumeAt > const Duration(seconds: 1) &&
+        duration > const Duration(seconds: 3) &&
+        resumeAt < duration - const Duration(seconds: 2)) {
+      await controller.seekTo(resumeAt);
+    } else if (!restorePlaying && duration > _kCoverFrameOffset * 4) {
+      // Decode a real first frame so the paused video shows a picture.
+      try {
+        await controller.seekTo(_kCoverFrameOffset);
+      } on Object {
+        // Cover frame is best-effort.
+      }
+    }
+    if (restorePlaying) await controller.play();
+
+    final entry = _PooledVideo(
+      controller,
+      expiresAt,
+      isLocal: isLocal,
+      lastVolume: restoreVolume,
+      lastSpeed: restoreSpeed,
+      wasPlaying: restorePlaying,
+    );
+
+    void listener() {
+      final value = controller.value;
+      if (value.isInitialized && !value.hasError) {
+        entry.lastVolume = value.volume;
+        entry.lastSpeed = value.playbackSpeed;
+        entry.wasPlaying = value.isPlaying;
+        if (value.position > _kCoverFrameOffset) {
           _positions[key] = value.position;
         }
       }
-
-      controller.addListener(listener);
-      _listeners[key] = listener;
-      _pool[key] = _PooledVideo(controller, expiresAt);
-      _evictIfNeeded(protectedKey: key);
-      return controller;
-    } catch (_) {
-      await controller.dispose();
-      rethrow;
     }
+
+    final displaced = _pool.remove(key);
+    if (displaced != null && !identical(displaced.controller, controller)) {
+      unawaited(_disposeEntry(key, displaced.controller));
+    }
+
+    controller.addListener(listener);
+    _listeners[key] = listener;
+    _pool[key] = entry;
+    _evictIfNeeded(protectedKey: key);
+    return controller;
   }
 
   void _evictIfNeeded({required String protectedKey}) {
@@ -330,18 +541,19 @@ class SocialVideoPool {
       }
       if (victim == null) break;
       final removed = _pool.remove(victim);
-      if (removed != null) _disposeEntry(victim, removed.controller);
+      if (removed != null) unawaited(_disposeEntry(victim, removed.controller));
     }
   }
 
-  void _disposeEntry(String key, VideoPlayerController controller) {
+  Future<void> _disposeEntry(String key, VideoPlayerController controller) {
     final listener = _listeners.remove(key);
     if (listener != null) controller.removeListener(listener);
     if (controller.value.isInitialized &&
+        !controller.value.hasError &&
         controller.value.position > _kCoverFrameOffset) {
       _positions[key] = controller.value.position;
     }
-    unawaited(controller.dispose());
+    return controller.dispose();
   }
 
   /// Pauses every pooled controller except [poolKey].
@@ -361,9 +573,8 @@ class SocialVideoPool {
   }) {
     final index = orderedFeedUrls.indexOf(currentUrl);
     if (index < 0 || index + 1 >= orderedFeedUrls.length) return;
-    for (final nextUrl in orderedFeedUrls
-        .skip(index + 1)
-        .take(_kPreloadAheadCount)) {
+    for (final nextUrl
+        in orderedFeedUrls.skip(index + 1).take(_kPreloadAheadCount)) {
       final parsed = MediaUrlPolicy.parse(nextUrl);
       if (parsed == null) continue;
       final key = keyFor(surface, parsed.original.toString());
@@ -399,7 +610,9 @@ class SocialVideoPool {
         }
       } else {
         final removed = _pool.remove(entry.key);
-        if (removed != null) _disposeEntry(entry.key, removed.controller);
+        if (removed != null) {
+          unawaited(_disposeEntry(entry.key, removed.controller));
+        }
       }
     }
     _positions.removeWhere((key, _) => key.startsWith(prefix));
@@ -414,17 +627,20 @@ class SocialVideoPool {
 
   Future<void> clearSession() async {
     _sessionEpoch++;
-    for (final entry in _pool.entries.toList()) {
-      _disposeEntry(entry.key, entry.value.controller);
-    }
+    final entries = _pool.entries.toList();
     _pool.clear();
     _inFlight.clear();
+    _recoveringKeys.clear();
     _positions.clear();
-    _listeners.clear();
     _leases.clear();
     _visibleCenterDistances.clear();
     _winnerId = null;
     _orderedBySurface.clear();
+    await Future.wait([
+      for (final entry in entries)
+        _disposeEntry(entry.key, entry.value.controller),
+    ]);
+    _listeners.clear();
   }
 }
 
