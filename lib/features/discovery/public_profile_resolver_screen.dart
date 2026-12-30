@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_providers.dart';
 import '../../widgets/app_back_button.dart';
-import '../social/social_feed_screen.dart';
+import '../social/social_user_search_screen.dart';
 import 'isp_detail_screen.dart';
 import 'technician_detail_screen.dart';
 

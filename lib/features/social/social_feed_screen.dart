@@ -1520,7 +1520,7 @@ class _SocialCommentsSheetState extends ConsumerState<_SocialCommentsSheet> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              AppErrorMapper.friendly(
+              AppErrorMapper.message(
                 error,
                 fallback: 'Comment could not be sent.',
               ),
