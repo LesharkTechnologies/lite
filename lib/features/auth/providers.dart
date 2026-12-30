@@ -162,3 +162,19 @@ final authCredentialsHandoffProvider =
     NotifierProvider<AuthCredentialsHandoffController, AuthCredentialsHandoff?>(
       AuthCredentialsHandoffController.new,
     );
+
+/// Tracks whether an unauthenticated user explicitly chose to browse as a
+/// guest during the current app session. Starts false so the app opens on
+/// `/register` instead of `/` as a guest.
+class GuestBrowseApprovedController extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void approve() => state = true;
+  void reset() => state = false;
+}
+
+final guestBrowseApprovedProvider =
+    NotifierProvider<GuestBrowseApprovedController, bool>(
+      GuestBrowseApprovedController.new,
+    );

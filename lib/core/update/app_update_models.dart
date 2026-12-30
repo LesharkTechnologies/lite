@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 class LocalAppVersion {
   const LocalAppVersion({
     required this.versionName,
@@ -22,3 +24,15 @@ class AppUpdateFailure implements Exception {
 }
 
 typedef DownloadProgress = void Function(int received, int total);
+
+class PickedReleaseFile {
+  const PickedReleaseFile({
+    required this.name,
+    this.path,
+    this.bytes,
+  });
+
+  final String name;
+  final String? path;
+  final Uint8List? bytes;
+}

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -23,6 +24,7 @@ import '../profile/providers.dart';
 import '../quotations/providers.dart';
 import '../requests/providers.dart';
 import '../requests/requests_tab.dart';
+import '../settings/providers.dart';
 import '../social/providers.dart';
 import 'widgets/home_discovery_sections.dart';
 import 'widgets/home_feed.dart';
@@ -460,6 +462,8 @@ class _CustomerOverview extends ConsumerWidget {
             const _GuestBrowseBanner(),
           ],
 
+          const _AndroidUpdateBanner(),
+
           const SizedBox(height: AppSpacing.md),
 
           // ── 1. Universal Search ───────────────────────────────────────
@@ -505,17 +509,23 @@ class _CustomerOverview extends ConsumerWidget {
                 seed ^ 17,
               );
               if (others.isEmpty) return const SizedBox.shrink();
+              final summaryIsps = ref
+                  .watch(platformSummaryProvider(county))
+                  .asData
+                  ?.value
+                  .totalIsps ?? 0;
+              final ispCount = summaryIsps > 0 ? summaryIsps : others.length;
               return Padding(
                 padding: const EdgeInsets.only(top: AppSpacing.xl),
                 child: HomeHorizontalSection<IspCard>(
-                  title: 'Internet providers (${others.length})',
+                  title: 'Internet providers ($ispCount)',
                   subtitle: areaLabel,
                   items: others,
                   maxItems: 20,
                   height: 156,
                   cardWidth: 148,
                   onSeeAll: () => context.push('/marketplace?kind=isp'),
-                  seeAllLabel: 'See all ISPs',
+                  seeAllLabel: 'See all',
                   emptyMessage: '',
                   itemBuilder: (context, card, _) => IspHomeCard(
                     card: card,
@@ -537,13 +547,23 @@ class _CustomerOverview extends ConsumerWidget {
             data: (technicians) {
               final randomized = shuffleHomeItems(technicians, seed ^ 31);
               if (randomized.isEmpty) return const SizedBox.shrink();
+              final summaryTechs = ref
+                  .watch(platformSummaryProvider(county))
+                  .asData
+                  ?.value
+                  .totalTechnicians ?? 0;
+              final techCount = summaryTechs > 0
+                  ? summaryTechs
+                  : randomized.length;
               return Padding(
                 padding: const EdgeInsets.only(top: AppSpacing.xl),
                 child: HomeFeedSection<TechnicianDirectoryCard>(
-                  title: 'Available technicians (${randomized.length})',
+                  title: 'Available technicians ($techCount)',
                   subtitle: areaLabel,
                   items: randomized,
                   initialCount: 10,
+                  onSeeAll: () => context.push('/marketplace?kind=technician'),
+                  seeAllLabel: 'See all',
                   emptyMessage: '',
                   itemBuilder: (context, technician, _) => TechnicianHomeCard(
                     technician: technician,
@@ -557,6 +577,57 @@ class _CustomerOverview extends ConsumerWidget {
           // ── 8. Mixed 5 Social Posts + 5 Stack Questions ───────────────
           HomeCommunityMixSection(seed: seed),
         ],
+      ),
+    );
+  }
+}
+
+class _AndroidUpdateBanner extends ConsumerWidget {
+  const _AndroidUpdateBanner();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      return const SizedBox.shrink();
+    }
+    final status = ref.watch(appReleaseStatusProvider).asData?.value;
+    if (status == null || !status.updateAvailable || status.release == null) {
+      return const SizedBox.shrink();
+    }
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final release = status.release!;
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.sm),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+        decoration: BoxDecoration(
+          color: scheme.primaryContainer.withValues(alpha: 0.45),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: scheme.primary.withValues(alpha: 0.35)),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              Icons.system_update_alt_rounded,
+              size: 18,
+              color: scheme.primary,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Update v${release.versionName} available · Your chats & data stay safe',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            TextButton(
+              onPressed: () => context.push('/app-updates'),
+              child: const Text('Update'),
+            ),
+          ],
+        ),
       ),
     );
   }

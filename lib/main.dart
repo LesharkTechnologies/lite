@@ -7,11 +7,13 @@ import 'app/app.dart';
 import 'app/app_providers.dart';
 import 'core/preferences/app_preferences.dart';
 import 'core/telemetry/crash_reporter.dart';
+import 'core/utils/url_strategy.dart';
 import 'features/system/system_screens.dart';
 import 'theme/app_theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  configurePathUrlStrategy();
   if (kIsWeb) {
     // Emit accessible DOM nodes on Flutter Web so search engines & screen readers
     // can index visible headings, links, and descriptions.

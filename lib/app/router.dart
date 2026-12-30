@@ -14,6 +14,7 @@ import '../features/discovery/area_check_screen.dart';
 import '../features/discovery/compare_plans_screen.dart';
 import '../features/discovery/isp_detail_screen.dart';
 import '../features/discovery/marketplace_screen.dart';
+import '../features/discovery/public_profile_resolver_screen.dart';
 import '../features/mall/mall_admin_console_screen.dart';
 import '../features/mall/mall_product_detail_screen.dart';
 import '../features/mall/mall_shell_screen.dart';
@@ -80,13 +81,16 @@ final routerProvider = Provider<GoRouter>((ref) {
   ref.listen(hasSessionProvider, (prev, next) {
     if (prev?.asData?.value == true && next.asData?.value == false) {
       SessionRouteMemory.clear();
+      ref.read(guestBrowseApprovedProvider.notifier).reset();
     }
-    if (next.hasValue) refresh.value++;
+    if (!next.isLoading && next.hasValue) {
+      refresh.value++;
+    }
   });
   final restoredRoute = SessionRouteMemory.restore();
   final router = GoRouter(
     restorationScopeId: 'ispilo_router',
-    initialLocation: restoredRoute ?? '/',
+    initialLocation: restoredRoute ?? '/register',
     overridePlatformDefaultLocation: false,
     refreshListenable: refresh,
     redirect: (context, state) async {
@@ -95,6 +99,11 @@ final routerProvider = Provider<GoRouter>((ref) {
       final isPublicBrowsePath = isGuestBrowsePath(loc);
 
       final hasSession = await ref.read(hasSessionProvider.future);
+      if (!hasSession &&
+          loc == '/' &&
+          !ref.read(guestBrowseApprovedProvider)) {
+        return '/register';
+      }
       if (!hasSession && !isAuthPath && !isPublicBrowsePath) {
         final target = state.uri.toString();
         if (target.isNotEmpty && target != '/') {
@@ -108,6 +117,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (hasSession && isAuthPath) {
         final next = safePostAuthDestination(state.uri.queryParameters['next']);
         if (next != null) return next;
+        final role = await ref.read(sessionRoleProvider.future);
+        if (role == 'admin') return '/admin';
+        if (role == 'technician') return '/technician';
+        if (role == 'isp') return '/isp';
         return '/';
       }
       if (hasSession) {
@@ -342,10 +355,41 @@ final routerProvider = Provider<GoRouter>((ref) {
         ),
       ),
       GoRoute(
+        path: '/mall/product/:id',
+        builder: (context, state) => MallProductDetailScreen.byId(
+          listingId: state.pathParameters['id']!,
+        ),
+      ),
+      GoRoute(
+        path: '/products/:id',
+        builder: (context, state) => MallProductDetailScreen.byId(
+          listingId: state.pathParameters['id']!,
+        ),
+      ),
+      GoRoute(
+        path: '/listings/:id',
+        builder: (context, state) => MallProductDetailScreen.byId(
+          listingId: state.pathParameters['id']!,
+        ),
+      ),
+      GoRoute(
         path: '/mall/shop/:slug',
         builder: (context, state) => MallShopStorefrontScreen(
           shopSlug: state.pathParameters['slug']!,
           shopName: state.uri.queryParameters['name'] ?? '',
+        ),
+      ),
+      GoRoute(
+        path: '/shops/:slug',
+        builder: (context, state) => MallShopStorefrontScreen(
+          shopSlug: state.pathParameters['slug']!,
+          shopName: state.uri.queryParameters['name'] ?? '',
+        ),
+      ),
+      GoRoute(
+        path: '/u/:slug',
+        builder: (context, state) => PublicProfileResolverScreen(
+          slug: state.pathParameters['slug']!,
         ),
       ),
       GoRoute(

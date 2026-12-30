@@ -61,7 +61,7 @@ class IspiloShareSheet extends ConsumerStatefulWidget {
       }
       if (path.startsWith('/products/') || path.startsWith('/listings/')) {
         final segs = uri.pathSegments;
-        if (segs.length >= 2) return '/mall/product/${segs[1]}';
+        if (segs.length >= 2) return '/mall/listing/${segs[1]}';
       }
       return '/mall';
     }

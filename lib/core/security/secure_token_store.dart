@@ -79,26 +79,39 @@ class SecureTokenStore implements ReloadableTokenStore {
   }
 
   Future<TokenPair?> _loadFromStorage(String? revision) async {
-    final access = await _storage.read(key: _accessKey);
-    if (access == null || access.trim().isEmpty) {
+    try {
+      final access = await _storage.read(key: _accessKey);
+      if (access == null || access.trim().isEmpty) {
+        _loaded = true;
+        _loadedRevision = revision;
+        _cached = null;
+        return null;
+      }
+
+      final refresh = await _storage.read(key: _refreshKey);
+      final expiry = await _storage.read(key: _expiryKey);
+      final role = await _storage.read(key: _roleKey);
+      _cached = TokenPair(
+        accessToken: access,
+        refreshToken: refresh,
+        expiresAt: expiry == null ? null : DateTime.tryParse(expiry),
+        role: role,
+      );
       _loaded = true;
       _loadedRevision = revision;
+      return _cached;
+    } on Object {
+      // Storage may be unreadable or corrupted after clearing browser cache.
+      try {
+        await _storage.deleteAll();
+      } on Object {
+        // Ignore cleanup failure; treat session as signed out.
+      }
       _cached = null;
+      _loaded = true;
+      _loadedRevision = revision;
       return null;
     }
-
-    final refresh = await _storage.read(key: _refreshKey);
-    final expiry = await _storage.read(key: _expiryKey);
-    final role = await _storage.read(key: _roleKey);
-    _cached = TokenPair(
-      accessToken: access,
-      refreshToken: refresh,
-      expiresAt: expiry == null ? null : DateTime.tryParse(expiry),
-      role: role,
-    );
-    _loaded = true;
-    _loadedRevision = revision;
-    return _cached;
   }
 
   @override
@@ -157,12 +170,21 @@ class SecureTokenStore implements ReloadableTokenStore {
 
   @override
   Future<void> clear() => _serialized(() async {
-    await Future.wait<void>([
-      _storage.delete(key: _accessKey),
-      _storage.delete(key: _refreshKey),
-      _storage.delete(key: _expiryKey),
-      _storage.delete(key: _roleKey),
-    ]);
+    try {
+      await Future.wait<void>([
+        _storage.delete(key: _accessKey),
+        _storage.delete(key: _refreshKey),
+        _storage.delete(key: _expiryKey),
+        _storage.delete(key: _roleKey),
+      ]);
+    } on Object {
+      try {
+        await _storage.deleteAll();
+      } on Object {
+        // Clearing browser cache/site data can leave storage keys inaccessible;
+        // always reset the in-memory session state.
+      }
+    }
     final revision = bumpTokenStoreRevision();
     if (revision != null) _loadedRevision = revision;
     _cached = null;

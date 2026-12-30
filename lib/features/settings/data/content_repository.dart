@@ -1,5 +1,7 @@
 import 'package:dio/dio.dart';
 
+import '../../../core/update/app_update_models.dart';
+
 class ContentPage {
   const ContentPage({
     required this.id,
@@ -297,6 +299,7 @@ class ContentRepository {
     required String description,
     required bool forceUpdate,
     required bool publish,
+    PickedReleaseFile? releaseFile,
     String? filePath,
     String? downloadUrl,
   }) async {
@@ -309,7 +312,19 @@ class ContentRepository {
         'force_update': publishBool(forceUpdate),
         'publish': publishBool(publish),
       };
-      if (filePath != null && filePath.isNotEmpty) {
+      if (releaseFile != null &&
+          releaseFile.bytes != null &&
+          releaseFile.bytes!.isNotEmpty) {
+        fields['file'] = MultipartFile.fromBytes(
+          releaseFile.bytes!,
+          filename: releaseFile.name,
+        );
+      } else if (releaseFile?.path != null && releaseFile!.path!.isNotEmpty) {
+        fields['file'] = await MultipartFile.fromFile(
+          releaseFile.path!,
+          filename: releaseFile.name,
+        );
+      } else if (filePath != null && filePath.isNotEmpty) {
         fields['file'] = await MultipartFile.fromFile(
           filePath,
           filename: filePath.split(RegExp(r'[\\/]')).last,
@@ -320,6 +335,10 @@ class ContentRepository {
       final response = await _dio.post<Object?>(
         '/admin/app-releases',
         data: FormData.fromMap(fields),
+        options: Options(
+          sendTimeout: const Duration(minutes: 10),
+          receiveTimeout: const Duration(minutes: 10),
+        ),
       );
       final data = _data(response.data);
       if (data is! Map) throw const ContentFailure('Release was not saved.');

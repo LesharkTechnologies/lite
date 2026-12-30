@@ -75,7 +75,11 @@ bool isGuestBrowsePath(String rawLocation) {
   if (loc == '/marketplace' ||
       loc == '/mall' ||
       loc.startsWith('/mall/listing/') ||
+      loc.startsWith('/mall/product/') ||
       loc.startsWith('/mall/shop/') ||
+      loc.startsWith('/products/') ||
+      loc.startsWith('/listings/') ||
+      loc.startsWith('/shops/') ||
       loc == '/compare-plans' ||
       loc == '/area-check' ||
       loc == '/search' ||
@@ -91,6 +95,7 @@ bool isGuestBrowsePath(String rawLocation) {
       loc == '/social/search' ||
       loc.startsWith('/social/posts/') ||
       loc.startsWith('/social/user/') ||
+      loc.startsWith('/u/') ||
       loc.startsWith('/providers/') ||
       loc.startsWith('/isps/') ||
       loc.startsWith('/technicians/') ||

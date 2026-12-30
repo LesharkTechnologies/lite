@@ -89,10 +89,13 @@ Future<String> downloadAndInstallAppImpl({
   return path;
 }
 
-Future<String?> pickReleaseFileImpl() async {
+Future<PickedReleaseFile?> pickReleaseFileImpl() async {
   if (!Platform.isAndroid) return null;
   try {
-    return await _channel.invokeMethod<String>('pickApk');
+    final path = await _channel.invokeMethod<String>('pickApk');
+    if (path == null || path.trim().isEmpty) return null;
+    final name = path.split(RegExp(r'[\\/]')).last;
+    return PickedReleaseFile(name: name, path: path);
   } on PlatformException catch (error) {
     throw AppUpdateFailure(error.message ?? 'Could not open the file picker.');
   }

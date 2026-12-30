@@ -39,6 +39,8 @@ class HomeFeedSection<T> extends StatefulWidget {
     required this.initialCount,
     required this.itemBuilder,
     this.subtitle,
+    this.onSeeAll,
+    this.seeAllLabel = 'See all',
     this.emptyMessage = 'Nothing to show here yet.',
   });
 
@@ -47,6 +49,8 @@ class HomeFeedSection<T> extends StatefulWidget {
   final List<T> items;
   final int initialCount;
   final Widget Function(BuildContext context, T item, int index) itemBuilder;
+  final VoidCallback? onSeeAll;
+  final String seeAllLabel;
   final String emptyMessage;
 
   @override
@@ -91,7 +95,12 @@ class _HomeFeedSectionState<T> extends State<HomeFeedSection<T>> {
                 ],
               ),
             ),
-            if (canExpand)
+            if (widget.onSeeAll != null)
+              TextButton(
+                onPressed: widget.onSeeAll,
+                child: Text(widget.seeAllLabel),
+              )
+            else if (canExpand)
               TextButton(
                 onPressed: () => setState(() => _expanded = !_expanded),
                 child: Text(_expanded ? 'Show less' : 'See more'),
@@ -686,7 +695,7 @@ class TechnicianHomeCard extends StatelessWidget {
                 ),
               if (technician.pricePerHour > 0)
                 Text(
-                  '/ hour',
+                  '/ day job',
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: scheme.onSurfaceVariant,
                   ),

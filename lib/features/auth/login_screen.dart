@@ -202,7 +202,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
       if (!mounted) return;
 
-      ref.invalidate(hasSessionProvider);
       final hasSession = await ref.read(hasSessionProvider.future);
 
       if (!mounted) return;
@@ -214,7 +213,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         return;
       }
 
-      ref.invalidate(sessionRoleProvider);
       await ref.read(sessionRoleProvider.future);
 
       if (!mounted) return;
@@ -361,7 +359,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           TextButton.icon(
             style: TextButton.styleFrom(
               visualDensity: VisualDensity.compact,
-              foregroundColor: scheme.onSurfaceVariant,
+              foregroundColor: scheme.primary,
             ),
             onPressed: _busy
                 ? null
@@ -372,9 +370,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     alreadyOnSignIn: true,
                   ),
             icon: Icon(Icons.explore_outlined, size: 17, color: scheme.primary),
-            label: const Text(
+            label: Text(
               'Keep browsing as guest',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: scheme.primary,
+                decoration: TextDecoration.underline,
+                decorationColor: scheme.primary,
+              ),
             ),
           ),
         ],

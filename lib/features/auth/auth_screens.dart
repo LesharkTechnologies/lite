@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -10,10 +11,12 @@ import '../../app/app_providers.dart';
 import '../../core/i18n/app_strings.dart';
 import '../../core/security/input_validators.dart';
 import '../../core/system/app_runtime_status.dart';
+import '../../core/update/app_update.dart';
 import '../../core/utils/seo_meta.dart';
 import '../../theme/app_tokens.dart';
 import '../../widgets/county_picker_sheet.dart';
 import '../profile/providers.dart';
+import '../settings/providers.dart';
 import '../market_summary/widgets/platform_stats_strip.dart';
 import 'data/auth_repository.dart';
 import 'providers.dart';
@@ -479,6 +482,8 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen>
             disabled: !registrationEnabled,
             onPressed: _submit,
           ),
+          const SizedBox(height: 14),
+          const _OfficialAndroidCheckCard(),
         ],
       ),
       ),
@@ -530,6 +535,110 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen>
         ],
       ),
       child: registerForm,
+    );
+  }
+}
+
+class _OfficialAndroidCheckCard extends ConsumerWidget {
+  const _OfficialAndroidCheckCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isAndroid =
+        !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    if (isAndroid) {
+      final status = ref.watch(appReleaseStatusProvider).asData?.value;
+      if (status == null || status.release == null) {
+        return const SizedBox.shrink();
+      }
+      final available = status.updateAvailable;
+      final version = status.release!.versionName;
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: available
+                ? scheme.primary.withValues(alpha: 0.45)
+                : scheme.outlineVariant,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              available
+                  ? Icons.system_update_alt_rounded
+                  : Icons.verified_outlined,
+              size: 18,
+              color: scheme.primary,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                available
+                    ? 'Official Android App · Update v$version available'
+                    : 'Official Android App · Up to date (v$version)',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            if (available)
+              TextButton(
+                onPressed: () => context.push('/app-updates'),
+                child: const Text('Update'),
+              ),
+          ],
+        ),
+      );
+    }
+
+    final releases = ref.watch(appReleasesProvider).asData?.value;
+    if (releases == null || releases.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final latest = releases.first;
+    if (latest.downloadUrl.isEmpty) return const SizedBox.shrink();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: scheme.primaryContainer.withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: scheme.primary.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.android_rounded, size: 20, color: scheme.primary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Official Android App (v${latest.versionName})',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  'Verified APK release',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          FilledButton.tonal(
+            onPressed: () => openAppDownload(latest.downloadUrl),
+            child: const Text('Download APK'),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -937,13 +1046,13 @@ class _OtpVerificationScreenState extends ConsumerState<OtpVerificationScreen>
             targetRole: _pending.targetRole,
           );
       ref.read(registerDraftProvider.notifier).clear();
-      ref.invalidate(hasSessionProvider);
       await ref.read(hasSessionProvider.future);
-      ref.invalidate(sessionRoleProvider);
+      await ref.read(sessionRoleProvider.future);
       ref.invalidate(currentProfileProvider);
       if (mounted) {
         final continuation = ref.read(authContinuationProvider.notifier).take();
         context.go(switch (session.role.toLowerCase()) {
+          'admin' => '/admin',
           'technician' => '/technician',
           'isp' => '/isp',
           _ => continuation,
@@ -1234,9 +1343,8 @@ class _ResetPasswordScreenState extends ConsumerState<ResetPasswordScreen>
         newPassword: _newPasswordController.text,
       );
       ref.read(forgotPasswordDraftProvider.notifier).clear();
-      ref.invalidate(hasSessionProvider);
       await ref.read(hasSessionProvider.future);
-      ref.invalidate(sessionRoleProvider);
+      await ref.read(sessionRoleProvider.future);
       ref.invalidate(currentProfileProvider);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1246,6 +1354,7 @@ class _ResetPasswordScreenState extends ConsumerState<ResetPasswordScreen>
         ),
       );
       context.go(switch (session.role.toLowerCase()) {
+        'admin' => '/admin',
         'technician' => '/technician',
         'isp' => '/isp',
         _ => '/',

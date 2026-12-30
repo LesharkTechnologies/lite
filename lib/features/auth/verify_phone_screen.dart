@@ -192,13 +192,13 @@ class _VerifyPhoneScreenState extends ConsumerState<VerifyPhoneScreen>
           );
       ref.read(authCredentialsHandoffProvider.notifier).clear();
       ref.read(registerDraftProvider.notifier).clear();
-      ref.invalidate(hasSessionProvider);
       await ref.read(hasSessionProvider.future);
-      ref.invalidate(sessionRoleProvider);
+      await ref.read(sessionRoleProvider.future);
       ref.invalidate(currentProfileProvider);
       if (!mounted) return;
       final next = ref.read(authContinuationProvider.notifier).take();
       context.go(switch (session.role.toLowerCase()) {
+        'admin' => '/admin',
         'technician' => '/technician',
         'isp' => '/isp',
         _ => next,

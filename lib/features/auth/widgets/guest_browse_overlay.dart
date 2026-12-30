@@ -131,6 +131,7 @@ Future<void> continueBrowsingAsGuest(
   final destination = safeGuestBrowseDestination(next) ?? '/';
   if (kIsWeb) {
     ref.read(authContinuationProvider.notifier).clear();
+    ref.read(guestBrowseApprovedProvider.notifier).approve();
     if (context.mounted) context.go(destination);
     return;
   }
@@ -141,6 +142,7 @@ Future<void> continueBrowsingAsGuest(
   switch (choice) {
     case GuestBrowseChoice.continueInApp:
       ref.read(authContinuationProvider.notifier).clear();
+      ref.read(guestBrowseApprovedProvider.notifier).approve();
       context.go(destination);
     case GuestBrowseChoice.openInBrowser:
       await _openGuestSiteInBrowser(context, destination);

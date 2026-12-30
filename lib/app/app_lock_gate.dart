@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/security/app_lock.dart';
+import '../core/utils/session_route_memory.dart';
 import '../theme/app_tokens.dart';
 import '../widgets/brand_mark.dart';
 import '../features/auth/providers.dart';
@@ -85,7 +86,11 @@ class _AppLockGateState extends ConsumerState<AppLockGate>
     setState(() => _busy = true);
     try {
       await ref.read(authRepositoryProvider).signOut();
-      await ref.read(appLockProvider.notifier).setEnabled(false);
+      try {
+        await ref.read(appLockProvider.notifier).setEnabled(false);
+      } catch (_) {}
+      SessionRouteMemory.clear();
+      ref.read(guestBrowseApprovedProvider.notifier).reset();
       ref.read(sessionRevisionProvider.notifier).changed();
       ref.invalidate(hasSessionProvider);
       await ref.read(hasSessionProvider.future);

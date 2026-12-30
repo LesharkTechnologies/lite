@@ -17,7 +17,7 @@ Future<String> downloadAndInstallAppImpl({
   );
 }
 
-Future<String?> pickReleaseFileImpl() async => null;
+Future<PickedReleaseFile?> pickReleaseFileImpl() async => null;
 
 Future<void> openAppDownloadImpl(String url) async {
   throw const AppUpdateFailure('Open the download link in a browser.');

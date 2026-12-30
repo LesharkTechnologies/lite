@@ -571,10 +571,19 @@ class AuthRepository {
   }
 
   Future<LogoutResult> signOutWithResult() async {
-    final snapshot = await _sessions.snapshot();
-    final accessToken = snapshot.tokens?.accessToken;
-    final refreshToken = snapshot.tokens?.refreshToken;
-    await _sessions.invalidate(expectedGeneration: snapshot.generation);
+    AuthSessionSnapshot? snapshot;
+    try {
+      snapshot = await _sessions.snapshot();
+    } on Object {
+      snapshot = null;
+    }
+    final accessToken = snapshot?.tokens?.accessToken;
+    final refreshToken = snapshot?.tokens?.refreshToken;
+    try {
+      await _sessions.invalidate(expectedGeneration: snapshot?.generation);
+    } on Object {
+      // Local invalidation is best-effort if backing storage was cleared.
+    }
     if (accessToken == null || accessToken.isEmpty) {
       return const LogoutResult(LogoutResultKind.localOnly);
     }

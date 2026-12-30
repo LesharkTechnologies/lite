@@ -1516,10 +1516,18 @@ class _SocialCommentsSheetState extends ConsumerState<_SocialCommentsSheet> {
         await widget.onChanged();
       }
     } catch (error) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Comment could not be sent.')),
+          SnackBar(
+            content: Text(
+              AppErrorMapper.friendly(
+                error,
+                fallback: 'Comment could not be sent.',
+              ),
+            ),
+          ),
         );
+      }
     } finally {
       if (mounted) setState(() => _sending = false);
     }

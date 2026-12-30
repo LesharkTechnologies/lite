@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
@@ -29,6 +30,7 @@ class _QuotationTopologyEditorState extends State<QuotationTopologyEditor> {
   );
   late final List<QuotationTopologyNode> _nodes = [...widget.value.nodes];
   late final List<QuotationTopologyLink> _links = [...widget.value.links];
+  final ValueNotifier<int> _dragTick = ValueNotifier<int>(0);
   String? _linkFrom;
   String _linkType = 'wireless';
 
@@ -46,6 +48,7 @@ class _QuotationTopologyEditorState extends State<QuotationTopologyEditor> {
 
   @override
   void dispose() {
+    _dragTick.dispose();
     _title.dispose();
     super.dispose();
   }
@@ -286,72 +289,90 @@ class _QuotationTopologyEditorState extends State<QuotationTopologyEditor> {
                   borderRadius: BorderRadius.circular(AppRadius.md),
                   border: Border.all(color: scheme.outlineVariant),
                 ),
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: CustomPaint(
-                        painter: _TopologyLinksPainter(
-                          nodes: _nodes,
-                          links: _links,
-                          nodeSize: const Size(nodeWidth, nodeHeight),
-                          wirelessColor: scheme.primary,
-                          ethernetColor: scheme.secondary,
-                        ),
-                      ),
-                    ),
-                    for (final node in _nodes)
-                      Positioned(
-                        left: node.x * usableWidth,
-                        top: node.y * usableHeight,
-                        width: nodeWidth,
-                        height: nodeHeight,
-                        child: GestureDetector(
-                          onPanUpdate: !widget.enabled
-                              ? null
-                              : (details) {
-                                  final index = _nodes.indexWhere(
-                                    (item) => item.id == node.id,
-                                  );
-                                  if (index < 0) return;
-                                  setState(() {
-                                    _nodes[index] = node.copyWith(
-                                      x:
-                                          (node.x +
-                                                  details.delta.dx /
-                                                      usableWidth)
-                                              .clamp(0.0, 1.0),
-                                      y:
-                                          (node.y +
-                                                  details.delta.dy /
-                                                      usableHeight)
-                                              .clamp(0.0, 1.0),
-                                    );
-                                  });
-                                  _emit();
-                                },
-                          onTap: () {
-                            if (_linkFrom == null) {
-                              setState(() => _linkFrom = node.id);
-                            } else {
-                              _handleNodeTap(node);
-                            }
-                          },
-                          onDoubleTap: widget.enabled
-                              ? () => _rename(node)
-                              : null,
-                          child: _TopologyNodeCard(
-                            node: node,
-                            icon:
-                                _deviceTypes[node.type]?.$2 ??
-                                Icons.devices_other_outlined,
-                            selected: _linkFrom == node.id,
-                            enabled: widget.enabled,
-                            onRename: () => _rename(node),
-                            onRemove: () => _remove(node.id),
+                child: RepaintBoundary(
+                  child: Stack(
+                    children: [
+                      Positioned.fill(
+                        child: CustomPaint(
+                          painter: _TopologyLinksPainter(
+                            nodes: _nodes,
+                            links: _links,
+                            nodeSize: const Size(nodeWidth, nodeHeight),
+                            wirelessColor: scheme.primary,
+                            ethernetColor: scheme.secondary,
+                            repaint: _dragTick,
                           ),
                         ),
                       ),
-                  ],
+                      for (final node in _nodes)
+                        ValueListenableBuilder<int>(
+                          valueListenable: _dragTick,
+                          builder: (context, _, child) {
+                            final idx = _nodes.indexWhere(
+                              (item) => item.id == node.id,
+                            );
+                            final current = idx >= 0 ? _nodes[idx] : node;
+                            return Positioned(
+                              left: current.x * usableWidth,
+                              top: current.y * usableHeight,
+                              width: nodeWidth,
+                              height: nodeHeight,
+                              child: child!,
+                            );
+                          },
+                          child: RepaintBoundary(
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              dragStartBehavior: DragStartBehavior.down,
+                              onPanUpdate: !widget.enabled
+                                  ? null
+                                  : (details) {
+                                      final index = _nodes.indexWhere(
+                                        (item) => item.id == node.id,
+                                      );
+                                      if (index < 0) return;
+                                      final current = _nodes[index];
+                                      _nodes[index] = current.copyWith(
+                                        x:
+                                            (current.x +
+                                                    details.delta.dx /
+                                                        usableWidth)
+                                                .clamp(0.0, 1.0),
+                                        y:
+                                            (current.y +
+                                                    details.delta.dy /
+                                                        usableHeight)
+                                                .clamp(0.0, 1.0),
+                                      );
+                                      _dragTick.value++;
+                                    },
+                              onPanEnd: !widget.enabled ? null : (_) => _emit(),
+                              onPanCancel: !widget.enabled ? null : _emit,
+                              onTap: () {
+                                if (_linkFrom == null) {
+                                  setState(() => _linkFrom = node.id);
+                                } else {
+                                  _handleNodeTap(node);
+                                }
+                              },
+                              onDoubleTap: widget.enabled
+                                  ? () => _rename(node)
+                                  : null,
+                              child: _TopologyNodeCard(
+                                node: node,
+                                icon:
+                                    _deviceTypes[node.type]?.$2 ??
+                                    Icons.devices_other_outlined,
+                                selected: _linkFrom == node.id,
+                                enabled: widget.enabled,
+                                onRename: () => _rename(node),
+                                onRemove: () => _remove(node.id),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               );
             },
@@ -434,6 +455,7 @@ class _TopologyLinksPainter extends CustomPainter {
     required this.nodeSize,
     required this.wirelessColor,
     required this.ethernetColor,
+    super.repaint,
   });
 
   final List<QuotationTopologyNode> nodes;

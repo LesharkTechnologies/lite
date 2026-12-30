@@ -196,7 +196,7 @@ class _ReleasesTab extends ConsumerWidget {
     var platform = 'android';
     var forceUpdate = false;
     var publish = false;
-    var filePath = '';
+    PickedReleaseFile? pickedFile;
     var busy = false;
     String? error;
 
@@ -259,9 +259,14 @@ class _ReleasesTab extends ConsumerWidget {
                         final picked = await pickReleaseFile();
                         if (picked != null) {
                           setState(() {
-                            filePath = picked;
+                            pickedFile = picked;
                             error = null;
                           });
+                        } else {
+                          setState(
+                            () => error =
+                                'No file selected. On desktop, paste an R2 URL or upload from Web/Android.',
+                          );
                         }
                       } on AppUpdateFailure catch (failure) {
                         setState(() => error = failure.message);
@@ -269,9 +274,9 @@ class _ReleasesTab extends ConsumerWidget {
                     },
                     icon: const Icon(Icons.attach_file_rounded),
                     label: Text(
-                      filePath.isEmpty
+                      pickedFile == null
                           ? 'Choose build file'
-                          : filePath.split(RegExp(r'[\\/]')).last,
+                          : pickedFile!.name,
                     ),
                   ),
                   const SizedBox(height: AppSpacing.xs),
@@ -284,7 +289,7 @@ class _ReleasesTab extends ConsumerWidget {
                     decoration: const InputDecoration(
                       hintText: 'https://media.ispilo.co.ke/...',
                     ),
-                    enabled: filePath.isEmpty,
+                    enabled: pickedFile == null,
                   ),
                   const SizedBox(height: AppSpacing.sm),
                   SwitchListTile(
@@ -332,7 +337,7 @@ class _ReleasesTab extends ConsumerWidget {
                         );
                         return;
                       }
-                      if (filePath.isEmpty && downloadUrl.text.trim().isEmpty) {
+                      if (pickedFile == null && downloadUrl.text.trim().isEmpty) {
                         setState(
                           () =>
                               error = 'Choose a build file or paste an R2 URL.',
@@ -353,7 +358,7 @@ class _ReleasesTab extends ConsumerWidget {
                               description: description.text,
                               forceUpdate: forceUpdate,
                               publish: publish,
-                              filePath: filePath.isEmpty ? null : filePath,
+                              releaseFile: pickedFile,
                               downloadUrl: downloadUrl.text,
                             );
                         ref.invalidate(adminAppReleasesProvider);

@@ -16,6 +16,6 @@ Future<String> downloadAndInstallApp({
   onProgress: onProgress,
 );
 
-Future<String?> pickReleaseFile() => pickReleaseFileImpl();
+Future<PickedReleaseFile?> pickReleaseFile() => pickReleaseFileImpl();
 
 Future<void> openAppDownload(String url) => openAppDownloadImpl(url);

@@ -370,7 +370,13 @@ class QuotationSummary {
 }
 
 class QuotationsUnavailable implements Exception {
-  const QuotationsUnavailable();
+  const QuotationsUnavailable([String? message])
+    : message = message ?? 'Could not reach quotations right now.';
+
+  final String message;
+
+  @override
+  String toString() => message;
 }
 
 class QuotationUnit {
@@ -803,5 +809,113 @@ class QuotationRepository {
     }
   }
 
+  Future<WatermarkUnlockStatus> getWatermarkUnlockStatus(
+    String quotationId,
+  ) async {
+    try {
+      final response = await _dio.get<Object?>(
+        '/quotations/${Uri.encodeComponent(quotationId)}/watermark-unlock',
+      );
+      final data = _data(response.data);
+      if (data is! Map) throw const QuotationsUnavailable();
+      return WatermarkUnlockStatus.fromJson(Map<String, dynamic>.from(data));
+    } on DioException catch (error) {
+      final msg = error.response?.data is Map
+          ? (error.response!.data as Map)['error']?.toString()
+          : null;
+      throw QuotationsUnavailable(
+        msg != null && msg.trim().isNotEmpty ? msg.trim() : null,
+      );
+    }
+  }
+
+  Future<WatermarkUnlockStatus> payWatermarkUnlock(
+    String quotationId, {
+    required String phone,
+    String plan = 'single',
+  }) async {
+    try {
+      final response = await _dio.post<Object?>(
+        '/quotations/${Uri.encodeComponent(quotationId)}/watermark-unlock',
+        data: {'phone': phone.trim(), 'plan': plan},
+      );
+      final data = _data(response.data);
+      if (data is! Map) throw const QuotationsUnavailable();
+      return WatermarkUnlockStatus.fromJson(Map<String, dynamic>.from(data));
+    } on DioException catch (error) {
+      final msg = error.response?.data is Map
+          ? (error.response!.data as Map)['error']?.toString()
+          : null;
+      throw QuotationsUnavailable(
+        msg != null && msg.trim().isNotEmpty ? msg.trim() : null,
+      );
+    }
+  }
+
+  Future<WatermarkUnlockStatus> redeemWatermarkCredit(
+    String quotationId,
+  ) => payWatermarkUnlock(quotationId, phone: '', plan: 'use_credit');
+
+  Future<List<int>> downloadCleanPdf(QuotationSummary quotation) async {
+    try {
+      final response = await _dio.get<List<int>>(
+        '/quotations/${Uri.encodeComponent(quotation.id)}/pdf-clean',
+        options: Options(responseType: ResponseType.bytes),
+      );
+      return response.data ?? const <int>[];
+    } on DioException catch (error) {
+      final msg = error.response?.data is Map
+          ? (error.response!.data as Map)['error']?.toString()
+          : null;
+      throw QuotationsUnavailable(
+        msg != null && msg.trim().isNotEmpty ? msg.trim() : null,
+      );
+    }
+  }
+
   Object? _data(Object? raw) => raw is Map ? raw['data'] : null;
+}
+
+class WatermarkUnlockStatus {
+  const WatermarkUnlockStatus({
+    required this.unlocked,
+    required this.status,
+    required this.amountKes,
+    this.plan = 'single',
+    this.downloadCount = 0,
+    this.creditsRemaining = 0,
+    this.singlePriceKes = 30,
+    this.packPriceKes = 50,
+    this.packCredits = 2,
+    this.phone = '',
+    this.promptMessage = '',
+  });
+
+  final bool unlocked;
+  final String status;
+  final int amountKes;
+  final String plan;
+  final int downloadCount;
+  final int creditsRemaining;
+  final int singlePriceKes;
+  final int packPriceKes;
+  final int packCredits;
+  final String phone;
+  final String promptMessage;
+
+  factory WatermarkUnlockStatus.fromJson(Map<String, dynamic> json) {
+    return WatermarkUnlockStatus(
+      unlocked: json['unlocked'] == true,
+      status: (json['status'] ?? 'none').toString(),
+      amountKes: (json['amount_kes'] as num?)?.toInt() ?? 30,
+      plan: (json['plan'] ?? 'single').toString(),
+      downloadCount: (json['download_count'] as num?)?.toInt() ?? 0,
+      creditsRemaining: (json['credits_remaining'] as num?)?.toInt() ?? 0,
+      singlePriceKes: (json['single_price_kes'] as num?)?.toInt() ?? 30,
+      packPriceKes: (json['pack_price_kes'] as num?)?.toInt() ?? 50,
+      packCredits: (json['pack_credits'] as num?)?.toInt() ?? 2,
+      phone: (json['phone'] ?? '').toString(),
+      promptMessage: (json['prompt_message'] ?? '').toString(),
+    );
+  }
 }

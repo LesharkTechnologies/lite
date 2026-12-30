@@ -9,6 +9,7 @@ import '../../core/preferences/app_preferences.dart';
 import '../../core/push/push_notification_service.dart';
 import '../../core/security/admin_pin_lock.dart';
 import '../../core/security/app_lock.dart';
+import '../../core/utils/session_route_memory.dart';
 import '../../features/auth/providers.dart';
 import '../../features/profile/providers.dart';
 import '../../theme/app_tokens.dart';
@@ -505,7 +506,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       PaintingBinding.instance.imageCache.clear();
       PaintingBinding.instance.imageCache.clearLiveImages();
       await ref.read(authRepositoryProvider).signOut();
-      await ref.read(appLockProvider.notifier).setEnabled(false);
+      try {
+        await ref.read(appLockProvider.notifier).setEnabled(false);
+      } catch (_) {}
+      SessionRouteMemory.clear();
+      ref.read(guestBrowseApprovedProvider.notifier).reset();
       ref.read(sessionRevisionProvider.notifier).changed();
       ref.invalidate(hasSessionProvider);
       await ref.read(hasSessionProvider.future);
@@ -557,7 +562,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final auth = ref.read(authRepositoryProvider);
       await auth.signOut();
       final logoutResult = auth.lastLogoutResult;
-      await ref.read(appLockProvider.notifier).setEnabled(false);
+      try {
+        await ref.read(appLockProvider.notifier).setEnabled(false);
+      } catch (_) {}
+      SessionRouteMemory.clear();
+      ref.read(guestBrowseApprovedProvider.notifier).reset();
       ref.read(sessionRevisionProvider.notifier).changed();
       ref.invalidate(hasSessionProvider);
       await ref.read(hasSessionProvider.future);
