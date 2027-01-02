@@ -213,6 +213,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         return;
       }
 
+      ref.invalidate(hasSessionProvider);
+      ref.invalidate(sessionRoleProvider);
+      await ref.read(hasSessionProvider.future);
       await ref.read(sessionRoleProvider.future);
 
       if (!mounted) return;
@@ -248,12 +251,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           }.contains(destination.path) &&
           !destination.path.startsWith('/sign-in/');
 
-      context.go(switch (session.role.toLowerCase()) {
-        'admin' => '/admin',
-        'technician' => '/technician',
-        'isp' => '/isp',
-        _ => validNext ? next : '/',
-      });
+      context.go(
+        validNext
+            ? next
+            : switch (session.role.toLowerCase()) {
+                'admin' => '/admin',
+                'technician' => '/technician',
+                'isp' => '/isp',
+                _ => '/',
+              },
+      );
     } on AuthFailure catch (failure) {
       if (!mounted) return;
       if (failure.kind == AuthFailureKind.phoneUnverified) {
@@ -485,9 +492,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 controller: _identifier,
                 enabled: !_busy && !_isLockedOut,
                 keyboardType: TextInputType.text,
-                autofillHints: const [AutofillHints.username],
+                autofillHints: const [
+                  AutofillHints.username,
+                  AutofillHints.telephoneNumber,
+                ],
                 textInputAction: TextInputAction.next,
                 autocorrect: false,
+                enableSuggestions: false,
                 style: const TextStyle(fontSize: 14.5),
                 validator: (value) => value == null || value.trim().isEmpty
                     ? 'Enter your phone number or username'
@@ -537,10 +548,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 controller: _password,
                 enabled: !_busy && !_isLockedOut,
                 obscureText: _obscure,
+                keyboardType: TextInputType.visiblePassword,
                 autofillHints: const [AutofillHints.password],
                 textInputAction: TextInputAction.done,
                 autocorrect: false,
                 enableSuggestions: false,
+                onChanged: (_) {
+                  if (_error != null) setState(() => _error = null);
+                },
                 onFieldSubmitted: (_) => _signIn(),
                 style: const TextStyle(fontSize: 14.5),
                 validator: (value) => value == null || value.isEmpty

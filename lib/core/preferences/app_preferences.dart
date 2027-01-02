@@ -47,6 +47,7 @@ class AppPreferences {
   static const _themeKey = 'settings.theme_mode';
   static const _textSizeKey = 'settings.text_size';
   static const _appLockKey = 'settings.app_lock';
+  static const _privacyShieldKey = 'settings.privacy_shield';
   static const _countyKey = 'discovery.county';
   static const _localeKey = 'settings.locale';
   static const _recentSearchesKey = 'search.recent_queries';
@@ -75,7 +76,7 @@ class AppPreferences {
     final raw = _prefs.getString(_themeKey);
     return ThemeMode.values.firstWhere(
       (mode) => mode.name == raw,
-      orElse: () => ThemeMode.system,
+      orElse: () => ThemeMode.light,
     );
   }
 
@@ -96,6 +97,7 @@ class AppPreferences {
   }
 
   bool get appLockEnabled => _prefs.getBool(_appLockKey) ?? false;
+  bool get privacyShieldEnabled => _prefs.getBool(_privacyShieldKey) ?? false;
 
   String? get selectedCounty => _prefs.getString(_countyKey);
 
@@ -109,6 +111,10 @@ class AppPreferences {
 
   Future<void> setAppLockEnabled(bool enabled) async {
     await _prefs.setBool(_appLockKey, enabled);
+  }
+
+  Future<void> setPrivacyShieldEnabled(bool enabled) async {
+    await _prefs.setBool(_privacyShieldKey, enabled);
   }
 
   AppLocaleOption get locale {

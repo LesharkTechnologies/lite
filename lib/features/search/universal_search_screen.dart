@@ -80,6 +80,7 @@ enum _SearchTab {
   mall,
   stack,
   social,
+  groups,
   jobs,
   briefings,
   counties,
@@ -213,6 +214,7 @@ class _UniversalSearchScreenState extends ConsumerState<UniversalSearchScreen> {
       _safeGet(dio, '/search/suggest', {'q': q, 'limit': 6}),
       _safeGet(dio, '/search/locations', {'q': q, 'limit': 6}),
       mallEnabled ? _safeMallSearch(q) : Future<Object?>.value(null),
+      _safeGet(dio, '/rooms/discover', {'q': q, 'limit': 10}),
     ]);
 
     final items = <_SearchItem>[];
@@ -299,6 +301,27 @@ class _UniversalSearchScreenState extends ConsumerState<UniversalSearchScreen> {
               : '$author · ISPilo Social',
           badge: 'Social',
           route: '/social/posts/${Uri.encodeComponent(id)}',
+        ),
+      );
+    }
+
+    // Parse public Chat Rooms (private rooms are excluded by SQL in backend).
+    for (final map in _extractList(futures[9])) {
+      final id = '${map['id'] ?? ''}'.trim();
+      final name = '${map['name'] ?? ''}'.trim();
+      if (id.isEmpty || name.isEmpty) continue;
+      final category = '${map['category'] ?? 'General Discussion'}'.trim();
+      final memberCount = (map['member_count'] as num?)?.toInt() ?? 0;
+      final myStatus = '${map['my_status'] ?? ''}'.trim();
+      items.add(
+        _SearchItem(
+          kind: _SearchTab.groups,
+          id: id,
+          title: name,
+          subtitle: '$category · $memberCount members · Public group',
+          badge: myStatus == 'active' ? 'Open' : 'Join',
+          imageUrl: '${map['image_url'] ?? ''}'.trim(),
+          route: '/rooms?q=${Uri.encodeQueryComponent(name)}',
         ),
       );
     }
@@ -481,6 +504,7 @@ class _UniversalSearchScreenState extends ConsumerState<UniversalSearchScreen> {
     _SearchTab.mall => Icons.storefront_outlined,
     _SearchTab.stack => Icons.forum_outlined,
     _SearchTab.social => Icons.dynamic_feed_outlined,
+    _SearchTab.groups => Icons.groups_outlined,
     _SearchTab.jobs => Icons.work_outline_rounded,
     _SearchTab.briefings => Icons.newspaper_rounded,
     _SearchTab.counties => Icons.location_on_outlined,
@@ -493,6 +517,7 @@ class _UniversalSearchScreenState extends ConsumerState<UniversalSearchScreen> {
     _SearchTab.mall => 'Mall Products',
     _SearchTab.stack => 'Stack Q&A',
     _SearchTab.social => 'Social Posts',
+    _SearchTab.groups => 'Groups & Chat Rooms',
     _SearchTab.jobs => 'Open Jobs',
     _SearchTab.briefings => 'Briefings',
     _SearchTab.counties => 'Locations & Counties',
@@ -572,6 +597,7 @@ class _UniversalSearchScreenState extends ConsumerState<UniversalSearchScreen> {
       _SearchTab.mall,
       _SearchTab.stack,
       _SearchTab.social,
+      _SearchTab.groups,
       _SearchTab.jobs,
       _SearchTab.briefings,
       _SearchTab.counties,
@@ -700,6 +726,8 @@ class _UniversalSearchScreenState extends ConsumerState<UniversalSearchScreen> {
                                 'Stack (${_results.where((e) => e.kind == _SearchTab.stack).length})',
                               _SearchTab.social =>
                                 'Social (${_results.where((e) => e.kind == _SearchTab.social).length})',
+                              _SearchTab.groups =>
+                                'Groups (${_results.where((e) => e.kind == _SearchTab.groups).length})',
                               _SearchTab.jobs =>
                                 'Jobs (${_results.where((e) => e.kind == _SearchTab.jobs).length})',
                               _SearchTab.briefings =>

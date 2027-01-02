@@ -11,6 +11,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../app/app_providers.dart';
 import '../../core/network/connectivity_service.dart';
@@ -37,50 +38,844 @@ class SocialChatScreen extends ConsumerStatefulWidget {
     required this.recipientId,
     this.recipientName = 'ISPilo user',
     this.recipientAvatar = '',
+    this.initialRequestContact = false,
+    this.initialMessage,
   });
   final String recipientId;
   final String recipientName;
   final String recipientAvatar;
+  final bool initialRequestContact;
+  final String? initialMessage;
   @override
   ConsumerState<SocialChatScreen> createState() => _SocialChatScreenState();
 }
 
 class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
   static const _quickReactions = ['👍', '❤️', '🔥', '😂', '🙏', '👏'];
+  static const _contactReqPrefix = '[ISPILO_CONTACT_REQ]|';
 
   final _message = TextEditingController();
+  final _messageFocus = FocusNode();
+  final _scrollCtrl = ScrollController();
   final _searchCtrl = TextEditingController();
   final _outbox = SocialChatOutbox();
   final AudioRecorder _recorder = AudioRecorder();
   final List<XFile> _pendingFiles = [];
+  final Map<String, String> _respondedContactReqs = {};
+  final Set<String> _selectedMsgIds = {};
+  bool get _selectMode => _selectedMsgIds.isNotEmpty;
+  bool _viewOnce = false;
+  int _disappearingTtl = 0;
   List<PendingSocialMessage> _outboxItems = const [];
+  bool _sentInitialContactRequest = false;
+  bool _sentInitialMessage = false;
   Timer? _poller;
   SocialChatRealtime? _realtime;
   StreamSubscription<ChatRealtimeEvent>? _liveSubscription;
   Timer? _typingTimer;
   Timer? _selfTypingTimer;
   Timer? _recordingTimer;
+  Timer? _draftTimer;
   String? _realtimeStartedFor;
+  String _myUserId = '';
   bool _sending = false;
+  double? _uploadProgress;
+  CancelToken? _uploadCancelToken;
   bool _flushingOutbox = false;
   bool _recording = false;
   Duration _recordingElapsed = Duration.zero;
+  double _recordingSlideDx = 0;
   bool _peerTyping = false;
   bool _searchOpen = false;
   String _searchQuery = '';
+  String _searchFilter = 'all'; // all, media, docs, links, mine, theirs
+  bool _showScrollToBottom = false;
+  int _unreadBelow = 0;
+  bool _muted = false;
+  final Set<String> _knownMessageIds = <String>{};
+  bool _initialMessagesLoaded = false;
   Map<String, dynamic>? _replyingTo;
   String? _editingMessageId;
+
+  String get _draftKey => 'social_chat_draft_${widget.recipientId}';
+  bool get _isNearBottom =>
+      !_scrollCtrl.hasClients || _scrollCtrl.offset <= 80;
 
   @override
   void initState() {
     super.initState();
     _loadOutbox();
-    _poller = Timer.periodic(
-      const Duration(seconds: 8),
-      (_) => ref
+    _loadDraft();
+    _messageFocus.addListener(() {
+      if (!_messageFocus.hasFocus) {
+        _selfTypingTimer?.cancel();
+        _realtime?.sendTyping(false);
+      }
+    });
+    _scrollCtrl.addListener(() {
+      if (!_scrollCtrl.hasClients || !mounted) return;
+      final offset = _scrollCtrl.offset;
+      if (offset <= 80) {
+        final hadUnread = _unreadBelow > 0;
+        if (hadUnread || _showScrollToBottom) {
+          setState(() {
+            _showScrollToBottom = false;
+            _unreadBelow = 0;
+          });
+        }
+        if (hadUnread) {
+          unawaited(
+            ref
+                .read(socialChatProvider(widget.recipientId).notifier)
+                .refreshMessages(markRead: true),
+          );
+        }
+      } else {
+        final show = _unreadBelow > 0 || offset > 240;
+        if (show != _showScrollToBottom) {
+          setState(() => _showScrollToBottom = show);
+        }
+      }
+    });
+    if (widget.initialRequestContact) {
+      unawaited(_sendInitialContactRequest());
+    } else if (widget.initialMessage != null &&
+        widget.initialMessage!.trim().isNotEmpty) {
+      unawaited(_sendInitialMessage(widget.initialMessage!.trim()));
+    }
+    _poller = Timer.periodic(const Duration(seconds: 8), (_) {
+      ref
           .read(socialChatProvider(widget.recipientId).notifier)
-          .refreshMessages(),
+          .refreshMessages(markRead: _isNearBottom);
+    });
+  }
+
+  void _syncSessionSettings(SocialChatSession session) {
+    if (!mounted) return;
+    if (_disappearingTtl != session.disappearingTtlSeconds ||
+        _muted != session.isMuted) {
+      setState(() {
+        _disappearingTtl = session.disappearingTtlSeconds;
+        _muted = session.isMuted;
+      });
+    }
+  }
+
+  void _syncIncomingMessages(SocialChatSession session) {
+    if (!mounted) return;
+    final all = session.messages;
+    final currentIds = <String>{};
+    for (final m in all) {
+      final id = '${m['id'] ?? ''}'.trim();
+      if (id.isNotEmpty) currentIds.add(id);
+    }
+    if (!_initialMessagesLoaded) {
+      _initialMessagesLoaded = true;
+      _knownMessageIds
+        ..clear()
+        ..addAll(currentIds);
+      return;
+    }
+    final fresh = all.where((m) {
+      final id = '${m['id'] ?? ''}'.trim();
+      return id.isNotEmpty && !_knownMessageIds.contains(id);
+    }).toList(growable: false);
+    _knownMessageIds
+      ..clear()
+      ..addAll(currentIds);
+    if (fresh.isEmpty || session.isSelf) return;
+    final peerId = widget.recipientId.trim();
+    var newPeerCount = 0;
+    for (final m in fresh) {
+      if ('${m['sender_id'] ?? ''}'.trim() == peerId) newPeerCount++;
+    }
+    if (newPeerCount <= 0 || _isNearBottom) return;
+    setState(() {
+      _unreadBelow += newPeerCount;
+      _showScrollToBottom = true;
+    });
+  }
+
+  Future<void> _loadDraft() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_draftKey) ?? '';
+      if (saved.isNotEmpty && mounted && _message.text.isEmpty) {
+        setState(() => _message.text = saved);
+      }
+    } catch (_) {}
+  }
+
+  void _scheduleDraftSave(String value) {
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 400), () async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        if (value.trim().isEmpty) {
+          await prefs.remove(_draftKey);
+        } else {
+          await prefs.setString(_draftKey, value);
+        }
+      } catch (_) {}
+    });
+  }
+
+  Future<void> _clearDraft() async {
+    _draftTimer?.cancel();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_draftKey);
+    } catch (_) {}
+  }
+
+  void _scrollToBottom() {
+    if (!_scrollCtrl.hasClients) return;
+    final hadUnread = _unreadBelow > 0;
+    _scrollCtrl.animateTo(
+      0,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOut,
     );
+    if (mounted) {
+      setState(() {
+        _showScrollToBottom = false;
+        _unreadBelow = 0;
+      });
+    }
+    if (hadUnread) {
+      unawaited(
+        ref
+            .read(socialChatProvider(widget.recipientId).notifier)
+            .refreshMessages(markRead: true),
+      );
+    }
+  }
+
+  String _formatDaySeparator(DateTime dt) {
+    final local = dt.toLocal();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(local.year, local.month, local.day);
+    final diff = today.difference(day).inDays;
+    if (diff == 0) return 'Today';
+    if (diff == 1) return 'Yesterday';
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    return '${months[local.month - 1]} ${local.day}, ${local.year}';
+  }
+
+  bool _isSameCalendarDay(DateTime a, DateTime b) {
+    final la = a.toLocal();
+    final lb = b.toLocal();
+    return la.year == lb.year && la.month == lb.month && la.day == lb.day;
+  }
+
+  bool _hasSuspiciousContent(List<Map<String, dynamic>> messages) {
+    final re = RegExp(
+      r'\b(otp|m-?pesa\s+pin|send\s+your\s+pin|password|bit\.ly|tinyurl|claim\s+prize|urgent\s+refund)\b',
+      caseSensitive: false,
+    );
+    for (final m in messages.reversed.take(12)) {
+      if (m['sender_id']?.toString() == widget.recipientId) {
+        final text = m['body']?.toString() ?? '';
+        if (re.hasMatch(text)) return true;
+      }
+    }
+    return false;
+  }
+
+  void _openEmojiPicker() {
+    const emojis = [
+      '👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '👏',
+      '✅', '👌', '🎉', '🤝', '💯', '🚀', '⚡', '📍',
+      '📱', '💻', '🛠️', '📦', '💰', '🧾', '🕒', '✨',
+    ];
+    const stickers = [
+      'ON MY WAY 🚀',
+      'JOB DONE ✅',
+      'PAYMENT SENT 💸',
+      'THANK YOU 🙏',
+      'CALL ME 📞',
+      'CONFIRMED 👍',
+    ];
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.md),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Emojis',
+                style: Theme.of(ctx).textTheme.labelLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  for (final e in emojis)
+                    InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        final text = _message.text;
+                        final next = '$text$e';
+                        setState(() {
+                          _message.text = next;
+                          _message.selection = TextSelection.collapsed(
+                            offset: next.length,
+                          );
+                        });
+                        _scheduleDraftSave(next);
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: Text(e, style: const TextStyle(fontSize: 26)),
+                      ),
+                    ),
+                ],
+              ),
+              const Divider(height: AppSpacing.md),
+              Text(
+                'Quick Stickers',
+                style: Theme.of(ctx).textTheme.labelLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final s in stickers)
+                    ActionChip(
+                      label: Text(
+                        s,
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        setState(() {
+                          _message.text = s;
+                          _message.selection = TextSelection.collapsed(
+                            offset: s.length,
+                          );
+                        });
+                        _scheduleDraftSave(s);
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openContactCardDialog(String conversationId) async {
+    final nameCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: const Text('Share Contact Card'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nameCtrl,
+              decoration: const InputDecoration(labelText: 'Contact Name'),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            TextField(
+              controller: phoneCtrl,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(labelText: 'Phone Number'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('Share'),
+          ),
+        ],
+      ),
+    );
+    final name = nameCtrl.text.trim();
+    final phone = phoneCtrl.text.trim();
+    nameCtrl.dispose();
+    phoneCtrl.dispose();
+    if (ok == true && name.isNotEmpty && phone.isNotEmpty) {
+      await _sendSmartCard(conversationId, {
+        'card_type': 'contact',
+        'category': 'CONTACT CARD',
+        'title': name,
+        'subtitle': phone,
+        'badge': 'CALL',
+      });
+    }
+  }
+
+  Future<void> _openJobStatusCardDialog(String conversationId) async {
+    final titleCtrl = TextEditingController(text: 'Router / Fiber Installation');
+    String status = 'On the way';
+    final noteCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (dCtx, setModalState) => AlertDialog(
+          title: const Text('Share Job / Repair Status'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: titleCtrl,
+                decoration: const InputDecoration(labelText: 'Job / Repair Title'),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              DropdownButtonFormField<String>(
+                initialValue: status,
+                decoration: const InputDecoration(labelText: 'Current Status'),
+                items: const [
+                  DropdownMenuItem(value: 'Scheduled', child: Text('Scheduled')),
+                  DropdownMenuItem(value: 'On the way', child: Text('On the way')),
+                  DropdownMenuItem(value: 'In progress', child: Text('In progress')),
+                  DropdownMenuItem(value: 'Testing', child: Text('Testing')),
+                  DropdownMenuItem(value: 'Completed', child: Text('Completed')),
+                ],
+                onChanged: (v) => setModalState(() => status = v ?? status),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              TextField(
+                controller: noteCtrl,
+                decoration: const InputDecoration(labelText: 'Note (optional)'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dCtx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dCtx, true),
+              child: const Text('Send Status'),
+            ),
+          ],
+        ),
+      ),
+    );
+    final title = titleCtrl.text.trim();
+    final note = noteCtrl.text.trim();
+    titleCtrl.dispose();
+    noteCtrl.dispose();
+    if (ok == true && title.isNotEmpty) {
+      await _sendSmartCard(conversationId, {
+        'card_type': 'job_status',
+        'category': 'REPAIR / INSTALL STATUS',
+        'title': '$title · $status',
+        'subtitle': note.isNotEmpty ? note : 'Live update from technician',
+        'badge': status.toUpperCase(),
+      });
+    }
+  }
+
+  String _disappearingLabel(int seconds) {
+    return switch (seconds) {
+      86400 => '24 hours',
+      604800 => '7 days',
+      2592000 => '30 days',
+      7776000 => '90 days',
+      31536000 => '1 year',
+      _ => 'Off (Never)',
+    };
+  }
+
+  Future<void> _openDisappearingPicker(String conversationId) async {
+    const options = <(int, String)>[
+      (0, 'Off (Never disappear)'),
+      (86400, '24 hours'),
+      (604800, '7 days'),
+      (2592000, '30 days'),
+      (7776000, '90 days'),
+      (31536000, '1 year'),
+    ];
+    final chosen = await showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: Text(
+                'Disappearing messages',
+                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+            for (final opt in options)
+              ListTile(
+                leading: Icon(
+                  opt.$1 == _disappearingTtl
+                      ? Icons.radio_button_checked_rounded
+                      : Icons.radio_button_off_rounded,
+                  color: opt.$1 == _disappearingTtl
+                      ? Theme.of(ctx).colorScheme.primary
+                      : null,
+                ),
+                title: Text(opt.$2),
+                onTap: () => Navigator.pop(ctx, opt.$1),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (chosen == null || !mounted) return;
+    try {
+      await ref
+          .read(socialRepositoryProvider)
+          .setSocialDisappearing(conversationId, chosen);
+      if (mounted) {
+        ref
+            .read(socialChatProvider(widget.recipientId).notifier)
+            .setDisappearingTtl(chosen);
+        setState(() => _disappearingTtl = chosen);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              chosen == 0
+                  ? 'Disappearing messages turned off.'
+                  : 'New messages will disappear after ${_disappearingLabel(chosen)}.',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) _showError(e);
+    }
+  }
+
+  Future<void> _openViewOnce(String msgId) async {
+    try {
+      final urls = await ref
+          .read(socialRepositoryProvider)
+          .openViewOnceMedia(msgId);
+      if (!mounted) return;
+      if (urls.isNotEmpty) {
+        await MediaViewer.showPhoto(
+          context,
+          url: urls.first,
+          allowDownload: false,
+          protectScreen: true,
+        );
+      }
+      await ref
+          .read(socialChatProvider(widget.recipientId).notifier)
+          .refreshMessages();
+    } catch (e) {
+      if (mounted) _showError(e);
+    }
+  }
+
+  Future<void> _openAutoReplySheet() async {
+    final repo = ref.read(socialRepositoryProvider);
+    bool enabled = false;
+    String? validationError;
+    final msgCtrl = TextEditingController();
+    try {
+      final data = await repo.getChatAutoReply();
+      enabled = data['enabled'] == true;
+      msgCtrl.text = (data['message'] ?? '').toString();
+    } catch (_) {}
+    if (!mounted) {
+      msgCtrl.dispose();
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (dCtx, setModalState) => AlertDialog(
+          title: const Text('Away / Auto-Reply Message'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Enable auto-reply'),
+                subtitle: const Text(
+                  'Sent automatically when someone messages you (once per 6h).',
+                ),
+                value: enabled,
+                onChanged: (v) => setModalState(() {
+                  enabled = v;
+                  validationError = null;
+                }),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              TextField(
+                controller: msgCtrl,
+                maxLines: 3,
+                onChanged: (_) {
+                  if (validationError != null) {
+                    setModalState(() => validationError = null);
+                  }
+                },
+                decoration: InputDecoration(
+                  labelText: 'Auto-reply message',
+                  hintText: 'Thanks for reaching out! We open at 8 AM.',
+                  errorText: validationError,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dCtx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final text = msgCtrl.text.trim();
+                if (enabled && text.isEmpty) {
+                  setModalState(
+                    () => validationError = 'Enter an auto-reply message',
+                  );
+                  return;
+                }
+                Navigator.pop(dCtx, true);
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    final msg = msgCtrl.text.trim();
+    msgCtrl.dispose();
+    if (ok != true) return;
+    try {
+      await repo.setChatAutoReply(enabled: enabled, message: msg);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              enabled ? 'Auto-reply enabled.' : 'Auto-reply turned off.',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) _showError(e);
+    }
+  }
+
+  void _openMediaGallerySheet(List<Map<String, dynamic>> messages) {
+    final photos = <String>[];
+    final docs = <String>[];
+    final links = <String>[];
+    final urlRe = RegExp(r'https?://\S+');
+    for (final m in messages) {
+      if (m['view_once'] == true) continue;
+      final atts = (m['attachment_urls'] is List)
+          ? (m['attachment_urls'] as List).map((e) => e.toString())
+          : const <String>[];
+      for (final u in atts) {
+        if (u.isEmpty) continue;
+        if (MediaViewer.isPdfUrl(u)) {
+          docs.add(u);
+        } else if (!_isAudioUrl(u)) {
+          photos.add(u);
+        }
+      }
+      final body = m['body']?.toString() ?? '';
+      for (final match in urlRe.allMatches(body)) {
+        links.add(match.group(0)!);
+      }
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (ctx) => DefaultTabController(
+        length: 3,
+        child: SizedBox(
+          height: MediaQuery.of(ctx).size.height * 0.65,
+          child: Column(
+            children: [
+              const TabBar(
+                tabs: [
+                  Tab(text: 'Photos'),
+                  Tab(text: 'Docs'),
+                  Tab(text: 'Links'),
+                ],
+              ),
+              Expanded(
+                child: TabBarView(
+                  children: [
+                    photos.isEmpty
+                        ? const Center(child: Text('No shared photos yet.'))
+                        : GridView.builder(
+                            padding: const EdgeInsets.all(12),
+                            gridDelegate:
+                                const SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: 3,
+                                  mainAxisSpacing: 6,
+                                  crossAxisSpacing: 6,
+                                ),
+                            itemCount: photos.length,
+                            itemBuilder: (_, i) => GestureDetector(
+                              onTap: () =>
+                                  MediaViewer.showPhoto(ctx, url: photos[i]),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: SecureMediaImage(
+                                  url: photos[i],
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
+                            ),
+                          ),
+                    docs.isEmpty
+                        ? const Center(child: Text('No shared documents yet.'))
+                        : ListView.builder(
+                            itemCount: docs.length,
+                            itemBuilder: (_, i) => Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 4,
+                              ),
+                              child: _SocialPdfAttachmentCard(url: docs[i]),
+                            ),
+                          ),
+                    links.isEmpty
+                        ? const Center(child: Text('No shared links yet.'))
+                        : ListView.builder(
+                            itemCount: links.length,
+                            itemBuilder: (_, i) => ListTile(
+                              leading: const Icon(Icons.link_rounded),
+                              title: Text(
+                                links[i],
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              onTap: () => openExternalShareUrl(links[i]),
+                            ),
+                          ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openPaymentRequestDialog(String conversationId) async {
+    final amtCtrl = TextEditingController();
+    final reasonCtrl = TextEditingController();
+    String? amountError;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (dCtx, setModalState) => AlertDialog(
+          title: const Text('Request Payment'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: amtCtrl,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                onChanged: (_) {
+                  if (amountError != null) {
+                    setModalState(() => amountError = null);
+                  }
+                },
+                decoration: InputDecoration(
+                  labelText: 'Amount (KES)',
+                  prefixText: 'KES ',
+                  errorText: amountError,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              TextField(
+                controller: reasonCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'For (e.g. Router installation, deposit)',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dCtx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final cleaned = amtCtrl.text
+                    .trim()
+                    .replaceAll(',', '')
+                    .replaceAll(' ', '');
+                final value = double.tryParse(cleaned);
+                if (value == null || !value.isFinite || value <= 0) {
+                  setModalState(
+                    () => amountError = 'Enter a valid amount above zero',
+                  );
+                  return;
+                }
+                Navigator.pop(dCtx, true);
+              },
+              child: const Text('Send Request'),
+            ),
+          ],
+        ),
+      ),
+    );
+    final amt = amtCtrl.text
+        .trim()
+        .replaceAll(',', '')
+        .replaceAll(' ', '');
+    final reason = reasonCtrl.text.trim();
+    amtCtrl.dispose();
+    reasonCtrl.dispose();
+    final value = double.tryParse(amt);
+    if (ok == true && value != null && value > 0) {
+      final displayAmount = value == value.roundToDouble()
+          ? value.toStringAsFixed(0)
+          : value.toStringAsFixed(2);
+      await _sendSmartCard(conversationId, {
+        'card_type': 'payment_request',
+        'category': 'PAYMENT REQUEST',
+        'title': 'KES $displayAmount',
+        'subtitle': reason.isNotEmpty ? reason : 'Requested via ISPilo Chat',
+        'badge': 'KES',
+        'amount': amt,
+      });
+    }
   }
 
   @override
@@ -91,10 +886,272 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
     _typingTimer?.cancel();
     _selfTypingTimer?.cancel();
     _recordingTimer?.cancel();
+    _draftTimer?.cancel();
+    _uploadCancelToken?.cancel();
     _recorder.dispose();
+    _messageFocus.dispose();
+    _scrollCtrl.dispose();
     _message.dispose();
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  String _maskPhone(String raw) {
+    final clean = raw.trim();
+    if (clean.length <= 4) return '•••• •••';
+    return '${clean.substring(0, 3)}••••${clean.substring(clean.length - 2)}';
+  }
+
+  Future<void> _sendInitialContactRequest() async {
+    if (_sentInitialContactRequest) return;
+    _sentInitialContactRequest = true;
+    try {
+      final profile = await ref.read(currentProfileProvider.future);
+      final masked = _maskPhone(profile.phone);
+      final repo = ref.read(socialRepositoryProvider);
+      final opened = await repo.openSocialConversation(widget.recipientId);
+      final convId = '${opened['id'] ?? ''}';
+      if (convId.isEmpty) return;
+      final payload =
+          '${_contactReqPrefix}$masked|Customer ($masked) requested your contact information.';
+      await repo.sendSocialMessage(convId, payload);
+      if (mounted) {
+        await ref
+            .read(socialChatProvider(widget.recipientId).notifier)
+            .refreshMessages();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _sendInitialMessage(String text) async {
+    if (_sentInitialMessage || text.trim().isEmpty) return;
+    _sentInitialMessage = true;
+    try {
+      final repo = ref.read(socialRepositoryProvider);
+      final opened = await repo.openSocialConversation(widget.recipientId);
+      final convId = '${opened['id'] ?? ''}';
+      if (convId.isEmpty) return;
+      await repo.sendSocialMessage(convId, text.trim());
+      if (mounted) {
+        await ref
+            .read(socialChatProvider(widget.recipientId).notifier)
+            .refreshMessages();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _respondConversationRequest(
+    String conversationId, {
+    required bool accept,
+  }) async {
+    try {
+      final repo = ref.read(socialRepositoryProvider);
+      if (accept) {
+        await repo.acceptSocialConversation(conversationId);
+        if (mounted) {
+          ref
+              .read(socialChatProvider(widget.recipientId).notifier)
+              .setStatus('accepted');
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Message request accepted.')),
+          );
+        }
+      } else {
+        await repo.declineSocialConversation(conversationId);
+        if (mounted) {
+          ref
+              .read(socialChatProvider(widget.recipientId).notifier)
+              .setStatus('blocked');
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Message request declined.')),
+          );
+          context.pop();
+        }
+      }
+    } catch (e) {
+      if (mounted) _showError(e);
+    }
+  }
+
+  Future<void> _respondContactRequest({
+    required String msgId,
+    required String conversationId,
+    required bool accept,
+  }) async {
+    if (_respondedContactReqs.containsKey(msgId)) return;
+    setState(() => _respondedContactReqs[msgId] = accept ? 'yes' : 'no');
+    try {
+      final repo = ref.read(socialRepositoryProvider);
+      if (accept) {
+        final profile = await ref.read(currentProfileProvider.future);
+        final name = profile.name.trim().isNotEmpty
+            ? profile.name.trim()
+            : profile.displayHandle;
+        final phone = profile.phone.trim().isNotEmpty
+            ? profile.phone.trim()
+            : 'Not provided';
+        await repo.sendSocialMessage(
+          conversationId,
+          'Contact details:\nName: $name\nPhone: $phone',
+        );
+      } else {
+        await repo.sendSocialMessage(
+          conversationId,
+          'Contact request declined.',
+        );
+      }
+      if (mounted) {
+        await ref
+            .read(socialChatProvider(widget.recipientId).notifier)
+            .refreshMessages();
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => _respondedContactReqs.remove(msgId));
+        _showError(error);
+      }
+    }
+  }
+
+  Widget _buildContactRequestCard({
+    required String msgId,
+    required String body,
+    required String conversationId,
+    required bool mine,
+    required ColorScheme scheme,
+    required ThemeData theme,
+  }) {
+    final parts = body.split('|');
+    final maskedPhone = parts.length > 1 ? parts[1].trim() : '••••';
+    final promptText = parts.length > 2 && parts[2].trim().isNotEmpty
+        ? parts[2].trim()
+        : 'Customer ($maskedPhone) requested your contact information.';
+    final response = _respondedContactReqs[msgId];
+    return Container(
+      width: 230,
+      height: 156,
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          // Top 3/4: Request details
+          Expanded(
+            flex: 3,
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.contact_phone_outlined,
+                        size: 16,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Contact Request',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: scheme.primary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    promptText,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Divider(height: 1, color: scheme.outlineVariant),
+          // Bottom 1/4: Split into 2 equal Yes / No buttons
+          Expanded(
+            flex: 1,
+            child: mine
+                ? Center(
+                    child: Text(
+                      'Waiting for response',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  )
+                : response != null
+                ? Center(
+                    child: Text(
+                      response == 'yes' ? 'Shared contact details' : 'Declined',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: response == 'yes'
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  )
+                : Row(
+                    children: [
+                      Expanded(
+                        child: InkWell(
+                          onTap: () => _respondContactRequest(
+                            msgId: msgId,
+                            conversationId: conversationId,
+                            accept: true,
+                          ),
+                          child: Container(
+                            color: scheme.primary.withValues(alpha: 0.10),
+                            alignment: Alignment.center,
+                            child: Text(
+                              'Yes',
+                              style: theme.textTheme.labelLarge?.copyWith(
+                                color: scheme.primary,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      VerticalDivider(width: 1, color: scheme.outlineVariant),
+                      Expanded(
+                        child: InkWell(
+                          onTap: () => _respondContactRequest(
+                            msgId: msgId,
+                            conversationId: conversationId,
+                            accept: false,
+                          ),
+                          child: Container(
+                            alignment: Alignment.center,
+                            child: Text(
+                              'No',
+                              style: theme.textTheme.labelLarge?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _loadOutbox() async {
@@ -114,7 +1171,9 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
         try {
           var convId = item.conversationId;
           if (convId.isEmpty) {
-            final opened = await repo.openSocialConversation(widget.recipientId);
+            final opened = await repo.openSocialConversation(
+              widget.recipientId,
+            );
             convId = '${opened['id'] ?? ''}';
           }
           if (convId.isEmpty) continue;
@@ -146,6 +1205,13 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
   Future<void> _startRealtime(String conversationId) async {
     if (_realtimeStartedFor == conversationId) return;
     _realtimeStartedFor = conversationId;
+    if (_myUserId.isEmpty) {
+      try {
+        final profile = await ref.read(currentProfileProvider.future);
+        _myUserId = profile.userId.trim();
+      } catch (_) {}
+    }
+    if (!mounted) return;
     final realtime = SocialChatRealtime(
       ref.read(safeDioProvider),
       conversationId,
@@ -156,13 +1222,30 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
       final ctrl = ref.read(socialChatProvider(widget.recipientId).notifier);
       if (event.type == 'social_chat_message' ||
           event.type == 'social_chat_read') {
-        ctrl.refreshMessages();
+        ctrl.refreshMessages(markRead: _isNearBottom);
       }
       if (event.type == 'social_chat_pinned') {
         ctrl.refreshSessionMetadata();
       }
+      if (event.type == 'social_chat_settings') {
+        final ttl =
+            int.tryParse('${event.data['disappearing_ttl_seconds'] ?? ''}') ??
+            0;
+        ctrl.setDisappearingTtl(ttl);
+        if (mounted) setState(() => _disappearingTtl = ttl);
+      }
       if (event.type == 'social_chat_accepted') ctrl.setStatus('accepted');
       if (event.type == 'social_chat_declined') ctrl.setStatus('blocked');
+      if (event.type == 'typing' || event.type == 'stopped_typing') {
+        final me = _myUserId.isNotEmpty
+            ? _myUserId
+            : (ref.read(currentProfileProvider).asData?.value.userId.trim() ??
+                  '');
+        final isSelfChat = me.isNotEmpty && widget.recipientId.trim() == me;
+        if (isSelfChat || isRealtimeEventFromCurrentUser(event.data, me)) {
+          return;
+        }
+      }
       if (event.type == 'typing') {
         setState(() => _peerTyping = true);
         _typingTimer?.cancel();
@@ -171,7 +1254,8 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
         });
       }
       if (event.type == 'stopped_typing') {
-        setState(() => _peerTyping = false);
+        _typingTimer?.cancel();
+        if (mounted) setState(() => _peerTyping = false);
       }
     });
     await realtime.connect();
@@ -196,30 +1280,66 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
     if (_recording) {
       _recordingTimer?.cancel();
       final path = await _recorder.stop();
-      if (mounted) setState(() => _recording = false);
+      if (!mounted) return;
+      setState(() {
+        _recording = false;
+        _recordingSlideDx = 0;
+      });
       if (path != null && path.isNotEmpty) {
-        setState(() => _sending = true);
+        final mediaRepo = ref.read(mediaRepositoryProvider);
+        final socialRepo = ref.read(socialRepositoryProvider);
+        final replyTo = _replyingTo?['id']?.toString();
+        final ttl =
+            ref
+                .read(socialChatProvider(widget.recipientId))
+                .asData
+                ?.value
+                .disappearingTtlSeconds ??
+            _disappearingTtl;
+        setState(() {
+          _sending = true;
+          _uploadProgress = 0;
+          _uploadCancelToken = CancelToken();
+        });
         try {
-          final url = await ref.read(mediaRepositoryProvider).upload(
+          final url = await mediaRepo.upload(
             XFile(path, mimeType: 'audio/mp4', name: 'voice-note.m4a'),
             MediaKind.chat,
+            cancelToken: _uploadCancelToken,
+            onProgress: (p) {
+              if (mounted) setState(() => _uploadProgress = p);
+            },
           );
-          await ref
-              .read(socialRepositoryProvider)
-              .sendSocialMessage(
-                conversationId,
-                '',
-                attachmentUrls: [url],
-                replyToId: _replyingTo?['id']?.toString(),
-              );
+          if (!mounted) return;
+          await socialRepo.sendSocialMessage(
+            conversationId,
+            '',
+            attachmentUrls: [url],
+            replyToId: replyTo,
+            ttlSeconds: ttl,
+          );
           if (mounted) setState(() => _replyingTo = null);
           await ref
               .read(socialChatProvider(widget.recipientId).notifier)
               .refreshMessages();
         } catch (e) {
-          if (mounted) _showError(e);
+          if (mounted) {
+            if (_isUploadCancelled(e)) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Upload cancelled.')),
+              );
+            } else {
+              _showError(e);
+            }
+          }
         } finally {
-          if (mounted) setState(() => _sending = false);
+          if (mounted) {
+            setState(() {
+              _sending = false;
+              _uploadProgress = null;
+              _uploadCancelToken = null;
+            });
+          }
         }
       }
       return;
@@ -251,6 +1371,7 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
       setState(() {
         _recording = true;
         _recordingElapsed = Duration.zero;
+        _recordingSlideDx = 0;
       });
     }
     _recordingTimer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -267,17 +1388,23 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
       setState(() {
         _recording = false;
         _recordingElapsed = Duration.zero;
+        _recordingSlideDx = 0;
       });
     }
   }
 
   bool _isNetworkFailure(Object error) {
     if (error is! DioException) return false;
+    if (error.type == DioExceptionType.cancel) return false;
     return error.type == DioExceptionType.connectionError ||
         error.type == DioExceptionType.connectionTimeout ||
         error.type == DioExceptionType.receiveTimeout ||
         error.type == DioExceptionType.sendTimeout ||
         error.response == null;
+  }
+
+  bool _isUploadCancelled(Object error) {
+    return error is DioException && error.type == DioExceptionType.cancel;
   }
 
   Future<void> _send(String conversationId) async {
@@ -304,14 +1431,33 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
     }
 
     if (body.isEmpty && _pendingFiles.isEmpty) return;
-    setState(() => _sending = true);
+    _selfTypingTimer?.cancel();
+    _realtime?.sendTyping(false);
+    setState(() {
+      _sending = true;
+      _uploadProgress = _pendingFiles.isNotEmpty ? 0.0 : null;
+      _uploadCancelToken = _pendingFiles.isNotEmpty ? CancelToken() : null;
+    });
     final replyToId = _replyingTo?['id']?.toString();
     try {
       final uploadedUrls = <String>[];
       if (_pendingFiles.isNotEmpty) {
         final mediaRepo = ref.read(mediaRepositoryProvider);
-        for (final file in _pendingFiles) {
-          final url = await mediaRepo.upload(file, MediaKind.chat);
+        for (var i = 0; i < _pendingFiles.length; i++) {
+          final file = _pendingFiles[i];
+          final url = await mediaRepo.upload(
+            file,
+            MediaKind.chat,
+            cancelToken: _uploadCancelToken,
+            onProgress: (p) {
+              if (mounted) {
+                setState(
+                  () => _uploadProgress =
+                      ((i + p) / _pendingFiles.length).clamp(0.0, 1.0),
+                );
+              }
+            },
+          );
           uploadedUrls.add(url);
         }
       }
@@ -322,19 +1468,31 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
             body,
             attachmentUrls: uploadedUrls,
             replyToId: replyToId,
+            viewOnce: _viewOnce && uploadedUrls.isNotEmpty,
+            ttlSeconds: _disappearingTtl,
           );
       _message.clear();
+      unawaited(_clearDraft());
       if (mounted) {
         setState(() {
           _pendingFiles.clear();
+          _viewOnce = false;
           _replyingTo = null;
+          _uploadProgress = null;
+          _uploadCancelToken = null;
         });
       }
       await ref
           .read(socialChatProvider(widget.recipientId).notifier)
           .refreshMessages();
     } catch (error) {
-      if (_pendingFiles.isEmpty && _isNetworkFailure(error)) {
+      if (_isUploadCancelled(error)) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Upload cancelled.')),
+          );
+        }
+      } else if (_pendingFiles.isEmpty && _isNetworkFailure(error)) {
         await _outbox.enqueue(
           recipientId: widget.recipientId,
           conversationId: conversationId,
@@ -342,13 +1500,16 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
           replyToId: replyToId,
         );
         _message.clear();
+        unawaited(_clearDraft());
         if (mounted) {
           setState(() => _replyingTo = null);
           await _loadOutbox();
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
-                content: Text('Offline · Message queued and will send automatically.'),
+                content: Text(
+                  'Offline · Message queued and will send automatically.',
+                ),
               ),
             );
           }
@@ -357,7 +1518,13 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
         _showError(error);
       }
     } finally {
-      if (mounted) setState(() => _sending = false);
+      if (mounted) {
+        setState(() {
+          _sending = false;
+          _uploadProgress = null;
+          _uploadCancelToken = null;
+        });
+      }
     }
   }
 
@@ -427,6 +1594,33 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
               onTap: () {
                 Navigator.pop(sheetCtx);
                 _openLocationPinDialog(conversationId);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.payments_outlined),
+              title: const Text('Request payment'),
+              subtitle: const Text('Send a KES payment request card'),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                _openPaymentRequestDialog(conversationId);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.contact_phone_outlined),
+              title: const Text('Share contact card'),
+              subtitle: const Text('Send a name and phone number card'),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                _openContactCardDialog(conversationId);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.build_circle_outlined),
+              title: const Text('Repair / install status'),
+              subtitle: const Text('Send a live technician progress card'),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                _openJobStatusCardDialog(conversationId);
               },
             ),
             ListTile(
@@ -712,27 +1906,36 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
     }
   }
 
-  Future<void> _deleteMessage(String messageId) async {
-    final confirmed = await showDialog<bool>(
+  Future<void> _deleteMessage(String messageId, {bool mine = true}) async {
+    final choice = await showDialog<String>(
       context: context,
       builder: (dCtx) => AlertDialog(
         title: const Text('Delete message?'),
-        content: const Text('This message will be removed from the chat.'),
+        content: const Text(
+          'Choose whether to remove this message only for you or for everyone.',
+        ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dCtx, false),
+            onPressed: () => Navigator.pop(dCtx, 'cancel'),
             child: const Text('Cancel'),
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dCtx, true),
-            child: const Text('Delete'),
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, 'me'),
+            child: const Text('Delete for me'),
           ),
+          if (mine)
+            FilledButton(
+              onPressed: () => Navigator.pop(dCtx, 'everyone'),
+              child: const Text('Delete for everyone'),
+            ),
         ],
       ),
     );
-    if (confirmed != true || !mounted) return;
+    if (choice == null || choice == 'cancel' || !mounted) return;
     try {
-      await ref.read(socialRepositoryProvider).deleteSocialMessage(messageId);
+      await ref
+          .read(socialRepositoryProvider)
+          .deleteSocialMessage(messageId, forMe: choice == 'me');
       await ref
           .read(socialChatProvider(widget.recipientId).notifier)
           .refreshMessages();
@@ -741,24 +1944,114 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
     }
   }
 
-  void _forwardMessage(Map<String, dynamic> item, {required bool isSelf}) {
-    final msgId = item['id']?.toString() ?? '';
-    if (msgId.isEmpty) return;
-    final body = item['body']?.toString() ?? '';
+  String _messagePreview(Map<String, dynamic> item) {
+    final body = item['body']?.toString().trim() ?? '';
+    if (body.isNotEmpty) return body;
+    final card = item['shared_card'];
+    if (card is Map) return '${card['title'] ?? 'Shared item'}';
     final attachments = (item['attachment_urls'] is List)
         ? (item['attachment_urls'] as List).length
         : 0;
-    final card = item['shared_card'];
-    final preview = body.trim().isNotEmpty
-        ? body.trim()
-        : (card is Map ? '${card['title'] ?? 'Shared item'}' : '');
+    return attachments > 0 ? 'Media attachment' : '';
+  }
+
+  void _forwardMessage(Map<String, dynamic> item, {required bool isSelf}) {
+    final msgId = item['id']?.toString() ?? '';
+    if (msgId.isEmpty) return;
+    if (item['view_once'] == true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('View-once messages cannot be forwarded.')),
+      );
+      return;
+    }
+    final attachments = (item['attachment_urls'] is List)
+        ? (item['attachment_urls'] as List).length
+        : 0;
     ChatForwardSheet.show(
       context,
       sourceType: 'social',
       sourceMessageId: msgId,
-      previewText: preview,
+      previewText: _messagePreview(item),
       attachmentCount: attachments,
       sourceIsSelf: isSelf,
+    );
+  }
+
+  void _forwardMessages(
+    List<Map<String, dynamic>> items, {
+    required bool isSelf,
+  }) {
+    final forwardable = items
+        .where(
+          (m) =>
+              '${m['id'] ?? ''}'.trim().isNotEmpty && m['view_once'] != true,
+        )
+        .toList(growable: false);
+    if (forwardable.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('View-once messages cannot be forwarded.')),
+      );
+      return;
+    }
+    if (forwardable.length == 1) {
+      _forwardMessage(forwardable.first, isSelf: isSelf);
+      return;
+    }
+    final ids = forwardable
+        .map((m) => '${m['id']}'.trim())
+        .toList(growable: false);
+    var attachments = 0;
+    for (final m in forwardable) {
+      if (m['attachment_urls'] is List) {
+        attachments += (m['attachment_urls'] as List).length;
+      }
+    }
+    final preview = forwardable
+        .map(_messagePreview)
+        .where((e) => e.trim().isNotEmpty)
+        .take(2)
+        .join(' · ');
+    ChatForwardSheet.show(
+      context,
+      sourceType: 'social',
+      sourceMessageId: ids.first,
+      sourceMessageIds: ids,
+      previewText: '${ids.length} selected messages'
+          '${preview.isEmpty ? '' : ' · $preview'}',
+      attachmentCount: attachments,
+      sourceIsSelf: isSelf,
+    );
+  }
+
+  void _shareMessages(List<Map<String, dynamic>> items) {
+    if (items.isEmpty) return;
+    final lines = <String>[];
+    for (final m in items) {
+      final body = m['body']?.toString().trim() ?? '';
+      if (body.isNotEmpty) lines.add(body);
+      final card = m['shared_card'];
+      if (card is Map) {
+        final title = '${card['title'] ?? ''}'.trim();
+        final url = '${card['url'] ?? ''}'.trim();
+        if (title.isNotEmpty) lines.add(title);
+        if (url.isNotEmpty) lines.add(url);
+      }
+    }
+    if (lines.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No text or links to share from selected messages.'),
+        ),
+      );
+      return;
+    }
+    IspiloShareSheet.show(
+      context,
+      category: 'CHAT',
+      title: 'Shared from ISPilo Chat',
+      subtitle: '${items.length} message${items.length == 1 ? '' : 's'}',
+      url: 'https://ispilo.co.ke',
+      shareText: lines.join('\n\n'),
     );
   }
 
@@ -822,6 +2115,30 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
               ),
             if (msgId.isNotEmpty)
               ListTile(
+                leading: const Icon(Icons.checklist_rounded),
+                title: const Text('Select messages'),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  setState(() => _selectedMsgIds.add(msgId));
+                },
+              ),
+            if (body.isNotEmpty)
+              ListTile(
+                leading: const Icon(Icons.translate_rounded),
+                title: const Text('Translate message'),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  final uri = Uri.https('translate.google.com', '/', {
+                    'sl': 'auto',
+                    'tl': 'en',
+                    'text': body,
+                    'op': 'translate',
+                  });
+                  openExternalShareUrl(uri.toString());
+                },
+              ),
+            if (msgId.isNotEmpty)
+              ListTile(
                 leading: const Icon(Icons.shortcut_rounded),
                 title: const Text('Forward'),
                 subtitle: const Text('Reshare without re-uploading media'),
@@ -869,19 +2186,19 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
                   });
                 },
               ),
-            if (mine && msgId.isNotEmpty)
+            if (msgId.isNotEmpty)
               ListTile(
                 leading: Icon(
                   Icons.delete_outline_rounded,
                   color: Theme.of(sheetCtx).colorScheme.error,
                 ),
                 title: Text(
-                  'Delete message',
+                  mine ? 'Delete message' : 'Delete for me',
                   style: TextStyle(color: Theme.of(sheetCtx).colorScheme.error),
                 ),
                 onTap: () {
                   Navigator.pop(sheetCtx);
-                  _deleteMessage(msgId);
+                  _deleteMessage(msgId, mine: mine);
                 },
               ),
             if (!mine && msgId.isNotEmpty)
@@ -905,7 +2222,118 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
     );
   }
 
-  void _openSharedCard(Map<String, dynamic> card) {
+  Future<void> _openSharedCard(
+    Map<String, dynamic> card, {
+    required String conversationId,
+    required bool mine,
+  }) async {
+    final cardType = '${card['card_type'] ?? 'link'}'.trim().toLowerCase();
+    final title = '${card['title'] ?? ''}'.trim();
+    final subtitle = '${card['subtitle'] ?? ''}'.trim();
+    if (cardType == 'contact') {
+      final phone = '${card['phone'] ?? subtitle}'.trim();
+      if (phone.isNotEmpty) {
+        await Clipboard.setData(ClipboardData(text: phone));
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Phone number copied: $phone')),
+          );
+        }
+      }
+      return;
+    }
+    if (cardType == 'job_status') {
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dCtx) => AlertDialog(
+          title: Text(title.isEmpty ? 'Repair / installation status' : title),
+          content: Text(
+            subtitle.isEmpty ? 'Status update from ISPilo' : subtitle,
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(dCtx),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    if (cardType == 'payment_request') {
+      if (mine) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Waiting for the recipient to confirm payment.'),
+            ),
+          );
+        }
+        return;
+      }
+      if (!mounted) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dCtx) => AlertDialog(
+          title: const Text('Confirm payment'),
+          content: Text(
+            'Confirm that you have paid ${title.isEmpty ? 'this request' : title}'
+            '${subtitle.isNotEmpty ? '\n\n$subtitle' : ''}.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dCtx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dCtx, true),
+              child: const Text('Send confirmation'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      var amount = '${card['amount'] ?? ''}'.trim();
+      if (amount.isEmpty) {
+        final match = RegExp(r'\d+(?:[.,]\d+)?').firstMatch(title);
+        amount = match?.group(0)?.replaceAll(',', '') ?? '';
+      }
+      final parsedAmount = double.tryParse(amount.replaceAll(',', ''));
+      if (parsedAmount == null || !parsedAmount.isFinite || parsedAmount <= 0) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Payment amount is missing.')),
+          );
+        }
+        return;
+      }
+      final displayAmount = parsedAmount == parsedAmount.roundToDouble()
+          ? parsedAmount.toStringAsFixed(0)
+          : parsedAmount.toStringAsFixed(2);
+      await _sendSmartCard(conversationId, {
+        'card_type': 'payment_confirmation',
+        'category': 'PAYMENT CONFIRMATION',
+        'title': 'KES $displayAmount',
+        'subtitle': 'Payment confirmed via ISPilo Chat',
+        'badge': 'PAID',
+        'amount': amount.replaceAll(',', ''),
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Payment confirmation sent.')),
+        );
+      }
+      return;
+    }
+    if (cardType == 'payment_confirmation') {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Payment marked as confirmed.')),
+        );
+      }
+      return;
+    }
     final rawUrl = (card['url'] ?? '').toString().trim();
     final explicitRoute = (card['in_app_route'] ?? '').toString().trim();
     final route = IspiloShareSheet.resolveInAppRoute(rawUrl, explicitRoute);
@@ -1080,12 +2508,27 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    headerHandle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleMedium
-                        ?.copyWith(fontWeight: FontWeight.w800),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          headerHandle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      if (!isSelf && loadedSession?.peerVerified == true) ...[
+                        const SizedBox(width: 4),
+                        Icon(
+                          Icons.verified_rounded,
+                          size: 16,
+                          color: scheme.primary,
+                        ),
+                      ],
+                    ],
                   ),
                   if (isSelf)
                     Text(
@@ -1141,6 +2584,30 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
           ],
         ),
         actions: [
+          if (!isSelf) ...[
+            IconButton(
+              tooltip: 'Voice call (Coming soon)',
+              onPressed: () {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Voice calls are coming soon!'),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.call_outlined),
+            ),
+            IconButton(
+              tooltip: 'Video call (Coming soon)',
+              onPressed: () {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Video calls are coming soon!'),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.videocam_outlined),
+            ),
+          ],
           IconButton(
             tooltip: _searchOpen ? 'Close search' : 'Search in chat',
             onPressed: () {
@@ -1158,8 +2625,89 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
           ),
           if (!isSelf)
             PopupMenuButton<String>(
-              onSelected: (value) {
-                if (value == 'report_user') {
+              onSelected: (value) async {
+                final convId = loadedSession?.conversationId ?? '';
+                if (value == 'mute' && convId.isNotEmpty) {
+                  final next = !(chatAsync.asData?.value.isMuted ?? _muted);
+                  try {
+                    await ref
+                        .read(socialRepositoryProvider)
+                        .setSocialMuted(convId, next);
+                    if (mounted) {
+                      ref
+                          .read(socialChatProvider(widget.recipientId).notifier)
+                          .setMuted(next);
+                      setState(() => _muted = next);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            next ? 'Conversation muted.' : 'Conversation unmuted.',
+                          ),
+                        ),
+                      );
+                    }
+                  } catch (e) {
+                    if (mounted) _showError(e);
+                  }
+                } else if (value == 'archive' && convId.isNotEmpty) {
+                  try {
+                    await ref
+                        .read(socialRepositoryProvider)
+                        .setSocialArchived(convId, true);
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Conversation archived.')),
+                      );
+                      context.pop();
+                    }
+                  } catch (e) {
+                    if (mounted) _showError(e);
+                  }
+                } else if (value == 'block_user') {
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (dCtx) => AlertDialog(
+                      title: Text('Block $headerHandle?'),
+                      content: const Text(
+                        'They will no longer be able to send you messages.',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(dCtx, false),
+                          child: const Text('Cancel'),
+                        ),
+                        FilledButton(
+                          onPressed: () => Navigator.pop(dCtx, true),
+                          child: const Text('Block'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (ok == true) {
+                    try {
+                      await ref
+                          .read(socialRepositoryProvider)
+                          .blockUser(widget.recipientId);
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('User blocked.')),
+                        );
+                        context.pop();
+                      }
+                    } catch (e) {
+                      if (mounted) _showError(e);
+                    }
+                  }
+                } else if (value == 'disappearing' && convId.isNotEmpty) {
+                  await _openDisappearingPicker(convId);
+                } else if (value == 'media_gallery') {
+                  final list =
+                      chatAsync.asData?.value.messages ??
+                      const <Map<String, dynamic>>[];
+                  _openMediaGallerySheet(list);
+                } else if (value == 'auto_reply') {
+                  await _openAutoReplySheet();
+                } else if (value == 'report_user') {
                   _reportTarget(
                     title: 'Report $headerHandle',
                     submit: (reason) => ref
@@ -1169,8 +2717,37 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
                   );
                 }
               },
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'report_user', child: Text('Report user')),
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'mute',
+                  child: Text(_muted ? 'Unmute chat' : 'Mute chat'),
+                ),
+                const PopupMenuItem(
+                  value: 'archive',
+                  child: Text('Archive chat'),
+                ),
+                PopupMenuItem(
+                  value: 'disappearing',
+                  child: Text(
+                    'Disappearing (${_disappearingLabel(_disappearingTtl)})',
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'media_gallery',
+                  child: Text('Media, docs & links'),
+                ),
+                const PopupMenuItem(
+                  value: 'auto_reply',
+                  child: Text('Away / auto-reply'),
+                ),
+                const PopupMenuItem(
+                  value: 'block_user',
+                  child: Text('Block user'),
+                ),
+                const PopupMenuItem(
+                  value: 'report_user',
+                  child: Text('Report user'),
+                ),
               ],
             ),
         ],
@@ -1196,22 +2773,42 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
           ),
           data: (session) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) _startRealtime(session.conversationId);
+              if (!mounted) return;
+              _startRealtime(session.conversationId);
+              _syncSessionSettings(session);
+              _syncIncomingMessages(session);
             });
             final qLower = _searchQuery.trim().toLowerCase();
-            final messages = qLower.isEmpty
-                ? session.messages
-                : session.messages
-                      .where((m) {
-                        final b = '${m['body'] ?? ''}'.toLowerCase();
-                        final card = m['shared_card'];
-                        final cardTitle = card is Map
-                            ? '${card['title'] ?? ''} ${card['subtitle'] ?? ''}'
-                                  .toLowerCase()
-                            : '';
-                        return b.contains(qLower) || cardTitle.contains(qLower);
-                      })
-                      .toList(growable: false);
+            final messages = session.messages.where((m) {
+              if (_searchFilter != 'all') {
+                final atts = (m['attachment_urls'] is List)
+                    ? (m['attachment_urls'] as List).map((e) => e.toString()).toList()
+                    : const <String>[];
+                final bRaw = '${m['body'] ?? ''}';
+                final isMineMsg =
+                    isSelf || m['sender_id']?.toString() != widget.recipientId;
+                if (_searchFilter == 'media' &&
+                    !atts.any((u) => !MediaViewer.isPdfUrl(u) && !_isAudioUrl(u))) {
+                  return false;
+                }
+                if (_searchFilter == 'docs' &&
+                    !atts.any((u) => MediaViewer.isPdfUrl(u))) {
+                  return false;
+                }
+                if (_searchFilter == 'links' && !bRaw.contains('http')) {
+                  return false;
+                }
+                if (_searchFilter == 'mine' && !isMineMsg) return false;
+                if (_searchFilter == 'theirs' && isMineMsg) return false;
+              }
+              if (qLower.isEmpty) return true;
+              final b = '${m['body'] ?? ''}'.toLowerCase();
+              final card = m['shared_card'];
+              final cardTitle = card is Map
+                  ? '${card['title'] ?? ''} ${card['subtitle'] ?? ''}'.toLowerCase()
+                  : '';
+              return b.contains(qLower) || cardTitle.contains(qLower);
+            }).toList(growable: false);
             return Column(
               children: [
                 if (session.pinnedMessage != null)
@@ -1277,18 +2874,145 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
                       AppSpacing.md,
                       0,
                     ),
-                    child: TextField(
-                      controller: _searchCtrl,
-                      autofocus: true,
-                      onChanged: (v) => setState(() => _searchQuery = v),
-                      decoration: InputDecoration(
-                        hintText: 'Search messages in this chat…',
-                        prefixIcon: const Icon(Icons.search_rounded),
-                        isDense: true,
-                        suffixText: qLower.isEmpty
-                            ? null
-                            : '${messages.length}',
-                      ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        TextField(
+                          controller: _searchCtrl,
+                          autofocus: true,
+                          onChanged: (v) => setState(() => _searchQuery = v),
+                          decoration: InputDecoration(
+                            hintText: 'Search messages in this chat…',
+                            prefixIcon: const Icon(Icons.search_rounded),
+                            isDense: true,
+                            suffixText: qLower.isEmpty
+                                ? null
+                                : '${messages.length}',
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        SizedBox(
+                          height: 32,
+                          child: ListView(
+                            scrollDirection: Axis.horizontal,
+                            children: [
+                              for (final f in const <(String, String)>[
+                                ('all', 'All'),
+                                ('media', 'Media'),
+                                ('docs', 'Docs'),
+                                ('links', 'Links'),
+                                ('mine', 'Mine'),
+                                ('theirs', 'Theirs'),
+                              ])
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: ChoiceChip(
+                                    label: Text(
+                                      f.$2,
+                                      style: const TextStyle(fontSize: 11),
+                                    ),
+                                    selected: _searchFilter == f.$1,
+                                    visualDensity: VisualDensity.compact,
+                                    onSelected: (_) =>
+                                        setState(() => _searchFilter = f.$1),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (!isSelf && session.status == 'pending')
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.md,
+                      8,
+                      AppSpacing.md,
+                      8,
+                    ),
+                    color: scheme.secondaryContainer,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.mark_email_unread_outlined,
+                              size: 18,
+                              color: scheme.onSecondaryContainer,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                session.isRecipient
+                                    ? '$headerHandle wants to message you. Accept this request before replying.'
+                                    : 'Message request sent. You can keep sending while waiting for $headerHandle to accept.',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: scheme.onSecondaryContainer,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (session.isRecipient)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                TextButton(
+                                  onPressed: () => _respondConversationRequest(
+                                    session.conversationId,
+                                    accept: false,
+                                  ),
+                                  child: const Text('Decline'),
+                                ),
+                                const SizedBox(width: 6),
+                                FilledButton(
+                                  onPressed: () => _respondConversationRequest(
+                                    session.conversationId,
+                                    accept: true,
+                                  ),
+                                  child: const Text('Accept'),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                if (!isSelf && _hasSuspiciousContent(messages))
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.md,
+                      vertical: 8,
+                    ),
+                    color: scheme.errorContainer,
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.shield_outlined,
+                          size: 18,
+                          color: scheme.onErrorContainer,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Safety tip: Never share your M-Pesa PIN, OTP, or password. Be cautious with unfamiliar links or urgent payment requests.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: scheme.onErrorContainer,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 Expanded(
@@ -1302,11 +3026,14 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
                                       : 'Start the conversation.'),
                           ),
                         )
-                      : ListView.builder(
-                          reverse: true,
-                          padding: const EdgeInsets.all(AppSpacing.md),
-                          itemCount: messages.length + _outboxItems.length,
-                          itemBuilder: (_, index) {
+                      : Stack(
+                          children: [
+                            ListView.builder(
+                              controller: _scrollCtrl,
+                              reverse: true,
+                              padding: const EdgeInsets.all(AppSpacing.md),
+                              itemCount: messages.length + _outboxItems.length,
+                              itemBuilder: (_, index) {
                             if (index < _outboxItems.length) {
                               final pending =
                                   _outboxItems[_outboxItems.length - 1 - index];
@@ -1361,8 +3088,8 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
                                                   Icon(
                                                     Icons.schedule_rounded,
                                                     size: 13,
-                                                    color: scheme
-                                                        .onSurfaceVariant,
+                                                    color:
+                                                        scheme.onSurfaceVariant,
                                                   ),
                                                   const SizedBox(width: 4),
                                                   Text(
@@ -1446,9 +3173,56 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
                             final peerRead = item['peer_read'] == true;
                             final clock = _formatClock(item['created_at']);
 
+                            final msgDate = DateTime.tryParse(
+                              item['created_at']?.toString() ?? '',
+                            );
+                            final prevMsg = (messages.length - 1 - msgIndex) > 0
+                                ? messages[messages.length - 2 - msgIndex]
+                                : null;
+                            final prevDate = prevMsg != null
+                                ? DateTime.tryParse(
+                                    prevMsg['created_at']?.toString() ?? '',
+                                  )
+                                : null;
+                            final showDayHeader =
+                                msgDate != null &&
+                                (prevDate == null ||
+                                    !_isSameCalendarDay(msgDate, prevDate));
                             return Padding(
                               padding: const EdgeInsets.only(bottom: 10),
-                              child: Row(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  if (showDayHeader)
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 8,
+                                      ),
+                                      child: Center(
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 3,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: scheme
+                                                .surfaceContainerHighest
+                                                .withValues(alpha: 0.75),
+                                            borderRadius:
+                                                BorderRadius.circular(999),
+                                          ),
+                                          child: Text(
+                                            _formatDaySeparator(msgDate),
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w700,
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  Row(
                                 mainAxisAlignment: mine
                                     ? MainAxisAlignment.end
                                     : MainAxisAlignment.start,
@@ -1483,10 +3257,41 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
                                     const SizedBox(width: 8),
                                   ],
                                   Flexible(
-                                    child: GestureDetector(
-                                      onDoubleTap: msgId.isNotEmpty
-                                          ? () => _toggleReaction(msgId, '❤️')
-                                          : null,
+                                    child: Dismissible(
+                                      key: ValueKey('swipe_${msgId}_$msgIndex'),
+                                      direction: DismissDirection.startToEnd,
+                                      confirmDismiss: (_) async {
+                                        if (!_selectMode) {
+                                          setState(() {
+                                            _editingMessageId = null;
+                                            _replyingTo = item;
+                                          });
+                                        }
+                                        return false;
+                                      },
+                                      background: Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: Padding(
+                                          padding: const EdgeInsets.only(left: 12),
+                                          child: Icon(
+                                            Icons.reply_rounded,
+                                            color: scheme.primary,
+                                          ),
+                                        ),
+                                      ),
+                                      child: GestureDetector(
+                                        onTap: (_selectMode && msgId.isNotEmpty)
+                                            ? () => setState(() {
+                                                if (_selectedMsgIds.contains(msgId)) {
+                                                  _selectedMsgIds.remove(msgId);
+                                                } else {
+                                                  _selectedMsgIds.add(msgId);
+                                                }
+                                              })
+                                            : null,
+                                        onDoubleTap: msgId.isNotEmpty
+                                            ? () => _toggleReaction(msgId, '❤️')
+                                            : null,
                                       onLongPress: () => _showMessageActions(
                                         item,
                                         conversationId: session.conversationId,
@@ -1503,12 +3308,20 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
                                           maxWidth: 340,
                                         ),
                                         decoration: BoxDecoration(
-                                          color: mine
-                                              ? scheme.primaryContainer
-                                              : scheme.surfaceContainerHighest,
+                                          color: _selectedMsgIds.contains(msgId)
+                                              ? scheme.primary.withValues(alpha: 0.25)
+                                              : (mine
+                                                  ? scheme.primaryContainer
+                                                  : scheme.surfaceContainerHighest),
                                           borderRadius: BorderRadius.circular(
                                             16,
                                           ),
+                                          border: _selectedMsgIds.contains(msgId)
+                                              ? Border.all(
+                                                  color: scheme.primary,
+                                                  width: 1.5,
+                                                )
+                                              : null,
                                         ),
                                         child: Column(
                                           crossAxisAlignment:
@@ -1583,14 +3396,122 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
                                             if (sharedCard != null) ...[
                                               _SharedChatPreviewCard(
                                                 card: sharedCard,
-                                                onTap: () =>
-                                                    _openSharedCard(sharedCard),
+                                                mine: mine,
+                                                onTap: () => _openSharedCard(
+                                                  sharedCard,
+                                                  conversationId:
+                                                      session.conversationId,
+                                                  mine: mine,
+                                                ),
                                               ),
                                               if (body.isNotEmpty ||
                                                   attachments.isNotEmpty)
                                                 const SizedBox(height: 8),
                                             ],
-                                            if (attachments.isNotEmpty) ...[
+                                            if (item['view_once'] == true) ...[
+                                              InkWell(
+                                                borderRadius:
+                                                    BorderRadius.circular(10),
+                                                onTap:
+                                                    (item['view_once_opened'] ==
+                                                            true ||
+                                                        mine)
+                                                    ? null
+                                                    : () =>
+                                                          _openViewOnce(msgId),
+                                                child: Container(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 10,
+                                                        vertical: 8,
+                                                      ),
+                                                  decoration: BoxDecoration(
+                                                    color: scheme.surface
+                                                        .withValues(alpha: 0.7),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          10,
+                                                        ),
+                                                  ),
+                                                  child: Row(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: [
+                                                      Container(
+                                                        width: 22,
+                                                        height: 22,
+                                                        alignment:
+                                                            Alignment.center,
+                                                        decoration: BoxDecoration(
+                                                          shape:
+                                                              BoxShape.circle,
+                                                          border: Border.all(
+                                                            color:
+                                                                item['view_once_opened'] ==
+                                                                    true
+                                                                ? scheme
+                                                                      .onSurfaceVariant
+                                                                : scheme
+                                                                      .primary,
+                                                            width: 1.5,
+                                                            style:
+                                                                BorderStyle
+                                                                    .solid,
+                                                          ),
+                                                        ),
+                                                        child: Text(
+                                                          item['view_once_opened'] ==
+                                                                  true
+                                                              ? '✓'
+                                                              : '1',
+                                                          style: TextStyle(
+                                                            fontSize: 11,
+                                                            fontWeight:
+                                                                FontWeight.w900,
+                                                            color:
+                                                                item['view_once_opened'] ==
+                                                                    true
+                                                                ? scheme
+                                                                      .onSurfaceVariant
+                                                                : scheme
+                                                                      .primary,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      const SizedBox(width: 8),
+                                                      Text(
+                                                        item['view_once_opened'] ==
+                                                                true
+                                                            ? 'Opened'
+                                                            : (mine
+                                                                  ? 'Photo · View once'
+                                                                  : 'Photo · Tap to view once'),
+                                                        style: TextStyle(
+                                                          fontSize: 12.5,
+                                                          fontWeight:
+                                                              FontWeight.w700,
+                                                          fontStyle:
+                                                              item['view_once_opened'] ==
+                                                                  true
+                                                              ? FontStyle.italic
+                                                              : FontStyle
+                                                                    .normal,
+                                                          color:
+                                                              item['view_once_opened'] ==
+                                                                  true
+                                                              ? scheme
+                                                                    .onSurfaceVariant
+                                                              : scheme.primary,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(height: 4),
+                                            ],
+                                            if (attachments.isNotEmpty &&
+                                                item['view_once'] != true) ...[
                                               Wrap(
                                                 spacing: 6,
                                                 runSpacing: 6,
@@ -1606,10 +3527,9 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
                                                       _SocialVoiceNotePlayer(
                                                         url: attachments[i],
                                                       )
-                                                    else if (MediaViewer
-                                                        .isPdfUrl(
-                                                          attachments[i],
-                                                        ))
+                                                    else if (MediaViewer.isPdfUrl(
+                                                      attachments[i],
+                                                    ))
                                                       _SocialPdfAttachmentCard(
                                                         url: attachments[i],
                                                       )
@@ -1639,13 +3559,11 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
                                                                     1
                                                                 ? 170
                                                                 : 110,
-                                                            child:
-                                                                SecureMediaImage(
-                                                                  url:
-                                                                      attachments[i],
-                                                                  fit: BoxFit
-                                                                      .cover,
-                                                                ),
+                                                            child: SecureMediaImage(
+                                                              url:
+                                                                  attachments[i],
+                                                              fit: BoxFit.cover,
+                                                            ),
                                                           ),
                                                         ),
                                                       ),
@@ -1654,7 +3572,18 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
                                               if (body.isNotEmpty)
                                                 const SizedBox(height: 6),
                                             ],
-                                            if (body.isNotEmpty) Text(body),
+                                            if (body.isNotEmpty)
+                                              body.startsWith(_contactReqPrefix)
+                                                  ? _buildContactRequestCard(
+                                                      msgId: msgId,
+                                                      body: body,
+                                                      conversationId: session
+                                                          .conversationId,
+                                                      mine: mine,
+                                                      scheme: scheme,
+                                                      theme: Theme.of(context),
+                                                    )
+                                                  : Text(body),
                                             const SizedBox(height: 4),
                                             Row(
                                               mainAxisSize: MainAxisSize.min,
@@ -1742,11 +3671,13 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
                                                         ),
                                                         child: Text(
                                                           '${r['emoji']} ${r['count']}',
-                                                          style: const TextStyle(
-                                                            fontSize: 11,
-                                                            fontWeight:
-                                                                FontWeight.w700,
-                                                          ),
+                                                          style:
+                                                              const TextStyle(
+                                                                fontSize: 11,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w700,
+                                                              ),
                                                         ),
                                                       ),
                                                     ),
@@ -1757,6 +3688,7 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
                                         ),
                                       ),
                                     ),
+                                  ),
                                   ),
                                   if (!mine && attachments.isNotEmpty)
                                     IconButton(
@@ -1801,16 +3733,216 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
                                   ],
                                 ],
                               ),
-                            );
+                            ],
+                          ),
+                        );
                           },
                         ),
+                            if (_showScrollToBottom)
+                              Positioned(
+                                right: 14,
+                                bottom: 14,
+                                child: FloatingActionButton.small(
+                                  heroTag: 'chat_scroll_bottom',
+                                  onPressed: _scrollToBottom,
+                                  child: Badge(
+                                    isLabelVisible: _unreadBelow > 0,
+                                    label: Text('$_unreadBelow'),
+                                    child: const Icon(
+                                      Icons.keyboard_arrow_down_rounded,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
                 ),
+                if (_uploadProgress != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.sm,
+                      4,
+                      AppSpacing.sm,
+                      0,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: LinearProgressIndicator(
+                            value: _uploadProgress! > 0
+                                ? _uploadProgress
+                                : null,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${((_uploadProgress ?? 0) * 100).round()}%',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Cancel upload',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () {
+                            _uploadCancelToken?.cancel('Upload cancelled');
+                          },
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (!_recording &&
+                    _editingMessageId == null &&
+                    !isSelf &&
+                    _message.text.isEmpty)
+                  SizedBox(
+                    height: 36,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm,
+                      ),
+                      children: [
+                        for (final qr in const [
+                          'On my way',
+                          'Please share your location',
+                          'What is the total cost?',
+                          'Received, thank you!',
+                        ])
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ActionChip(
+                              visualDensity: VisualDensity.compact,
+                              label: Text(
+                                qr,
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                              onPressed: () {
+                                setState(() {
+                                  _message.text = qr;
+                                  _message.selection = TextSelection.collapsed(
+                                    offset: qr.length,
+                                  );
+                                });
+                                _scheduleDraftSave(qr);
+                              },
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
                 if (_peerTyping)
-                  const Padding(
-                    padding: EdgeInsets.only(left: AppSpacing.sm, bottom: 4),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text('Typing…'),
+                  const SizedBox.shrink(),
+                if (_selectMode)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.md,
+                      vertical: 6,
+                    ),
+                    color: scheme.primaryContainer,
+                    child: Row(
+                      children: [
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () =>
+                              setState(() => _selectedMsgIds.clear()),
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            '${_selectedMsgIds.length} selected',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              color: scheme.onPrimaryContainer,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Forward selected',
+                          onPressed: () {
+                            final selected = messages
+                                .where(
+                                  (m) => _selectedMsgIds.contains(
+                                    m['id']?.toString() ?? '',
+                                  ),
+                                )
+                                .toList(growable: false);
+                            setState(() => _selectedMsgIds.clear());
+                            _forwardMessages(selected, isSelf: isSelf);
+                          },
+                          icon: const Icon(Icons.shortcut_rounded, size: 18),
+                        ),
+                        IconButton(
+                          tooltip: 'Copy selected',
+                          onPressed: () {
+                            final lines = <String>[];
+                            for (final m in messages) {
+                              if (_selectedMsgIds.contains(
+                                m['id']?.toString() ?? '',
+                              )) {
+                                final t = m['body']?.toString() ?? '';
+                                if (t.isNotEmpty) lines.add(t);
+                              }
+                            }
+                            if (lines.isNotEmpty) {
+                              Clipboard.setData(
+                                ClipboardData(text: lines.join('\n')),
+                              );
+                            }
+                            setState(() => _selectedMsgIds.clear());
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Selected messages copied.'),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.copy_rounded, size: 18),
+                        ),
+                        IconButton(
+                          tooltip: 'Share selected',
+                          onPressed: () {
+                            final selected = messages
+                                .where(
+                                  (m) => _selectedMsgIds.contains(
+                                    m['id']?.toString() ?? '',
+                                  ),
+                                )
+                                .toList(growable: false);
+                            setState(() => _selectedMsgIds.clear());
+                            _shareMessages(selected);
+                          },
+                          icon: const Icon(Icons.ios_share_rounded, size: 18),
+                        ),
+                        IconButton(
+                          tooltip: 'Delete selected for me',
+                          onPressed: () async {
+                            final ids = List<String>.from(_selectedMsgIds);
+                            setState(() => _selectedMsgIds.clear());
+                            for (final id in ids) {
+                              try {
+                                await ref
+                                    .read(socialRepositoryProvider)
+                                    .deleteSocialMessage(id, forMe: true);
+                              } catch (_) {}
+                            }
+                            await ref
+                                .read(
+                                  socialChatProvider(widget.recipientId)
+                                      .notifier,
+                                )
+                                .refreshMessages();
+                          },
+                          icon: Icon(
+                            Icons.delete_outline_rounded,
+                            size: 18,
+                            color: scheme.error,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 if (_replyingTo != null || _editingMessageId != null)
@@ -1897,7 +4029,25 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
                     ),
                   ),
                 SafeArea(
-                  child: Padding(
+                  child: (session.status == 'pending' && session.isRecipient)
+                      ? Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.md,
+                            vertical: 12,
+                          ),
+                          color: scheme.surfaceContainerLow,
+                          child: Text(
+                            'Accept this message request to reply.',
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                          ),
+                        )
+                      : Padding(
                     padding: const EdgeInsets.fromLTRB(
                       AppSpacing.sm,
                       4,
@@ -1905,52 +4055,97 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
                       AppSpacing.sm,
                     ),
                     child: _recording
-                        ? Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              color: scheme.errorContainer.withValues(
-                                alpha: 0.45,
-                              ),
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.mic_rounded,
-                                  color: scheme.error,
+                        ? GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onHorizontalDragUpdate: (details) {
+                              if (!_recording) return;
+                              setState(() {
+                                _recordingSlideDx =
+                                    (_recordingSlideDx + details.delta.dx).clamp(
+                                      -160.0,
+                                      0.0,
+                                    );
+                              });
+                            },
+                            onHorizontalDragEnd: (_) {
+                              if (!_recording) return;
+                              final shouldCancel = _recordingSlideDx <= -90;
+                              setState(() => _recordingSlideDx = 0);
+                              if (shouldCancel) _cancelVoiceRecording();
+                            },
+                            child: Transform.translate(
+                              offset: Offset(_recordingSlideDx, 0),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 8,
                                 ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    'Recording voice note · ${_recordingElapsed.inMinutes}:${(_recordingElapsed.inSeconds % 60).toString().padLeft(2, '0')}',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      color: scheme.onSurface,
+                                decoration: BoxDecoration(
+                                  color: (_recordingSlideDx <= -90
+                                      ? scheme.errorContainer
+                                      : scheme.errorContainer.withValues(
+                                          alpha: 0.45,
+                                        )),
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.mic_rounded,
+                                      color: scheme.error,
                                     ),
-                                  ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            'Recording voice note ? ${_recordingElapsed.inMinutes}:${(_recordingElapsed.inSeconds % 60).toString().padLeft(2, '0')}',
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          Text(
+                                            _recordingSlideDx <= -90
+                                                ? 'Release to cancel recording'
+                                                : 'Slide left to cancel',
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              color: _recordingSlideDx <= -90
+                                                  ? scheme.error
+                                                  : scheme.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    TextButton(
+                                      onPressed: _cancelVoiceRecording,
+                                      child: const Text('Cancel'),
+                                    ),
+                                    FilledButton.icon(
+                                      onPressed: () => _toggleVoiceRecording(
+                                        session.conversationId,
+                                      ),
+                                      icon: const Icon(
+                                        Icons.send_rounded,
+                                        size: 16,
+                                      ),
+                                      label: const Text('Send'),
+                                    ),
+                                  ],
                                 ),
-                                TextButton(
-                                  onPressed: _cancelVoiceRecording,
-                                  child: const Text('Cancel'),
-                                ),
-                                FilledButton.icon(
-                                  onPressed: () => _toggleVoiceRecording(
-                                    session.conversationId,
-                                  ),
-                                  icon: const Icon(Icons.send_rounded, size: 16),
-                                  label: const Text('Send'),
-                                ),
-                              ],
+                              ),
                             ),
                           )
                         : Row(
                             children: [
                               if (_editingMessageId == null)
                                 IconButton(
-                                  tooltip: 'Attach photo, location, or quotation',
+                                  tooltip:
+                                      'Attach photo, location, or quotation',
                                   onPressed: _sending
                                       ? null
                                       : () => _openRichAttachmentSheet(
@@ -1960,13 +4155,38 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
                                     Icons.add_circle_outline_rounded,
                                   ),
                                 ),
+                              if (_editingMessageId == null &&
+                                  _pendingFiles.isNotEmpty)
+                                IconButton(
+                                  tooltip: _viewOnce
+                                      ? 'View-once ON'
+                                      : 'Send as view-once media',
+                                  onPressed: () =>
+                                      setState(() => _viewOnce = !_viewOnce),
+                                  icon: Icon(
+                                    _viewOnce
+                                        ? Icons.looks_one_rounded
+                                        : Icons.looks_one_outlined,
+                                    color: _viewOnce ? scheme.primary : null,
+                                  ),
+                                ),
+                              if (_editingMessageId == null)
+                                IconButton(
+                                  tooltip: 'Emoji',
+                                  onPressed: _sending ? null : _openEmojiPicker,
+                                  icon: const Icon(
+                                    Icons.sentiment_satisfied_alt_outlined,
+                                  ),
+                                ),
                               Expanded(
                                 child: TextField(
                                   controller: _message,
+                                  focusNode: _messageFocus,
                                   minLines: 1,
                                   maxLines: 4,
                                   onChanged: (value) {
                                     setState(() {});
+                                    _scheduleDraftSave(value);
                                     _realtime?.sendTyping(
                                       value.trim().isNotEmpty,
                                     );
@@ -2032,10 +4252,15 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
 }
 
 class _SharedChatPreviewCard extends StatelessWidget {
-  const _SharedChatPreviewCard({required this.card, required this.onTap});
+  const _SharedChatPreviewCard({
+    required this.card,
+    required this.onTap,
+    this.mine = false,
+  });
 
   final Map<String, dynamic> card;
   final VoidCallback onTap;
+  final bool mine;
 
   @override
   Widget build(BuildContext context) {
@@ -2046,18 +4271,28 @@ class _SharedChatPreviewCard extends StatelessWidget {
     final title = '${card['title'] ?? 'Shared item'}'.trim();
     final subtitle = '${card['subtitle'] ?? ''}'.trim();
     final badge = '${card['badge'] ?? ''}'.trim();
-    final isLocation = cardType == 'location';
-    final isQuotation = cardType == 'quotation';
-    final iconData = isLocation
-        ? Icons.location_on_rounded
-        : (isQuotation
-              ? Icons.request_quote_rounded
-              : Icons.open_in_new_rounded);
-    final actionLabel = isLocation
-        ? (('${card['url'] ?? ''}').trim().isNotEmpty
-              ? 'Open in Maps →'
-              : 'Location Pin')
-        : (isQuotation ? 'View Quotation →' : 'Tap to open in ISPilo →');
+    final iconData = switch (cardType) {
+      'location' => Icons.location_on_rounded,
+      'quotation' => Icons.request_quote_rounded,
+      'contact' => Icons.contact_phone_rounded,
+      'job_status' => Icons.build_circle_rounded,
+      'payment_request' || 'payment_confirmation' => Icons.payments_rounded,
+      _ => Icons.open_in_new_rounded,
+    };
+    final actionLabel = switch (cardType) {
+      'location' =>
+        (('${card['url'] ?? ''}').trim().isNotEmpty
+            ? 'Open in Maps →'
+            : 'Location Pin'),
+      'quotation' => 'View Quotation →',
+      'contact' => 'Copy phone number →',
+      'job_status' => 'View status details →',
+      'payment_request' => mine
+          ? 'Waiting for payment confirmation'
+          : 'Confirm payment →',
+      'payment_confirmation' => 'Payment confirmed',
+      _ => 'Tap to open in ISPilo →',
+    };
     final previewUri = UrlAllowlist.parse(
       '${card['preview_image_url'] ?? ''}'.trim(),
     );
@@ -2207,11 +4442,26 @@ class _SocialVoiceNotePlayerState
   final _player = AudioPlayer();
   bool _loading = false;
   bool _loaded = false;
+  double _speed = 1.0;
 
   @override
   void dispose() {
     _player.dispose();
     super.dispose();
+  }
+
+  String _fmtDuration(Duration d) {
+    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
+  Future<void> _cycleSpeed() async {
+    final next = _speed == 1.0 ? 1.5 : (_speed == 1.5 ? 2.0 : 1.0);
+    setState(() => _speed = next);
+    if (_loaded) {
+      await _player.setSpeed(next);
+    }
   }
 
   Future<void> _toggle() async {
@@ -2228,6 +4478,7 @@ class _SocialVoiceNotePlayerState
               .read(mediaTicketManagerProvider)
               .resolve(uri);
           await _player.setUrl(resolved.toString());
+          await _player.setSpeed(_speed);
           _loaded = true;
         }
         await _player.play();
@@ -2251,9 +4502,10 @@ class _SocialVoiceNotePlayerState
       builder: (_, snap) {
         final playing = snap.data?.playing == true;
         return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          constraints: const BoxConstraints(minWidth: 210, maxWidth: 260),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           decoration: BoxDecoration(
-            color: scheme.surface.withValues(alpha: 0.8),
+            color: scheme.surface.withValues(alpha: 0.85),
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: scheme.outlineVariant),
           ),
@@ -2274,11 +4526,75 @@ class _SocialVoiceNotePlayerState
                             : Icons.play_arrow_rounded,
                       ),
               ),
-              const SizedBox(width: 4),
-              Text(
-                'Voice note',
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
+              Expanded(
+                child: StreamBuilder<Duration>(
+                  stream: _player.positionStream,
+                  builder: (_, posSnap) {
+                    final total = _player.duration ?? Duration.zero;
+                    final pos = posSnap.data ?? Duration.zero;
+                    final maxMs = total.inMilliseconds > 0
+                        ? total.inMilliseconds.toDouble()
+                        : 1.0;
+                    final curMs = pos.inMilliseconds
+                        .clamp(0, maxMs.toInt())
+                        .toDouble();
+                    final progress = maxMs > 0 ? curMs / maxMs : 0.0;
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const SizedBox(height: 4),
+                        _SocialVoiceWaveform(progress: progress),
+                        SliderTheme(
+                          data: SliderTheme.of(context).copyWith(
+                            trackHeight: 2.5,
+                            thumbShape: const RoundSliderThumbShape(
+                              enabledThumbRadius: 5,
+                            ),
+                            overlayShape: const RoundSliderOverlayShape(
+                              overlayRadius: 10,
+                            ),
+                          ),
+                          child: SizedBox(
+                            height: 24,
+                            child: Slider(
+                              value: curMs,
+                              max: maxMs,
+                              onChanged: _loaded
+                                  ? (v) => _player.seek(
+                                      Duration(milliseconds: v.round()),
+                                    )
+                                  : null,
+                            ),
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: Text(
+                            _loaded && total.inMilliseconds > 0
+                                ? '${_fmtDuration(pos)} / ${_fmtDuration(total)}'
+                                : 'Voice note',
+                            style: const TextStyle(fontSize: 10),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+              TextButton(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  minimumSize: const Size(34, 28),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: _cycleSpeed,
+                child: Text(
+                  '${_speed == _speed.roundToDouble() ? _speed.toInt() : _speed}x',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
               ),
             ],
@@ -2286,6 +4602,75 @@ class _SocialVoiceNotePlayerState
         );
       },
     );
+  }
+}
+
+class _SocialVoiceWaveform extends StatelessWidget {
+  const _SocialVoiceWaveform({
+    required this.progress,
+    this.height = 20,
+  });
+
+  final double progress;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      height: height,
+      width: double.infinity,
+      child: CustomPaint(
+        painter: _SocialVoiceWaveformPainter(
+          progress: progress.clamp(0.0, 1.0),
+          activeColor: scheme.primary,
+          inactiveColor: scheme.outlineVariant,
+        ),
+      ),
+    );
+  }
+}
+
+class _SocialVoiceWaveformPainter extends CustomPainter {
+  const _SocialVoiceWaveformPainter({
+    required this.progress,
+    required this.activeColor,
+    required this.inactiveColor,
+  });
+
+  final double progress;
+  final Color activeColor;
+  final Color inactiveColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const count = 32;
+    final slot = size.width / count;
+    final barWidth = slot * 0.52;
+    final paint = Paint();
+    for (var i = 0; i < count; i++) {
+      final factor = 0.25 + (((i * 7) % 11) / 11.0) * 0.75;
+      final barHeight = size.height * factor;
+      final rect = Rect.fromCenter(
+        center: Offset(slot * (i + 0.5), size.height / 2),
+        width: barWidth,
+        height: barHeight,
+      );
+      paint.color = (i + 0.5) / count <= progress
+          ? activeColor
+          : inactiveColor;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, Radius.circular(barWidth / 2)),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SocialVoiceWaveformPainter oldDelegate) {
+    return oldDelegate.progress != progress ||
+        oldDelegate.activeColor != activeColor ||
+        oldDelegate.inactiveColor != inactiveColor;
   }
 }
 
@@ -2332,7 +4717,8 @@ class _SocialPdfAttachmentCardState
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final seg = Uri.tryParse(widget.url)?.pathSegments.lastOrNull ?? 'Document.pdf';
+    final seg =
+        Uri.tryParse(widget.url)?.pathSegments.lastOrNull ?? 'Document.pdf';
     return InkWell(
       borderRadius: BorderRadius.circular(12),
       onTap: _download,
@@ -2354,9 +4740,8 @@ class _SocialPdfAttachmentCardState
                 seg,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(
-                  context,
-                ).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700),
+                style: Theme.of(context).textTheme.labelMedium
+                    ?.copyWith(fontWeight: FontWeight.w700),
               ),
             ),
             const SizedBox(width: 8),

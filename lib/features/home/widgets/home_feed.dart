@@ -205,7 +205,8 @@ class _HomeHorizontalSectionState<T> extends State<HomeHorizontalSection<T>> {
   @override
   void didUpdateWidget(covariant HomeHorizontalSection<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.items.length != widget.items.length) {
+    if (oldWidget.items.length != widget.items.length ||
+        oldWidget.items != widget.items) {
       _sampled = _pickItems(
         widget.items,
         widget.maxItems,
@@ -580,10 +581,12 @@ class TechnicianHomeCard extends StatelessWidget {
     super.key,
     required this.technician,
     required this.onTap,
+    this.compact = false,
   });
 
   final TechnicianDirectoryCard technician;
   final VoidCallback onTap;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -597,6 +600,88 @@ class TechnicianHomeCard extends StatelessWidget {
       if (technician.skills.isNotEmpty) technician.skills.first,
       if (location.isNotEmpty) location,
     ].join(' · ');
+    if (compact) {
+      return InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
+          padding: const EdgeInsets.all(AppSpacing.sm),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: scheme.outlineVariant),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  _BlockAvatar(
+                    imageUrl: technician.imageUrl,
+                    fallbackIcon: Icons.handyman_rounded,
+                    rounded: false,
+                  ),
+                  if (technician.verified)
+                    Positioned(
+                      right: -3,
+                      bottom: -3,
+                      child: Container(
+                        padding: const EdgeInsets.all(2),
+                        decoration: BoxDecoration(
+                          color: scheme.surface,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Icons.verified_rounded,
+                          size: 14,
+                          color: scheme.primary,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                technician.publicName.isEmpty
+                    ? 'Technician'
+                    : technician.publicName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                detail.isNotEmpty
+                    ? detail
+                    : (technician.available ? 'Available' : 'Field tech'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              if (technician.pricePerHour > 0) ...[
+                const SizedBox(height: 4),
+                Text(
+                  'KES ${technician.pricePerHour.toStringAsFixed(0)}/day',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: scheme.primary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
     return HomeBlock(
       onTap: onTap,
       child: Row(

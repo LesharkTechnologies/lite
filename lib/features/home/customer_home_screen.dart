@@ -502,12 +502,23 @@ class _CustomerOverview extends ConsumerWidget {
               final selfId = signedIn
                   ? ref.watch(currentProfileProvider).asData?.value.userId ?? ''
                   : '';
-              final others = shuffleHomeItems(
-                snapshot.cards
-                    .where((c) => c.id != selfId)
-                    .toList(growable: false),
-                seed ^ 17,
-              );
+              var pool = snapshot.cards
+                  .where((c) => c.id != selfId)
+                  .toList(growable: true);
+              if (county != null && county.isNotEmpty && pool.length < 20) {
+                final allKenya = ref
+                    .watch(allIspsProvider(null))
+                    .asData
+                    ?.value
+                    .cards ?? const <IspCard>[];
+                final seen = pool.map((c) => c.id).toSet();
+                for (final item in allKenya) {
+                  if (item.id != selfId && seen.add(item.id)) {
+                    pool.add(item);
+                  }
+                }
+              }
+              final others = shuffleHomeItems(pool, seed ^ 17);
               if (others.isEmpty) return const SizedBox.shrink();
               final summaryIsps = ref
                   .watch(platformSummaryProvider(county))
@@ -515,6 +526,11 @@ class _CustomerOverview extends ConsumerWidget {
                   ?.value
                   .totalIsps ?? 0;
               final ispCount = summaryIsps > 0 ? summaryIsps : others.length;
+              final screenWidth = MediaQuery.sizeOf(context).width;
+              final ispCardWidth =
+                  ((screenWidth - (AppSpacing.screen * 2) - (AppSpacing.sm * 3)) /
+                          4)
+                      .clamp(86.0, 132.0);
               return Padding(
                 padding: const EdgeInsets.only(top: AppSpacing.xl),
                 child: HomeHorizontalSection<IspCard>(
@@ -522,8 +538,8 @@ class _CustomerOverview extends ConsumerWidget {
                   subtitle: areaLabel,
                   items: others,
                   maxItems: 20,
-                  height: 156,
-                  cardWidth: 148,
+                  height: 152,
+                  cardWidth: ispCardWidth,
                   onSeeAll: () => context.push('/marketplace?kind=isp'),
                   seeAllLabel: 'See all',
                   emptyMessage: '',
@@ -537,7 +553,7 @@ class _CustomerOverview extends ConsumerWidget {
             },
           ),
 
-          // ── 7. Technicians (randomized; skipped if empty) ─────────────
+          // ── 7. Technicians (horizontal 4-up rail; skipped if empty) ────
           techniciansAsync.when(
             loading: () => const Padding(
               padding: EdgeInsets.only(top: AppSpacing.xl),
@@ -545,7 +561,18 @@ class _CustomerOverview extends ConsumerWidget {
             ),
             error: (_, _) => const SizedBox.shrink(),
             data: (technicians) {
-              final randomized = shuffleHomeItems(technicians, seed ^ 31);
+              final pool = List<TechnicianDirectoryCard>.from(technicians);
+              if (county != null && county.isNotEmpty && pool.length < 20) {
+                final allKenya = ref
+                    .watch(allTechniciansProvider(null))
+                    .asData
+                    ?.value ?? const <TechnicianDirectoryCard>[];
+                final seen = pool.map((t) => t.id).toSet();
+                for (final item in allKenya) {
+                  if (seen.add(item.id)) pool.add(item);
+                }
+              }
+              final randomized = shuffleHomeItems(pool, seed ^ 31);
               if (randomized.isEmpty) return const SizedBox.shrink();
               final summaryTechs = ref
                   .watch(platformSummaryProvider(county))
@@ -555,18 +582,26 @@ class _CustomerOverview extends ConsumerWidget {
               final techCount = summaryTechs > 0
                   ? summaryTechs
                   : randomized.length;
+              final screenWidth = MediaQuery.sizeOf(context).width;
+              final techCardWidth =
+                  ((screenWidth - (AppSpacing.screen * 2) - (AppSpacing.sm * 3)) /
+                          4)
+                      .clamp(86.0, 132.0);
               return Padding(
                 padding: const EdgeInsets.only(top: AppSpacing.xl),
-                child: HomeFeedSection<TechnicianDirectoryCard>(
+                child: HomeHorizontalSection<TechnicianDirectoryCard>(
                   title: 'Available technicians ($techCount)',
                   subtitle: areaLabel,
                   items: randomized,
-                  initialCount: 10,
+                  maxItems: 20,
+                  height: 152,
+                  cardWidth: techCardWidth,
                   onSeeAll: () => context.push('/marketplace?kind=technician'),
                   seeAllLabel: 'See all',
                   emptyMessage: '',
                   itemBuilder: (context, technician, _) => TechnicianHomeCard(
                     technician: technician,
+                    compact: true,
                     onTap: () => _openTechnician(context, technician),
                   ),
                 ),

@@ -14,6 +14,7 @@ import '../../widgets/entity_card.dart';
 import '../../widgets/skeletons.dart';
 import '../../widgets/soft_surface.dart';
 import '../../widgets/system_state_view.dart';
+import '../auth/widgets/guest_browse_overlay.dart';
 import '../profile/providers.dart';
 import '../media/widgets/secure_media_image.dart';
 import '../showcase/widgets/showcase_feed_view.dart';
@@ -350,14 +351,14 @@ class _IspDetailScreenState extends ConsumerState<IspDetailScreen> {
 // ─────────────────────────────────────────────────────────────────────────────
 // CARD 1: Provider Identity & Basic Info Card
 // ─────────────────────────────────────────────────────────────────────────────
-class _ProviderIdentityCard extends StatelessWidget {
+class _ProviderIdentityCard extends ConsumerWidget {
   const _ProviderIdentityCard({required this.profile, required this.cardData});
 
   final IspProfile? profile;
   final EntityCardData? cardData;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final status = AppStatusColors.of(context);
@@ -595,9 +596,34 @@ class _ProviderIdentityCard extends StatelessWidget {
               if (careNumber.isNotEmpty)
                 Chip(
                   avatar: const Icon(Icons.support_agent_rounded, size: 16),
-                  label: Text('Care: $careNumber'),
+                  label: Text('Care: ${_maskPhone(careNumber)}'),
                   visualDensity: VisualDensity.compact,
                 ),
+              ActionChip(
+                avatar: Icon(
+                  Icons.phone_in_talk_outlined,
+                  size: 16,
+                  color: scheme.primary,
+                ),
+                label: const Text('Request number'),
+                onPressed: providerId.isEmpty
+                    ? null
+                    : () async {
+                        if (!await requireSignedIn(
+                          context,
+                          ref,
+                          next: '/providers/${Uri.encodeComponent(providerId)}',
+                          reason:
+                              'Sign in to request this ISP\'s contact number.',
+                        )) {
+                          return;
+                        }
+                        if (!context.mounted) return;
+                        context.push(
+                          '/social/chat/${Uri.encodeComponent(providerId)}?name=${Uri.encodeQueryComponent(name)}&request_contact=1',
+                        );
+                      },
+              ),
             ],
           ),
           const SizedBox(height: AppSpacing.sm),
@@ -623,6 +649,12 @@ class _ProviderIdentityCard extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  String _maskPhone(String raw) {
+    final clean = raw.trim();
+    if (clean.length <= 4) return '•••• •••';
+    return '${clean.substring(0, 3)} •••• ${clean.substring(clean.length - 2)}';
   }
 
   Widget _avatarFallback(String name, ColorScheme scheme) {

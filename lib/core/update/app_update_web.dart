@@ -60,7 +60,9 @@ Future<PickedReleaseFile?> pickReleaseFileImpl() async {
         ),
       );
     });
-    reader.onError.listen((_) {
+    const web.EventStreamProvider<web.ProgressEvent>(
+      'error',
+    ).forTarget(reader).listen((_) {
       if (!completer.isCompleted) {
         completer.completeError(
           const AppUpdateFailure('Could not read the selected release file.'),

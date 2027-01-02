@@ -51,6 +51,55 @@ class _MallShellScreenState extends ConsumerState<MallShellScreen>
   MallSearchResult? _searchResult;
   List<MallSearchSuggestion> _suggestions = const [];
   bool _searching = false;
+  final List<MallListingSummary> _compareItems = [];
+
+  void _toggleCompare(MallListingSummary item) {
+    setState(() {
+      final idx = _compareItems.indexWhere((e) => e.id == item.id);
+      if (idx >= 0) {
+        _compareItems.removeAt(idx);
+      } else {
+        if (_compareItems.length >= 3) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Compare up to 3 products at a time.'),
+            ),
+          );
+          return;
+        }
+        _compareItems.add(item);
+      }
+    });
+  }
+
+  Future<void> _openCompareSheet() async {
+    if (_compareItems.length < 2) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Select at least 2 products to compare.'),
+        ),
+      );
+      return;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      constraints: const BoxConstraints(maxWidth: 860),
+      builder: (ctx) => _MallCompareSheet(
+        items: List<MallListingSummary>.from(_compareItems),
+        onOpenListing: (item) {
+          Navigator.pop(ctx);
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => MallProductDetailScreen(initialListing: item),
+            ),
+          );
+        },
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -147,6 +196,160 @@ class _MallShellScreenState extends ConsumerState<MallShellScreen>
     });
     ref.invalidate(mallDiscoveryProvider);
     await ref.read(mallDiscoveryProvider.future);
+  }
+
+  Future<void> _openFilterSheet(List<MallCategory> categories) async {
+    final roots = categories.where((c) => c.isRoot).toList(growable: false);
+    var tempParent = _selectedParentCategoryId;
+    var tempSub = _selectedSubCategoryId;
+    final applied = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          final children = tempParent == null
+              ? const <MallCategory>[]
+              : categories
+                    .where((c) => c.parentId == tempParent)
+                    .toList(growable: false);
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              AppSpacing.screen,
+              AppSpacing.sm,
+              AppSpacing.screen,
+              MediaQuery.of(context).viewInsets.bottom + AppSpacing.xl,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Filter Mall products',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _countyCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'County',
+                            hintText: 'e.g. Nairobi',
+                            prefixIcon: Icon(Icons.location_city_outlined),
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: TextField(
+                          controller: _townCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Town / Area',
+                            hintText: 'e.g. Westlands',
+                            prefixIcon: Icon(Icons.place_outlined),
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (roots.isNotEmpty) ...[
+                    const SizedBox(height: AppSpacing.md),
+                    Text(
+                      'Category',
+                      style: Theme.of(context).textTheme.labelLarge,
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    Wrap(
+                      spacing: AppSpacing.xs,
+                      runSpacing: AppSpacing.xs,
+                      children: [
+                        ChoiceChip(
+                          label: const Text('All'),
+                          selected: tempParent == null,
+                          onSelected: (_) => setSheetState(() {
+                            tempParent = null;
+                            tempSub = null;
+                          }),
+                        ),
+                        for (final cat in roots)
+                          ChoiceChip(
+                            label: Text(cat.name),
+                            selected: tempParent == cat.id,
+                            onSelected: (_) => setSheetState(() {
+                              tempParent = cat.id;
+                              tempSub = null;
+                            }),
+                          ),
+                      ],
+                    ),
+                  ],
+                  if (children.isNotEmpty) ...[
+                    const SizedBox(height: AppSpacing.md),
+                    Text(
+                      'Sub-category',
+                      style: Theme.of(context).textTheme.labelLarge,
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    Wrap(
+                      spacing: AppSpacing.xs,
+                      runSpacing: AppSpacing.xs,
+                      children: [
+                        for (final sub in children)
+                          FilterChip(
+                            label: Text(sub.name),
+                            selected: tempSub == sub.id,
+                            onSelected: (sel) => setSheetState(() {
+                              tempSub = sel ? sub.id : null;
+                            }),
+                          ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: AppSpacing.lg),
+                  Row(
+                    children: [
+                      TextButton(
+                        onPressed: () {
+                          _countyCtrl.clear();
+                          _townCtrl.clear();
+                          setSheetState(() {
+                            tempParent = null;
+                            tempSub = null;
+                          });
+                        },
+                        child: const Text('Reset'),
+                      ),
+                      const Spacer(),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(sheetCtx, true),
+                        child: const Text('Apply filters'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    if (applied == true && mounted) {
+      setState(() {
+        _selectedParentCategoryId = tempParent;
+        _selectedSubCategoryId = tempSub;
+      });
+      _runSearch();
+    }
   }
 
   @override
@@ -309,6 +512,21 @@ class _MallShellScreenState extends ConsumerState<MallShellScreen>
                 });
                 _runSearch();
               },
+              onPostLookingFor: () async {
+                final allowed = await requireSignedIn(
+                  context,
+                  ref,
+                  next: '/mall',
+                  reason:
+                      'Sign in to post what gadget you are looking for on ISPilo Mall.',
+                );
+                if (!allowed || !context.mounted) return;
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const MallBuyerHubScreen(initialTab: 2),
+                  ),
+                );
+              },
             ),
             if (!signedIn) const _MallGuestReadOnlyBanner(),
             Expanded(
@@ -350,6 +568,24 @@ class _MallShellScreenState extends ConsumerState<MallShellScreen>
                         _selectedSubCategoryId = subId;
                       });
                       _runSearch();
+                    },
+                    onOpenFilterSheet: () =>
+                        _openFilterSheet(snapshot.categories),
+                    onPostLookingFor: () async {
+                      final allowed = await requireSignedIn(
+                        context,
+                        ref,
+                        next: '/mall',
+                        reason:
+                            'Sign in to post what gadget you are looking for on ISPilo Mall.',
+                      );
+                      if (!allowed || !context.mounted) return;
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              const MallBuyerHubScreen(initialTab: 2),
+                        ),
+                      );
                     },
                     onOpenListing: (item) {
                       if (signedIn) {
@@ -404,6 +640,8 @@ class _MallShellScreenState extends ConsumerState<MallShellScreen>
                         }
                       }
                     },
+                    comparedIds: _compareItems.map((e) => e.id).toSet(),
+                    onToggleCompare: _toggleCompare,
                   ),
                 ),
               ),
@@ -411,6 +649,47 @@ class _MallShellScreenState extends ConsumerState<MallShellScreen>
           ],
         ),
       ),
+      bottomNavigationBar: _compareItems.isEmpty
+          ? null
+          : SafeArea(
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.md,
+                  vertical: AppSpacing.sm,
+                ),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainerHigh,
+                  border: Border(
+                    top: BorderSide(
+                      color: Theme.of(context).colorScheme.outlineVariant,
+                    ),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.compare_arrows_rounded, size: 20),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: Text(
+                        '${_compareItems.length}/3 selected to compare',
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => setState(() => _compareItems.clear()),
+                      child: const Text('Clear'),
+                    ),
+                    const SizedBox(width: AppSpacing.xs),
+                    FilledButton(
+                      onPressed: _openCompareSheet,
+                      child: const Text('Compare'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
     );
   }
 }
@@ -471,6 +750,7 @@ class _SearchHeader extends StatelessWidget {
     required this.onSuggestionTap,
     required this.onSubmit,
     required this.onSortChanged,
+    required this.onPostLookingFor,
   });
 
   final TextEditingController controller;
@@ -483,6 +763,7 @@ class _SearchHeader extends StatelessWidget {
   final ValueChanged<MallSearchSuggestion> onSuggestionTap;
   final VoidCallback onSubmit;
   final ValueChanged<String> onSortChanged;
+  final VoidCallback onPostLookingFor;
 
   @override
   Widget build(BuildContext context) {
@@ -497,35 +778,47 @@ class _SearchHeader extends StatelessWidget {
       ),
       child: Column(
         children: [
-          TextField(
-            controller: controller,
-            textInputAction: TextInputAction.search,
-            onChanged: onChanged,
-            onSubmitted: (_) => onSubmit(),
-            decoration: InputDecoration(
-              filled: true,
-              fillColor: scheme.surface,
-              hintText:
-                  'Search on ISPilo Mall — routers, ONUs, fiber, shops...',
-              prefixIcon: const Icon(Icons.search),
-              suffixIcon: searching
-                  ? const Padding(
-                      padding: EdgeInsets.all(12),
-                      child: SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    )
-                  : IconButton(
-                      icon: const Icon(Icons.arrow_forward),
-                      onPressed: onSubmit,
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: controller,
+                  textInputAction: TextInputAction.search,
+                  onChanged: onChanged,
+                  onSubmitted: (_) => onSubmit(),
+                  decoration: InputDecoration(
+                    filled: true,
+                    fillColor: scheme.surface,
+                    hintText:
+                        'Search on ISPilo Mall — routers, ONUs, fiber, shops...',
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: searching
+                        ? const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          )
+                        : IconButton(
+                            icon: const Icon(Icons.arrow_forward),
+                            onPressed: onSubmit,
+                          ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppRadius.md),
                     ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppRadius.md),
+                    isDense: true,
+                  ),
+                ),
               ),
-              isDense: true,
-            ),
+              const SizedBox(width: AppSpacing.xs),
+              IconButton.filledTonal(
+                tooltip: 'Post what you are looking for',
+                onPressed: onPostLookingFor,
+                icon: const Icon(Icons.add_rounded),
+              ),
+            ],
           ),
           if (suggestions.isNotEmpty) ...[
             const SizedBox(height: AppSpacing.xs),
@@ -594,32 +887,44 @@ class _SearchHeader extends StatelessWidget {
             ],
           ),
           const SizedBox(height: AppSpacing.xs),
-          SizedBox(
-            height: 34,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              children: [
-                for (final entry in const [
-                  ('randomized', 'Random Picks'),
-                  ('newest', 'Recently Uploaded'),
-                  ('popularity', 'Highest Views'),
-                  ('price_asc', 'Lowest Price'),
-                  ('price_desc', 'Highest Price'),
-                  ('brand_new_first', 'Brand New'),
-                  ('refurbished_first', 'Refurbished'),
-                  ('second_hand_first', 'Second Hand'),
-                ])
-                  Padding(
-                    padding: const EdgeInsets.only(right: AppSpacing.xs),
-                    child: ChoiceChip(
-                      label: Text(entry.$2),
-                      selected: selectedSort == entry.$1,
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) => onSortChanged(entry.$1),
-                    ),
+          Row(
+            children: [
+              Icon(
+                Icons.sort_rounded,
+                size: 18,
+                color: scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: SizedBox(
+                  height: 34,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      for (final entry in const [
+                        ('randomized', 'Random Picks'),
+                        ('newest', 'Recently Uploaded'),
+                        ('popularity', 'Highest Views'),
+                        ('price_asc', 'Lowest Price'),
+                        ('price_desc', 'Highest Price'),
+                        ('brand_new_first', 'Brand New'),
+                        ('refurbished_first', 'Refurbished'),
+                        ('second_hand_first', 'Second Hand'),
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(right: AppSpacing.xs),
+                          child: ChoiceChip(
+                            label: Text(entry.$2),
+                            selected: selectedSort == entry.$1,
+                            visualDensity: VisualDensity.compact,
+                            onSelected: (_) => onSortChanged(entry.$1),
+                          ),
+                        ),
+                    ],
                   ),
-              ],
-            ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -635,9 +940,13 @@ class _MallMarketplaceBody extends ConsumerWidget {
     required this.selectedParentCategoryId,
     required this.selectedSubCategoryId,
     required this.onCategorySelected,
+    required this.onOpenFilterSheet,
+    required this.onPostLookingFor,
     required this.onOpenListing,
     required this.onOpenShop,
     required this.onAddToCart,
+    required this.comparedIds,
+    required this.onToggleCompare,
   });
 
   final MallDiscoverySnapshot snapshot;
@@ -646,9 +955,13 @@ class _MallMarketplaceBody extends ConsumerWidget {
   final String? selectedParentCategoryId;
   final String? selectedSubCategoryId;
   final void Function(String? parentId, String? subId) onCategorySelected;
+  final VoidCallback onOpenFilterSheet;
+  final VoidCallback onPostLookingFor;
   final ValueChanged<MallListingSummary> onOpenListing;
   final void Function(String slug, String name) onOpenShop;
   final ValueChanged<MallListingSummary> onAddToCart;
+  final Set<String> comparedIds;
+  final ValueChanged<MallListingSummary> onToggleCompare;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -656,6 +969,7 @@ class _MallMarketplaceBody extends ConsumerWidget {
     final textTheme = theme.textTheme;
     final scheme = theme.colorScheme;
     final randomListings = searchResult?.listings ?? snapshot.listings;
+    final recentlyViewed = ref.watch(mallRecentlyViewedProvider);
 
     return ListView(
       padding: const EdgeInsets.all(AppSpacing.lg),
@@ -876,7 +1190,66 @@ class _MallMarketplaceBody extends ConsumerWidget {
           const SizedBox(height: AppSpacing.xl),
         ],
 
-        // 3. Recently Uploaded across the whole system
+        // 3. Hot Deals & Price Drops
+        if (searchResult == null)
+          Builder(
+            builder: (context) {
+              final hotDeals = [
+                ...snapshot.listings,
+                ...snapshot.recentlyUploaded,
+              ]
+                  .where((i) => (i.discountPercent ?? 0) > 0)
+                  .toList()
+                ..sort(
+                  (a, b) => (b.discountPercent ?? 0)
+                      .compareTo(a.discountPercent ?? 0),
+                );
+              final seen = <String>{};
+              final uniqueDeals = [
+                for (final d in hotDeals)
+                  if (seen.add(d.id)) d,
+              ];
+              if (uniqueDeals.isEmpty) return const SizedBox.shrink();
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _MallSectionHeader(
+                    title: 'Hot Deals & Price Drops',
+                    badge: 'UP TO ${uniqueDeals.first.discountPercent}% OFF',
+                    bannerColor: Colors.deepOrange,
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  SizedBox(
+                    height: 204,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: uniqueDeals.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 8),
+                      itemBuilder: (context, idx) {
+                        final item = uniqueDeals[idx];
+                        return SizedBox(
+                          width: 136,
+                          child: _MallProductCard(
+                            item: item,
+                            onTap: () => onOpenListing(item),
+                            onShopTap: () =>
+                                onOpenShop(item.shopSlug, item.shopName),
+                            onAddToCart:
+                                signedIn ? () => onAddToCart(item) : null,
+                            isCompared: comparedIds.contains(item.id),
+                            onToggleCompare: () => onToggleCompare(item),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.xl),
+                ],
+              );
+            },
+          ),
+
+        // 4. Recently Uploaded across the whole system
         if (searchResult == null && snapshot.recentlyUploaded.isNotEmpty) ...[
           const _MallSectionHeader(
             title: 'Recently Uploaded',
@@ -1027,65 +1400,29 @@ class _MallMarketplaceBody extends ConsumerWidget {
           const SizedBox(height: AppSpacing.xl),
         ],
 
-        // 6. Hierarchical Categories & Sub-branches (Fibre, Wireless, Cabling...)
-        if (snapshot.categories.isNotEmpty) ...[
-          Text('Shop by Category & Sub-branch', style: textTheme.titleMedium),
-          const SizedBox(height: AppSpacing.sm),
-          Builder(
-            builder: (_) {
-              final roots = snapshot.categories
-                  .where((c) => c.isRoot)
-                  .toList(growable: false);
-              final children = selectedParentCategoryId == null
-                  ? const <MallCategory>[]
-                  : snapshot.categories
-                        .where((c) => c.parentId == selectedParentCategoryId)
-                        .toList(growable: false);
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    spacing: AppSpacing.sm,
-                    runSpacing: AppSpacing.xs,
-                    children: [
-                      ChoiceChip(
-                        label: const Text('All'),
-                        selected: selectedParentCategoryId == null,
-                        onSelected: (_) => onCategorySelected(null, null),
-                      ),
-                      for (final cat in roots)
-                        ChoiceChip(
-                          label: Text(cat.name),
-                          selected: selectedParentCategoryId == cat.id,
-                          onSelected: (_) => onCategorySelected(cat.id, null),
-                        ),
-                    ],
-                  ),
-                  if (children.isNotEmpty) ...[
-                    const SizedBox(height: AppSpacing.sm),
-                    Wrap(
-                      spacing: AppSpacing.xs,
-                      runSpacing: AppSpacing.xs,
-                      children: [
-                        for (final sub in children)
-                          FilterChip(
-                            label: Text(sub.name),
-                            selected: selectedSubCategoryId == sub.id,
-                            visualDensity: VisualDensity.compact,
-                            onSelected: (sel) => onCategorySelected(
-                              selectedParentCategoryId,
-                              sel ? sub.id : null,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-                ],
-              );
-            },
-          ),
-          const SizedBox(height: AppSpacing.xl),
-        ],
+        // 6. Compact Filter button replacing bulky "Shop by Category" section
+        Row(
+          children: [
+            OutlinedButton.icon(
+              onPressed: onOpenFilterSheet,
+              icon: const Icon(Icons.filter_list_rounded, size: 18),
+              label: Text(
+                selectedParentCategoryId != null ||
+                        selectedSubCategoryId != null
+                    ? 'Filter (active)'
+                    : 'Filter',
+              ),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            if (selectedParentCategoryId != null ||
+                selectedSubCategoryId != null)
+              TextButton(
+                onPressed: () => onCategorySelected(null, null),
+                child: const Text('Clear filter'),
+              ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.md),
 
         // 7. Random Products from Random Sellers (Responsive Grid)
         _MallSectionHeader(
@@ -1119,10 +1456,331 @@ class _MallMarketplaceBody extends ConsumerWidget {
                 onTap: () => onOpenListing(item),
                 onShopTap: () => onOpenShop(item.shopSlug, item.shopName),
                 onAddToCart: signedIn ? () => onAddToCart(item) : null,
+                isCompared: comparedIds.contains(item.id),
+                onToggleCompare: () => onToggleCompare(item),
               );
             },
           ),
+        const SizedBox(height: AppSpacing.xl),
+        if (searchResult == null && recentlyViewed.isNotEmpty) ...[
+          const _MallSectionHeader(
+            title: 'Recently Viewed',
+            badge: 'PICK UP WHERE YOU LEFT OFF',
+            bannerColor: Colors.blueGrey,
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          SizedBox(
+            height: 204,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: recentlyViewed.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
+              itemBuilder: (context, idx) {
+                final item = recentlyViewed[idx];
+                return SizedBox(
+                  width: 136,
+                  child: _MallProductCard(
+                    item: item,
+                    onTap: () => onOpenListing(item),
+                    onShopTap: () => onOpenShop(item.shopSlug, item.shopName),
+                    onAddToCart: signedIn ? () => onAddToCart(item) : null,
+                    isCompared: comparedIds.contains(item.id),
+                    onToggleCompare: () => onToggleCompare(item),
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xl),
+        ],
+        _MallLookingForSection(onPostLookingFor: onPostLookingFor),
       ],
+    );
+  }
+}
+
+class _MallLookingForSection extends ConsumerWidget {
+  const _MallLookingForSection({required this.onPostLookingFor});
+
+  final VoidCallback onPostLookingFor;
+
+  String _timeGreeting() {
+    final h = DateTime.now().hour;
+    if (h < 12) return 'Good morning';
+    if (h < 17) return 'Good afternoon';
+    return 'Good evening';
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final requestsAsync = ref.watch(mallGadgetRequestsProvider(''));
+    final items = requestsAsync.asData?.value ?? const <MallBuyerRequest>[];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _MallSectionHeader(
+          title: 'Gadgets People Are Looking For',
+          badge: 'LOOKING FOR',
+          bannerColor: scheme.tertiary,
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        if (items.isNotEmpty) ...[
+          _LookingForMarketSummaryCard(items: items),
+          const SizedBox(height: AppSpacing.sm),
+        ],
+        if (items.isEmpty)
+          const SoftSurface(
+            padding: EdgeInsets.all(AppSpacing.md),
+            child: Text(
+              'No open gadget requests right now. Need a specific router, ONU, or accessory? Post what you are looking for!',
+            ),
+          )
+        else
+          for (final req in items.take(10))
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+              child: SoftSurface(
+                padding: const EdgeInsets.all(AppSpacing.md),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.person_search_outlined,
+                      color: scheme.primary,
+                      size: 22,
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${req.buyerName} looking for ${req.title}',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 2,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.schedule_rounded,
+                                    size: 13,
+                                    color: scheme.primary,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    req.postedTimelineLabel,
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: scheme.primary,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (req.locationName.isNotEmpty)
+                                Text(
+                                  req.locationName,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              if (req.responseCount > 0)
+                                Text(
+                                  '${req.responseCount} ${req.responseCount == 1 ? 'response' : 'responses'}',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: Colors.green.shade700,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          if (req.description.trim().isNotEmpty ||
+                              req.formattedMaxBudget != null) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              [
+                                if (req.description.trim().isNotEmpty)
+                                  req.description.trim(),
+                                if (req.formattedMaxBudget != null)
+                                  'Budget: ${req.formattedMaxBudget}',
+                              ].join(' · '),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    if (req.userId.isNotEmpty) ...[
+                      const SizedBox(width: AppSpacing.sm),
+                      FilledButton.tonal(
+                        onPressed: () {
+                          final detail = req.description.trim().isNotEmpty
+                              ? '${req.title.trim()} (${req.description.trim()})'
+                              : req.title.trim();
+                          final msg =
+                              '${_timeGreeting()}, gadget: $detail. I have it.';
+                          context.push(
+                            '/social/chat/${Uri.encodeComponent(req.userId)}?name=${Uri.encodeQueryComponent(req.buyerName)}&initial_msg=${Uri.encodeQueryComponent(msg)}',
+                          );
+                        },
+                        child: const Text('I have it'),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+        const SizedBox(height: AppSpacing.sm),
+        FilledButton.icon(
+          onPressed: onPostLookingFor,
+          icon: const Icon(Icons.add_circle_outline_rounded),
+          label: const Text('What are you looking for?'),
+        ),
+      ],
+    );
+  }
+}
+
+class _LookingForMarketSummaryCard extends StatelessWidget {
+  const _LookingForMarketSummaryCard({required this.items});
+
+  final List<MallBuyerRequest> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final total = items.length;
+    final respondedCount = items.where((r) {
+      final st = r.state.toLowerCase();
+      return r.responseCount > 0 ||
+          r.respondedAt != null ||
+          (st != 'open' && st.isNotEmpty);
+    }).length;
+    final responseRate = total > 0 ? ((respondedCount * 100) / total).round() : 0;
+
+    final responseMins = <int>[];
+    for (final r in items) {
+      if (r.avgResponseMinutes != null && r.avgResponseMinutes! > 0) {
+        responseMins.add(r.avgResponseMinutes!);
+      } else if (r.createdAt != null && r.respondedAt != null) {
+        final mins = r.respondedAt!.difference(r.createdAt!).inMinutes;
+        if (mins >= 0) responseMins.add(mins);
+      }
+    }
+    String avgResponseLabel;
+    if (responseMins.isEmpty) {
+      avgResponseLabel = respondedCount > 0 ? '~15 mins' : 'Awaiting 1st reply';
+    } else {
+      final avg =
+          (responseMins.reduce((a, b) => a + b) / responseMins.length).round();
+      if (avg < 60) {
+        avgResponseLabel = '~$avg mins';
+      } else {
+        final hrs = (avg / 60).toStringAsFixed(1);
+        avgResponseLabel = '~$hrs hrs';
+      }
+    }
+
+    Widget metricPill({
+      required IconData icon,
+      required String label,
+      required String value,
+      Color? accent,
+    }) {
+      final color = accent ?? scheme.primary;
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: color.withValues(alpha: 0.2)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 16, color: color),
+            const SizedBox(width: 6),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                    fontSize: 10,
+                  ),
+                ),
+                Text(
+                  value,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: color,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
+    return SoftSurface(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.analytics_outlined, size: 18, color: scheme.tertiary),
+              const SizedBox(width: 6),
+              Text(
+                'Looking For · Market Summary',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
+            children: [
+              metricPill(
+                icon: Icons.campaign_outlined,
+                label: 'Active Requests',
+                value: '$total',
+                accent: scheme.primary,
+              ),
+              metricPill(
+                icon: Icons.verified_outlined,
+                label: 'Response Rate',
+                value: '$responseRate%',
+                accent: Colors.green.shade700,
+              ),
+              metricPill(
+                icon: Icons.timer_outlined,
+                label: 'Avg. Response Time',
+                value: avgResponseLabel,
+                accent: scheme.tertiary,
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1189,6 +1847,8 @@ class _MallProductCard extends StatelessWidget {
     required this.onShopTap,
     this.onAddToCart,
     this.highlightViews = false,
+    this.isCompared = false,
+    this.onToggleCompare,
   });
 
   final MallListingSummary item;
@@ -1196,6 +1856,8 @@ class _MallProductCard extends StatelessWidget {
   final VoidCallback onShopTap;
   final VoidCallback? onAddToCart;
   final bool highlightViews;
+  final bool isCompared;
+  final VoidCallback? onToggleCompare;
 
   @override
   Widget build(BuildContext context) {
@@ -1297,6 +1959,34 @@ class _MallProductCard extends StatelessWidget {
                               Icons.add_rounded,
                               size: 16,
                               color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (onToggleCompare != null)
+                    Positioned(
+                      bottom: 5,
+                      right: 5,
+                      child: Material(
+                        color: isCompared
+                            ? scheme.primary
+                            : (isDark
+                                ? Colors.black.withValues(alpha: 0.65)
+                                : Colors.white.withValues(alpha: 0.9)),
+                        shape: const CircleBorder(),
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: onToggleCompare,
+                          child: SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: Icon(
+                              Icons.compare_arrows_rounded,
+                              size: 15,
+                              color: isCompared
+                                  ? scheme.onPrimary
+                                  : (isDark ? Colors.white : Colors.black87),
                             ),
                           ),
                         ),
@@ -1488,5 +2178,148 @@ class _SponsorshipImpressionTrackerState
       });
     }
     return widget.child;
+  }
+}
+
+class _MallCompareSheet extends StatelessWidget {
+  const _MallCompareSheet({
+    required this.items,
+    required this.onOpenListing,
+  });
+
+  final List<MallListingSummary> items;
+  final ValueChanged<MallListingSummary> onOpenListing;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final rows = <(String, String Function(MallListingSummary))>[
+      ('Price', (i) => i.formattedPrice),
+      ('Condition', (i) => i.condition.isNotEmpty ? i.condition : '—'),
+      ('Warranty', (i) => i.warrantyText.trim().isNotEmpty ? i.warrantyText : '—'),
+      ('Shop', (i) => i.shopName.isNotEmpty ? i.shopName : '—'),
+      (
+        'Rating',
+        (i) => i.reviewsCount > 0
+            ? '${i.averageRating.toStringAsFixed(1)} ★ (${i.reviewsCount})'
+            : 'No reviews',
+      ),
+      (
+        'Stock',
+        (i) => i.quantity > 0
+            ? '${i.quantity} (${i.stockState.replaceAll('_', ' ')})'
+            : 'Out of stock',
+      ),
+    ];
+
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.72,
+      minChildSize: 0.45,
+      maxChildSize: 0.92,
+      builder: (ctx, scrollCtrl) => ListView(
+        controller: scrollCtrl,
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.md,
+          0,
+          AppSpacing.md,
+          AppSpacing.xl,
+        ),
+        children: [
+          Text(
+            'Compare Products (${items.length})',
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.md),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Table(
+              defaultColumnWidth: const FixedColumnWidth(155),
+              border: TableBorder.all(
+                color: scheme.outlineVariant.withValues(alpha: 0.5),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              children: [
+                TableRow(
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
+                  ),
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.all(10),
+                      child: Text(
+                        'Feature',
+                        style: TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    for (final item in items)
+                      Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              item.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            TextButton(
+                              style: TextButton.styleFrom(
+                                padding: EdgeInsets.zero,
+                                minimumSize: const Size(0, 28),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              onPressed: () => onOpenListing(item),
+                              child: const Text('View Product'),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+                for (final row in rows)
+                  TableRow(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Text(
+                          row.$1,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      for (final item in items)
+                        Padding(
+                          padding: const EdgeInsets.all(10),
+                          child: Text(
+                            row.$2(item),
+                            style: TextStyle(
+                              fontWeight: row.$1 == 'Price'
+                                  ? FontWeight.w800
+                                  : FontWeight.w500,
+                              color: row.$1 == 'Price'
+                                  ? scheme.primary
+                                  : scheme.onSurface,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }

@@ -10,6 +10,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_providers.dart';
+import '../../core/cache/media_local_store.dart';
 import '../../core/network/connectivity_service.dart';
 import '../../core/security/url_allowlist.dart';
 import '../../core/utils/seo_meta.dart';
@@ -2563,6 +2564,7 @@ class _StackComposerScreenState extends ConsumerState<StackComposerScreen> {
   XFile? _attachment;
   Uint8List? _attachmentPreview;
   String? _attachmentType;
+  MediaTransferProgress? _uploadProgress;
   int sequence = 0;
   bool get isAnswer => widget.answering;
   bool get editAnswer => widget.answerID != null;
@@ -2744,7 +2746,13 @@ class _StackComposerScreenState extends ConsumerState<StackComposerScreen> {
           if (selected != null) {
             final mediaURL = await ref
                 .read(mediaRepositoryProvider)
-                .upload(selected, MediaKind.stackAttachment);
+                .upload(
+                  selected,
+                  MediaKind.stackAttachment,
+                  onTransferProgress: (progress) {
+                    if (mounted) setState(() => _uploadProgress = progress);
+                  },
+                );
             await repo.attachImage(
               targetType: 'question',
               targetID: id,
@@ -2760,7 +2768,13 @@ class _StackComposerScreenState extends ConsumerState<StackComposerScreen> {
           if (selected != null) {
             uploadedUrl = await ref
                 .read(mediaRepositoryProvider)
-                .upload(selected, MediaKind.stackAttachment);
+                .upload(
+                  selected,
+                  MediaKind.stackAttachment,
+                  onTransferProgress: (progress) {
+                    if (mounted) setState(() => _uploadProgress = progress);
+                  },
+                );
           }
           id = await repo.ask(
             heading,
@@ -3005,6 +3019,45 @@ class _StackComposerScreenState extends ConsumerState<StackComposerScreen> {
                           child: const Text('Replace'),
                         ),
                       ),
+                      if (saving && _uploadProgress != null)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.72),
+                              borderRadius: const BorderRadius.vertical(
+                                bottom: Radius.circular(12),
+                              ),
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                LinearProgressIndicator(
+                                  value: _uploadProgress!.totalBytes > 0
+                                      ? _uploadProgress!.fraction
+                                      : null,
+                                  minHeight: 4,
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Uploading image: ${_uploadProgress!.formatLabel(isUpload: true)}',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                     ],
                   ),
               ],

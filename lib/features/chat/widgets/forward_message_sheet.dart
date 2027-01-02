@@ -112,12 +112,14 @@ class ChatForwardSheet extends ConsumerStatefulWidget {
     required this.sourceType,
     required this.sourceMessageId,
     required this.previewText,
+    this.sourceMessageIds = const [],
     this.attachmentCount = 0,
     this.sourceIsSelf = false,
   });
 
   final String sourceType; // 'social' or 'job'
   final String sourceMessageId;
+  final List<String> sourceMessageIds;
   final String previewText;
   final int attachmentCount;
   final bool sourceIsSelf;
@@ -127,10 +129,12 @@ class ChatForwardSheet extends ConsumerStatefulWidget {
     required String sourceType,
     required String sourceMessageId,
     required String previewText,
+    List<String> sourceMessageIds = const [],
     int attachmentCount = 0,
     bool sourceIsSelf = false,
   }) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final multiMessage = sourceMessageIds.length > 1;
     final count = await showModalBottomSheet<int>(
       context: context,
       isScrollControlled: true,
@@ -142,6 +146,7 @@ class ChatForwardSheet extends ConsumerStatefulWidget {
       builder: (_) => ChatForwardSheet(
         sourceType: sourceType,
         sourceMessageId: sourceMessageId,
+        sourceMessageIds: sourceMessageIds,
         previewText: previewText,
         attachmentCount: attachmentCount,
         sourceIsSelf: sourceIsSelf,
@@ -151,9 +156,11 @@ class ChatForwardSheet extends ConsumerStatefulWidget {
       messenger?.showSnackBar(
         SnackBar(
           content: Text(
-            count == 1
-                ? 'Message forwarded'
-                : 'Forwarded to $count conversations',
+            multiMessage
+                ? 'Selected messages forwarded'
+                : (count == 1
+                      ? 'Message forwarded'
+                      : 'Forwarded to $count conversations'),
           ),
         ),
       );
@@ -235,16 +242,23 @@ class _ChatForwardSheetState extends ConsumerState<ChatForwardSheet> {
     if (_sending || _totalSelected == 0) return;
     setState(() => _sending = true);
     try {
-      final count = await ref
-          .read(socialRepositoryProvider)
-          .forwardChatMessage(
-            sourceType: widget.sourceType,
-            sourceMessageId: widget.sourceMessageId,
-            recipientUserIds: _selectedUserIds.toList(growable: false),
-            targetJobIds: _selectedJobIds.toList(growable: false),
-            hideOriginIfSelf: widget.sourceIsSelf && !_showMyHandleFromSelf,
-            comment: _commentCtrl.text.trim(),
-          );
+      final repo = ref.read(socialRepositoryProvider);
+      final ids = widget.sourceMessageIds.isNotEmpty
+          ? widget.sourceMessageIds
+          : [widget.sourceMessageId];
+      final comment = _commentCtrl.text.trim();
+      var count = 0;
+      for (var i = 0; i < ids.length; i++) {
+        final forwarded = await repo.forwardChatMessage(
+          sourceType: widget.sourceType,
+          sourceMessageId: ids[i],
+          recipientUserIds: _selectedUserIds.toList(growable: false),
+          targetJobIds: _selectedJobIds.toList(growable: false),
+          hideOriginIfSelf: widget.sourceIsSelf && !_showMyHandleFromSelf,
+          comment: i == ids.length - 1 ? comment : '',
+        );
+        count += forwarded;
+      }
       ref.invalidate(chatConversationsProvider(''));
       for (final uid in _selectedUserIds) {
         ref.invalidate(socialChatProvider(uid));
@@ -259,7 +273,7 @@ class _ChatForwardSheetState extends ConsumerState<ChatForwardSheet> {
         setState(() => _sending = false);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Could not forward message. Please try again.'),
+            content: Text('Could not forward messages. Please try again.'),
           ),
         );
       }
@@ -295,7 +309,9 @@ class _ChatForwardSheetState extends ConsumerState<ChatForwardSheet> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Forward message',
+                    widget.sourceMessageIds.length > 1
+                        ? 'Forward ${widget.sourceMessageIds.length} messages'
+                        : 'Forward message',
                     style: theme.textTheme.titleLarge?.copyWith(
                       fontWeight: FontWeight.w800,
                     ),

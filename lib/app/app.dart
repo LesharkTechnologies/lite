@@ -24,7 +24,8 @@ class IspiloApp extends ConsumerWidget {
     final router = ref.watch(routerProvider);
     final sessionState = ref.watch(hasSessionProvider);
     final hasSession = sessionState.asData?.value ?? false;
-    final privacyShieldEnabled = sessionState.isLoading || hasSession;
+    final privacyShieldPref = ref.watch(privacyShieldProvider);
+    final privacyShieldEnabled = hasSession && privacyShieldPref;
 
     if (hasSession) {
       unawaited(

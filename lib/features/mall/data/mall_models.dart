@@ -441,7 +441,7 @@ class MallSponsorshipPlan {
   String get formattedPrice => formatMinorMoney(priceMinor, currency);
 
   String get durationLabel =>
-      '$durationWeeks ${durationWeeks == 1 ? 'week' : 'weeks'} · $durationDays days';
+      '$durationWeeks ${durationWeeks == 1 ? 'week' : 'weeks'} Â· $durationDays days';
 
   factory MallSponsorshipPlan.fromJson(Map<String, dynamic> json) {
     final days = (json['duration_days'] as num?)?.toInt() ?? 7;
@@ -1323,7 +1323,13 @@ class MallBuyerRequest {
     this.description = '',
     this.maxBudgetMinor,
     this.state = 'open',
+    this.userId = '',
+    this.buyerName = 'Buyer',
+    this.locationName = '',
     this.createdAt,
+    this.responseCount = 0,
+    this.avgResponseMinutes,
+    this.respondedAt,
   });
 
   final String id;
@@ -1331,20 +1337,68 @@ class MallBuyerRequest {
   final String description;
   final int? maxBudgetMinor;
   final String state;
+  final String userId;
+  final String buyerName;
+  final String locationName;
   final DateTime? createdAt;
+  final int responseCount;
+  final int? avgResponseMinutes;
+  final DateTime? respondedAt;
+
+  String get postedTimelineLabel {
+    final dt = createdAt;
+    if (dt == null) return 'Recently posted';
+    final diff = DateTime.now().difference(dt.toLocal());
+    if (diff.inMinutes < 1) return 'Posted just now';
+    if (diff.inMinutes < 60) return 'Posted ${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return 'Posted ${diff.inHours}h ago';
+    if (diff.inDays < 7) return 'Posted ${diff.inDays}d ago';
+    final y = dt.year.toString().padLeft(4, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    return 'Posted $y-$m-$d';
+  }
 
   String? get formattedMaxBudget =>
       maxBudgetMinor != null ? formatMinorMoney(maxBudgetMinor!, 'KES') : null;
 
   factory MallBuyerRequest.fromJson(Map<String, dynamic> json) {
+    final rawName =
+        (json['buyer_name'] ??
+                json['user_name'] ??
+                json['requester_name'] ??
+                '')
+            .toString()
+            .trim();
     return MallBuyerRequest(
       id: (json['id'] ?? '').toString(),
       title: (json['title'] ?? '').toString(),
       description: (json['description'] ?? '').toString(),
       maxBudgetMinor: (json['maximum_budget_minor'] as num?)?.toInt(),
       state: (json['state'] ?? 'open').toString(),
+      userId:
+          (json['user_id'] ??
+                  json['buyer_id'] ??
+                  json['requester_id'] ??
+                  '')
+              .toString()
+              .trim(),
+      buyerName: rawName.isNotEmpty ? rawName : 'Buyer',
+      locationName:
+          (json['location_name'] ?? json['town'] ?? json['county'] ?? '')
+              .toString()
+              .trim(),
       createdAt: json['created_at'] is String
           ? DateTime.tryParse(json['created_at'] as String)
+          : null,
+      responseCount:
+          ((json['response_count'] ?? json['responses_count']) as num?)
+              ?.toInt() ??
+          0,
+      avgResponseMinutes:
+          (json['avg_response_minutes'] as num?)?.toInt(),
+      respondedAt: json['responded_at'] is String
+          ? DateTime.tryParse(json['responded_at'] as String)
           : null,
     );
   }
@@ -1405,6 +1459,9 @@ class MallOrderSummary {
     required this.totalMinor,
     this.currency = 'KES',
     this.state = 'pending',
+    this.promoCode = '',
+    this.discountMinor = 0,
+    this.deliveryPin = '',
     this.createdAt,
   });
 
@@ -1415,6 +1472,9 @@ class MallOrderSummary {
   final int totalMinor;
   final String currency;
   final String state;
+  final String promoCode;
+  final int discountMinor;
+  final String deliveryPin;
   final DateTime? createdAt;
 
   String get formattedTotal => formatMinorMoney(totalMinor, currency);
@@ -1428,6 +1488,9 @@ class MallOrderSummary {
       totalMinor: (json['total_minor'] as num?)?.toInt() ?? 0,
       currency: (json['currency'] ?? 'KES').toString(),
       state: (json['state'] ?? 'pending').toString(),
+      promoCode: (json['promo_code'] ?? '').toString(),
+      discountMinor: (json['discount_minor'] as num?)?.toInt() ?? 0,
+      deliveryPin: (json['delivery_pin'] ?? '').toString(),
       createdAt: json['created_at'] is String
           ? DateTime.tryParse(json['created_at'] as String)
           : null,
@@ -1752,6 +1815,301 @@ class MallShopMember {
       identityUserId: (json['identity_user_id'] ?? '').toString(),
       memberRole: (json['member_role'] ?? 'attendant').toString(),
       membershipState: (json['membership_state'] ?? 'active').toString(),
+    );
+  }
+}
+
+class MallBulkTier {
+  const MallBulkTier({
+    required this.id,
+    required this.listingId,
+    required this.minQty,
+    required this.unitPriceMinor,
+  });
+
+  final String id;
+  final String listingId;
+  final int minQty;
+  final int unitPriceMinor;
+
+  String get formattedUnitPrice => formatMinorMoney(unitPriceMinor, 'KES');
+
+  factory MallBulkTier.fromJson(Map<String, dynamic> json) {
+    return MallBulkTier(
+      id: (json['id'] ?? '').toString(),
+      listingId: (json['listing_id'] ?? '').toString(),
+      minQty: (json['min_qty'] as num?)?.toInt() ?? 2,
+      unitPriceMinor: (json['unit_price_minor'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class MallListingQuestion {
+  const MallListingQuestion({
+    required this.id,
+    required this.listingId,
+    required this.shopId,
+    required this.askerName,
+    required this.question,
+    this.answer = '',
+    this.answeredAt,
+    this.createdAt,
+  });
+
+  final String id;
+  final String listingId;
+  final String shopId;
+  final String askerName;
+  final String question;
+  final String answer;
+  final DateTime? answeredAt;
+  final DateTime? createdAt;
+
+  factory MallListingQuestion.fromJson(Map<String, dynamic> json) {
+    return MallListingQuestion(
+      id: (json['id'] ?? '').toString(),
+      listingId: (json['listing_id'] ?? '').toString(),
+      shopId: (json['shop_id'] ?? '').toString(),
+      askerName: (json['asker_name'] ?? 'Buyer').toString(),
+      question: (json['question'] ?? '').toString(),
+      answer: (json['answer'] ?? '').toString(),
+      answeredAt: json['answered_at'] is String
+          ? DateTime.tryParse(json['answered_at'] as String)
+          : null,
+      createdAt: json['created_at'] is String
+          ? DateTime.tryParse(json['created_at'] as String)
+          : null,
+    );
+  }
+}
+
+class MallShopPromo {
+  const MallShopPromo({
+    required this.id,
+    required this.shopId,
+    required this.code,
+    required this.discountType,
+    required this.discountValue,
+    this.minOrderMinor = 0,
+    this.usesCount = 0,
+    this.maxUses = 0,
+    this.isActive = true,
+  });
+
+  final String id;
+  final String shopId;
+  final String code;
+  final String discountType;
+  final int discountValue;
+  final int minOrderMinor;
+  final int usesCount;
+  final int maxUses;
+  final bool isActive;
+
+  String get discountLabel => discountType == 'percent'
+      ? '$discountValue% OFF'
+      : '${formatMinorMoney(discountValue, 'KES')} OFF';
+
+  factory MallShopPromo.fromJson(Map<String, dynamic> json) {
+    return MallShopPromo(
+      id: (json['id'] ?? '').toString(),
+      shopId: (json['shop_id'] ?? '').toString(),
+      code: (json['code'] ?? '').toString(),
+      discountType: (json['discount_type'] ?? 'percent').toString(),
+      discountValue: (json['discount_value'] as num?)?.toInt() ?? 0,
+      minOrderMinor: (json['min_order_minor'] as num?)?.toInt() ?? 0,
+      usesCount: (json['uses_count'] as num?)?.toInt() ?? 0,
+      maxUses: (json['max_uses'] as num?)?.toInt() ?? 0,
+      isActive: json['is_active'] != false,
+    );
+  }
+}
+
+class MallPromoValidation {
+  const MallPromoValidation({
+    required this.valid,
+    required this.code,
+    required this.discountMinor,
+    required this.finalSubtotalMinor,
+    required this.message,
+  });
+
+  final bool valid;
+  final String code;
+  final int discountMinor;
+  final int finalSubtotalMinor;
+  final String message;
+
+  factory MallPromoValidation.fromJson(Map<String, dynamic> json) {
+    return MallPromoValidation(
+      valid: json['valid'] == true,
+      code: (json['code'] ?? '').toString(),
+      discountMinor: (json['discount_minor'] as num?)?.toInt() ?? 0,
+      finalSubtotalMinor: (json['final_subtotal_minor'] as num?)?.toInt() ?? 0,
+      message: (json['message'] ?? '').toString(),
+    );
+  }
+}
+
+class MallDeliveryZone {
+  const MallDeliveryZone({
+    required this.id,
+    required this.shopId,
+    required this.zoneName,
+    this.county = '',
+    this.feeMinor = 0,
+    this.etaText = '',
+    this.isPickup = false,
+  });
+
+  final String id;
+  final String shopId;
+  final String zoneName;
+  final String county;
+  final int feeMinor;
+  final String etaText;
+  final bool isPickup;
+
+  String get formattedFee =>
+      feeMinor <= 0 ? 'Free' : formatMinorMoney(feeMinor, 'KES');
+
+  factory MallDeliveryZone.fromJson(Map<String, dynamic> json) {
+    return MallDeliveryZone(
+      id: (json['id'] ?? '').toString(),
+      shopId: (json['shop_id'] ?? '').toString(),
+      zoneName: (json['zone_name'] ?? '').toString(),
+      county: (json['county'] ?? '').toString(),
+      feeMinor: (json['fee_minor'] as num?)?.toInt() ?? 0,
+      etaText: (json['eta_text'] ?? '').toString(),
+      isPickup: json['is_pickup'] == true,
+    );
+  }
+}
+
+class MallListingProof {
+  const MallListingProof({
+    required this.listingId,
+    this.proofPhotoUrl = '',
+    this.serialOrImei = '',
+    this.isProofVerified = false,
+  });
+
+  final String listingId;
+  final String proofPhotoUrl;
+  final String serialOrImei;
+  final bool isProofVerified;
+
+  factory MallListingProof.fromJson(Map<String, dynamic> json) {
+    return MallListingProof(
+      listingId: (json['listing_id'] ?? '').toString(),
+      proofPhotoUrl: (json['proof_photo_url'] ?? '').toString(),
+      serialOrImei: (json['serial_or_imei'] ?? '').toString(),
+      isProofVerified: json['is_proof_verified'] == true,
+    );
+  }
+}
+
+class MallShopQuestionItem extends MallListingQuestion {
+  const MallShopQuestionItem({
+    required super.id,
+    required super.listingId,
+    required super.shopId,
+    required super.askerName,
+    required super.question,
+    super.answer = '',
+    super.answeredAt,
+    super.createdAt,
+    this.listingTitle = 'Product',
+  });
+
+  final String listingTitle;
+
+  factory MallShopQuestionItem.fromJson(Map<String, dynamic> json) {
+    final base = MallListingQuestion.fromJson(json);
+    return MallShopQuestionItem(
+      id: base.id,
+      listingId: base.listingId,
+      shopId: base.shopId,
+      askerName: base.askerName,
+      question: base.question,
+      answer: base.answer,
+      answeredAt: base.answeredAt,
+      createdAt: base.createdAt,
+      listingTitle: (json['listing_title'] ?? 'Product').toString(),
+    );
+  }
+}
+
+class MallSavedAlert {
+  const MallSavedAlert({
+    required this.id,
+    required this.query,
+    this.maxPriceMinor = 0,
+  });
+
+  final String id;
+  final String query;
+  final int maxPriceMinor;
+
+  factory MallSavedAlert.fromJson(Map<String, dynamic> json) {
+    return MallSavedAlert(
+      id: (json['id'] ?? '').toString(),
+      query: (json['query'] ?? '').toString(),
+      maxPriceMinor: (json['max_price_minor'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class MallSavedAlertMatch {
+  const MallSavedAlertMatch({
+    required this.alertId,
+    required this.alertQuery,
+    required this.listingId,
+    required this.title,
+    required this.priceMinor,
+    this.shopSlug = '',
+    this.shopName = '',
+  });
+
+  final String alertId;
+  final String alertQuery;
+  final String listingId;
+  final String title;
+  final int priceMinor;
+  final String shopSlug;
+  final String shopName;
+
+  String get formattedPrice => formatMinorMoney(priceMinor, 'KES');
+
+  factory MallSavedAlertMatch.fromJson(Map<String, dynamic> json) {
+    return MallSavedAlertMatch(
+      alertId: (json['alert_id'] ?? '').toString(),
+      alertQuery: (json['alert_query'] ?? '').toString(),
+      listingId: (json['listing_id'] ?? '').toString(),
+      title: (json['title'] ?? '').toString(),
+      priceMinor: (json['price_minor'] as num?)?.toInt() ?? 0,
+      shopSlug: (json['shop_slug'] ?? '').toString(),
+      shopName: (json['shop_name'] ?? '').toString(),
+    );
+  }
+}
+
+class MallBulkCsvResult {
+  const MallBulkCsvResult({
+    required this.createdCount,
+    this.errors = const [],
+  });
+
+  final int createdCount;
+  final List<String> errors;
+
+  factory MallBulkCsvResult.fromJson(Map<String, dynamic> json) {
+    final rawErrs = json['errors'];
+    return MallBulkCsvResult(
+      createdCount: (json['created_count'] as num?)?.toInt() ?? 0,
+      errors: rawErrs is List
+          ? rawErrs.map((e) => e.toString()).toList(growable: false)
+          : const [],
     );
   }
 }

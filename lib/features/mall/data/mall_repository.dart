@@ -370,6 +370,149 @@ class MallRepository {
     );
   }
 
+  /// Elastic + fuzzy product search for "Looking For" gadget matching.
+  /// Handles common typos and lookalike characters (e.g. `loo9` -> `l009`,
+  /// `1`/`l`/`i`, `5`/`s`, `8`/`b`) by querying both the API search engine
+  /// (Elasticsearch/Postgres) and local fuzzy-scoring candidates.
+  Future<List<MallListingSummary>> fuzzySearchListings(
+    String rawQuery, {
+    List<MallListingSummary> localPool = const [],
+    int limit = 12,
+  }) async {
+    final clean = rawQuery.trim();
+    if (clean.length < 2) return const [];
+
+    final variants = _elasticQueryVariants(clean);
+    final seenIds = <String>{};
+    final collected = <MallListingSummary>[];
+
+    void addAll(Iterable<MallListingSummary> items) {
+      for (final item in items) {
+        if (item.id.isNotEmpty && seenIds.add(item.id)) {
+          collected.add(item);
+        }
+      }
+    }
+
+    final apiFutures = <Future<MallSearchResult>>[
+      for (final v in variants.take(3))
+        searchListings(query: v).catchError(
+          (_) => const MallSearchResult(
+            listings: [],
+            total: 0,
+            engine: 'fallback',
+          ),
+        ),
+    ];
+    final results = await Future.wait(apiFutures);
+    for (final res in results) {
+      addAll(res.listings);
+    }
+    addAll(localPool);
+
+    final queryTokens = _fuzzyTokens(clean);
+    final scored = <({MallListingSummary item, int score})>[];
+    for (final item in collected) {
+      final score = _fuzzyMatchScore(queryTokens, clean, item);
+      if (score > 0) {
+        scored.add((item: item, score: score));
+      }
+    }
+    scored.sort((a, b) => b.score.compareTo(a.score));
+    return scored.take(limit).map((e) => e.item).toList(growable: false);
+  }
+
+  static String _normalizeConfusables(String input) {
+    return input
+        .toLowerCase()
+        .replaceAll('o', '0')
+        .replaceAll('i', '1')
+        .replaceAll('l', '1')
+        .replaceAll('s', '5')
+        .replaceAll('b', '8');
+  }
+
+  static List<String> _elasticQueryVariants(String raw) {
+    final out = <String>[raw];
+    final lower = raw.toLowerCase();
+    final oToZero = lower.replaceAllMapped(
+      RegExp(r'(?<=[a-z0-9])o(?=[0-9o])|(?<=[0-9])o'),
+      (_) => '0',
+    );
+    if (oToZero != lower && !out.contains(oToZero)) out.add(oToZero);
+
+    final zeroToO = lower.replaceAll('0', 'o');
+    if (zeroToO != lower && !out.contains(zeroToO)) out.add(zeroToO);
+
+    final compact = lower.replaceAll(RegExp(r'[\s\-_]+'), '');
+    if (compact != lower && !out.contains(compact)) out.add(compact);
+    return out;
+  }
+
+  static List<String> _fuzzyTokens(String text) => text
+      .toLowerCase()
+      .split(RegExp(r'[^a-z0-9]+'))
+      .where((t) => t.isNotEmpty)
+      .toList(growable: false);
+
+  static int _fuzzyMatchScore(
+    List<String> qTokens,
+    String rawQuery,
+    MallListingSummary item,
+  ) {
+    final haystack = '${item.title} ${item.shopName}'.toLowerCase();
+    final hNorm = _normalizeConfusables(haystack);
+    final qNorm = _normalizeConfusables(rawQuery);
+    var score = 0;
+
+    if (haystack.contains(rawQuery.toLowerCase())) score += 120;
+    if (hNorm.contains(qNorm)) score += 95;
+
+    final hTokens = _fuzzyTokens(haystack);
+    for (final qt in qTokens) {
+      final qtNorm = _normalizeConfusables(qt);
+      var bestTokenScore = 0;
+      for (final ht in hTokens) {
+        final htNorm = _normalizeConfusables(ht);
+        if (ht == qt) {
+          bestTokenScore = bestTokenScore < 60 ? 60 : bestTokenScore;
+        } else if (htNorm == qtNorm || htNorm.contains(qtNorm)) {
+          bestTokenScore = bestTokenScore < 50 ? 50 : bestTokenScore;
+        } else if (qt.length >= 3 && ht.length >= 3) {
+          final dist = _levenshtein(qtNorm, htNorm);
+          final maxDist = qt.length >= 5 ? 2 : 1;
+          if (dist <= maxDist) {
+            final s = 40 - dist * 12;
+            if (s > bestTokenScore) bestTokenScore = s;
+          }
+        }
+      }
+      score += bestTokenScore;
+    }
+    return score;
+  }
+
+  static int _levenshtein(String a, String b) {
+    if (a == b) return 0;
+    if (a.isEmpty) return b.length;
+    if (b.isEmpty) return a.length;
+    var prev = List<int>.generate(b.length + 1, (i) => i);
+    for (var i = 0; i < a.length; i++) {
+      final curr = List<int>.filled(b.length + 1, 0);
+      curr[0] = i + 1;
+      for (var j = 0; j < b.length; j++) {
+        final cost = a.codeUnitAt(i) == b.codeUnitAt(j) ? 0 : 1;
+        curr[j + 1] = [
+          curr[j] + 1,
+          prev[j + 1] + 1,
+          prev[j] + cost,
+        ].reduce((x, y) => x < y ? x : y);
+      }
+      prev = curr;
+    }
+    return prev[b.length];
+  }
+
   Future<MallListingDetail> fetchListingDetail(String listingId) async {
     final res = await _dio.get<dynamic>('/listings/$listingId');
     final data = res.data is Map<String, dynamic>
@@ -436,11 +579,16 @@ class MallRepository {
   Future<void> checkoutShopCart({
     required String shopId,
     String fulfillmentMode = 'offline',
+    String promoCode = '',
   }) async {
     final headers = await _authHeaders();
     await _dio.post<dynamic>(
       '/orders',
-      data: {'shop_id': shopId, 'fulfillment_mode': fulfillmentMode},
+      data: {
+        'shop_id': shopId,
+        'fulfillment_mode': fulfillmentMode,
+        if (promoCode.trim().isNotEmpty) 'promo_code': promoCode.trim().toUpperCase(),
+      },
       options: Options(headers: headers),
     );
   }
@@ -804,6 +952,33 @@ class MallRepository {
       options: Options(headers: headers),
     );
     return _mapList(res.data, 'requests', MallBuyerRequest.fromJson);
+  }
+
+  Future<List<MallBuyerRequest>> fetchPublicGadgetRequests({
+    String query = '',
+    int limit = 40,
+  }) async {
+    try {
+      Map<String, String>? headers;
+      try {
+        headers = await _authHeaders();
+      } catch (_) {}
+      final res = await _dio.get<dynamic>(
+        '/requests',
+        queryParameters: {
+          'limit': limit,
+          if (query.trim().isNotEmpty) 'q': query.trim(),
+        },
+        options: headers != null ? Options(headers: headers) : null,
+      );
+      return _mapList(res.data, 'requests', MallBuyerRequest.fromJson);
+    } catch (_) {
+      try {
+        return await fetchMyRequests();
+      } catch (_) {
+        return const [];
+      }
+    }
   }
 
   Future<({MallBuyerRequest? request, MallRequestSuggestions suggestions})>
@@ -1503,5 +1678,299 @@ class MallRepository {
         .whereType<Map<String, dynamic>>()
         .map(fromJson)
         .toList(growable: false);
+  }
+
+  // --- Modern Commerce: Bulk Tiers, Product Q&A, Promos, Delivery Zones, Proof ---
+
+  Future<List<MallBulkTier>> fetchBulkTiers(String listingId) async {
+    final res = await _dio.get<dynamic>('/listings/$listingId/bulk-tiers');
+    return _mapList(res.data, 'tiers', MallBulkTier.fromJson);
+  }
+
+  Future<List<MallBulkTier>> replaceBulkTiers({
+    required String shopId,
+    required String listingId,
+    required List<({int minQty, int unitPriceMinor})> tiers,
+  }) async {
+    final headers = await _authHeaders();
+    final res = await _dio.put<dynamic>(
+      '/my/shops/$shopId/listings/$listingId/bulk-tiers',
+      data: {
+        'tiers': [
+          for (final t in tiers)
+            {'min_qty': t.minQty, 'unit_price_minor': t.unitPriceMinor},
+        ],
+      },
+      options: Options(headers: headers),
+    );
+    return _mapList(res.data, 'tiers', MallBulkTier.fromJson);
+  }
+
+  Future<List<MallListingQuestion>> fetchListingQuestions(
+    String listingId,
+  ) async {
+    final res = await _dio.get<dynamic>('/listings/$listingId/questions');
+    return _mapList(res.data, 'questions', MallListingQuestion.fromJson);
+  }
+
+  Future<MallListingQuestion> askListingQuestion({
+    required String listingId,
+    required String askerName,
+    required String question,
+  }) async {
+    final headers = await _authHeaders();
+    final res = await _dio.post<dynamic>(
+      '/listings/$listingId/questions',
+      data: {'asker_name': askerName.trim(), 'question': question.trim()},
+      options: Options(headers: headers),
+    );
+    final data = res.data as Map<String, dynamic>? ?? const {};
+    return MallListingQuestion.fromJson(
+      data['question'] as Map<String, dynamic>? ?? const {},
+    );
+  }
+
+  Future<MallListingQuestion> answerListingQuestion({
+    required String shopId,
+    required String questionId,
+    required String answer,
+  }) async {
+    final headers = await _authHeaders();
+    final res = await _dio.post<dynamic>(
+      '/my/shops/$shopId/questions/$questionId/answer',
+      data: {'answer': answer.trim()},
+      options: Options(headers: headers),
+    );
+    final data = res.data as Map<String, dynamic>? ?? const {};
+    return MallListingQuestion.fromJson(
+      data['question'] as Map<String, dynamic>? ?? const {},
+    );
+  }
+
+  Future<List<MallShopPromo>> fetchMyShopPromos(String shopId) async {
+    final headers = await _authHeaders();
+    final res = await _dio.get<dynamic>(
+      '/my/shops/$shopId/promos',
+      options: Options(headers: headers),
+    );
+    return _mapList(res.data, 'promos', MallShopPromo.fromJson);
+  }
+
+  Future<MallShopPromo> createShopPromo({
+    required String shopId,
+    required String code,
+    required String discountType,
+    required int discountValue,
+    int minOrderMinor = 0,
+    int maxUses = 0,
+  }) async {
+    final headers = await _authHeaders();
+    final res = await _dio.post<dynamic>(
+      '/my/shops/$shopId/promos',
+      data: {
+        'code': code.trim().toUpperCase(),
+        'discount_type': discountType,
+        'discount_value': discountValue,
+        'min_order_minor': minOrderMinor,
+        'max_uses': maxUses,
+      },
+      options: Options(headers: headers),
+    );
+    final data = res.data as Map<String, dynamic>? ?? const {};
+    return MallShopPromo.fromJson(
+      data['promo'] as Map<String, dynamic>? ?? const {},
+    );
+  }
+
+  Future<void> deleteShopPromo({
+    required String shopId,
+    required String promoId,
+  }) async {
+    final headers = await _authHeaders();
+    await _dio.delete<dynamic>(
+      '/my/shops/$shopId/promos/$promoId',
+      options: Options(headers: headers),
+    );
+  }
+
+  Future<MallPromoValidation> validateShopPromo({
+    required String shopSlug,
+    required String code,
+    required int subtotalMinor,
+  }) async {
+    final res = await _dio.post<dynamic>(
+      '/shops/$shopSlug/promos/validate',
+      data: {'code': code.trim().toUpperCase(), 'subtotal_minor': subtotalMinor},
+    );
+    final data = res.data as Map<String, dynamic>? ?? const {};
+    return MallPromoValidation.fromJson(
+      data['result'] as Map<String, dynamic>? ?? const {},
+    );
+  }
+
+  Future<List<MallDeliveryZone>> fetchShopDeliveryZones(
+    String shopSlugOrId,
+  ) async {
+    final res = await _dio.get<dynamic>('/shops/$shopSlugOrId/delivery-zones');
+    return _mapList(res.data, 'zones', MallDeliveryZone.fromJson);
+  }
+
+  Future<MallDeliveryZone> createShopDeliveryZone({
+    required String shopId,
+    required String zoneName,
+    String county = '',
+    int feeMinor = 0,
+    String etaText = '',
+    bool isPickup = false,
+  }) async {
+    final headers = await _authHeaders();
+    final res = await _dio.post<dynamic>(
+      '/my/shops/$shopId/delivery-zones',
+      data: {
+        'zone_name': zoneName.trim(),
+        'county': county.trim(),
+        'fee_minor': feeMinor,
+        'eta_text': etaText.trim(),
+        'is_pickup': isPickup,
+      },
+      options: Options(headers: headers),
+    );
+    final data = res.data as Map<String, dynamic>? ?? const {};
+    return MallDeliveryZone.fromJson(
+      data['zone'] as Map<String, dynamic>? ?? const {},
+    );
+  }
+
+  Future<void> deleteShopDeliveryZone({
+    required String shopId,
+    required String zoneId,
+  }) async {
+    final headers = await _authHeaders();
+    await _dio.delete<dynamic>(
+      '/my/shops/$shopId/delivery-zones/$zoneId',
+      options: Options(headers: headers),
+    );
+  }
+
+  Future<MallListingProof> fetchListingProof(String listingId) async {
+    final res = await _dio.get<dynamic>('/listings/$listingId/proof');
+    final data = res.data as Map<String, dynamic>? ?? const {};
+    return MallListingProof.fromJson(
+      data['proof'] as Map<String, dynamic>? ?? const {},
+    );
+  }
+
+  Future<MallListingProof> updateListingProof({
+    required String shopId,
+    required String listingId,
+    String proofPhotoUrl = '',
+    String serialOrImei = '',
+  }) async {
+    final headers = await _authHeaders();
+    final res = await _dio.patch<dynamic>(
+      '/my/shops/$shopId/listings/$listingId/proof',
+      data: {
+        'proof_photo_url': proofPhotoUrl.trim(),
+        'serial_or_imei': serialOrImei.trim(),
+      },
+      options: Options(headers: headers),
+    );
+    final data = res.data as Map<String, dynamic>? ?? const {};
+    return MallListingProof.fromJson(
+      data['proof'] as Map<String, dynamic>? ?? const {},
+    );
+  }
+
+  Future<List<MallShopQuestionItem>> fetchShopQuestions(String shopId) async {
+    final headers = await _authHeaders();
+    final res = await _dio.get<dynamic>(
+      '/my/shops/$shopId/questions',
+      options: Options(headers: headers),
+    );
+    return _mapList(res.data, 'questions', MallShopQuestionItem.fromJson);
+  }
+
+  Future<MallOrderSummary> confirmOrderDelivery({
+    required String orderId,
+    required String pin,
+  }) async {
+    final headers = await _authHeaders();
+    final res = await _dio.post<dynamic>(
+      '/orders/$orderId/confirm-delivery',
+      data: {'pin': pin.trim()},
+      options: Options(headers: headers),
+    );
+    final data = res.data as Map<String, dynamic>? ?? const {};
+    return MallOrderSummary.fromJson(
+      data['order'] as Map<String, dynamic>? ?? const {},
+    );
+  }
+
+  Future<List<MallSavedAlert>> fetchSavedAlerts() async {
+    final headers = await _authHeaders();
+    final res = await _dio.get<dynamic>(
+      '/my/alerts',
+      options: Options(headers: headers),
+    );
+    return _mapList(res.data, 'alerts', MallSavedAlert.fromJson);
+  }
+
+  Future<MallSavedAlert> createSavedAlert({
+    required String query,
+    int maxPriceMinor = 0,
+  }) async {
+    final headers = await _authHeaders();
+    final res = await _dio.post<dynamic>(
+      '/my/alerts',
+      data: {'query': query.trim(), 'max_price_minor': maxPriceMinor},
+      options: Options(headers: headers),
+    );
+    final data = res.data as Map<String, dynamic>? ?? const {};
+    return MallSavedAlert.fromJson(
+      data['alert'] as Map<String, dynamic>? ?? const {},
+    );
+  }
+
+  Future<void> deleteSavedAlert(String alertId) async {
+    final headers = await _authHeaders();
+    await _dio.delete<dynamic>(
+      '/my/alerts/$alertId',
+      options: Options(headers: headers),
+    );
+  }
+
+  Future<List<MallSavedAlertMatch>> fetchSavedAlertMatches() async {
+    final headers = await _authHeaders();
+    final res = await _dio.get<dynamic>(
+      '/my/alerts/matches',
+      options: Options(headers: headers),
+    );
+    return _mapList(res.data, 'matches', MallSavedAlertMatch.fromJson);
+  }
+
+  Future<MallBulkCsvResult> bulkImportListingsCsv({
+    required String shopId,
+    required String csv,
+  }) async {
+    final headers = await _authHeaders();
+    final res = await _dio.post<dynamic>(
+      '/my/shops/$shopId/listings/bulk-csv',
+      data: {'csv': csv},
+      options: Options(headers: headers),
+    );
+    final data = res.data as Map<String, dynamic>? ?? const {};
+    return MallBulkCsvResult.fromJson(
+      data['result'] as Map<String, dynamic>? ?? const {},
+    );
+  }
+
+  Future<List<MallOrderSummary>> adminListOrders({int limit = 200}) async {
+    final headers = await _authHeaders();
+    final res = await _dio.get<dynamic>(
+      '/admin/orders',
+      queryParameters: {'limit': limit},
+      options: Options(headers: headers),
+    );
+    return _mapList(res.data, 'orders', MallOrderSummary.fromJson);
   }
 }

@@ -1,12 +1,16 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../theme/app_tokens.dart';
+import '../../widgets/ispilo_share_sheet.dart';
 import '../../widgets/media_viewer_sheet.dart';
 import '../../widgets/soft_surface.dart';
 import '../auth/providers.dart';
 import '../auth/widgets/guest_browse_overlay.dart';
 import '../media/widgets/secure_media_image.dart';
+import '../quotations/create_quotation_screen.dart';
+import '../quotations/data/quotation_repository.dart';
 import 'data/mall_models.dart';
 import 'mall_shop_chat_screen.dart';
 import 'mall_shop_storefront_screen.dart';
@@ -79,6 +83,7 @@ class _MallProductDetailScreenState
       final pav = results[1] as List<MallListingSummary>;
       final ymal = results[2] as List<MallListingSummary>;
       if (mounted) {
+        ref.read(mallRecentlyViewedProvider.notifier).record(d.listing);
         setState(() {
           _detail = d;
           _peopleAlsoViewed = pav;
@@ -178,6 +183,24 @@ class _MallProductDetailScreenState
       appBar: AppBar(
         title: Text(listing.title),
         actions: [
+          IconButton(
+            tooltip: 'Share Product',
+            icon: const Icon(Icons.share_outlined),
+            onPressed: () {
+              IspiloShareSheet.show(
+                context,
+                category: 'Product',
+                title: listing.title,
+                url: 'https://ispilo.co.ke/mall/listing/${Uri.encodeComponent(listing.id)}',
+                subtitle: '${listing.formattedPrice}${listing.shopName.isNotEmpty ? ' · ${listing.shopName}' : ''}',
+                badge: 'ISPILO MALL',
+                inAppRoute: _productRoute,
+                previewImageUrl: listing.primaryImageUrl.isNotEmpty
+                    ? listing.primaryImageUrl
+                    : null,
+              );
+            },
+          ),
           if (signedIn) ...[
             IconButton(
               tooltip: 'Save to Wishlist',
@@ -543,10 +566,99 @@ class _MallProductDetailScreenState
                       Chip(label: Text('Delivery: ${listing.deliveryLabel}')),
                       if (listing.warrantyText.isNotEmpty)
                         Chip(label: Text('Warranty: ${listing.warrantyText}')),
+                      if (listing.quantity > 0 && listing.quantity <= 3)
+                        Chip(
+                          backgroundColor: scheme.errorContainer,
+                          label: Text(
+                            'Only ${listing.quantity} left!',
+                            style: TextStyle(
+                              color: scheme.onErrorContainer,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        )
+                      else if (listing.quantity <= 0)
+                        Chip(
+                          backgroundColor: scheme.errorContainer,
+                          label: Text(
+                            'Out of Stock',
+                            style: TextStyle(
+                              color: scheme.onErrorContainer,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
                       if (listing.sponsored)
                         const Chip(label: Text('Sponsored')),
                     ],
                   ),
+                ],
+              ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            _BulkTiersCard(
+              listingId: listing.id,
+              basePriceMinor: listing.priceMinor,
+            ),
+            const SizedBox(height: AppSpacing.md),
+            _ListingProofCard(listingId: listing.id),
+            const SizedBox(height: AppSpacing.md),
+            SoftSurface(
+              padding: const EdgeInsets.all(AppSpacing.lg),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Specifications & Details', style: textTheme.titleMedium),
+                  const SizedBox(height: AppSpacing.sm),
+                  for (final entry in <(String, String)>[
+                    if (listing.brandName.trim().isNotEmpty)
+                      ('Brand', listing.brandName.trim()),
+                    if (listing.productSize.trim().isNotEmpty)
+                      ('Model / Size', listing.productSize.trim()),
+                    ('Condition', listing.condition),
+                    if (listing.warrantyText.trim().isNotEmpty)
+                      ('Warranty', listing.warrantyText.trim()),
+                    ('Delivery', listing.deliveryLabel),
+                    (
+                      'Availability',
+                      listing.quantity > 0
+                          ? '${listing.quantity} in stock'
+                          : 'Out of stock',
+                    ),
+                    if (listing.countyName.trim().isNotEmpty ||
+                        listing.townName.trim().isNotEmpty)
+                      (
+                        'Location',
+                        [listing.townName, listing.countyName]
+                            .where((s) => s.trim().isNotEmpty)
+                            .join(', '),
+                      ),
+                  ])
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: 115,
+                            child: Text(
+                              entry.$1,
+                              style: textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: Text(
+                              entry.$2,
+                              style: textTheme.bodySmall?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -668,32 +780,124 @@ class _MallProductDetailScreenState
                     ),
                     if (signedIn && shop.slug.isNotEmpty) ...[
                       const SizedBox(height: AppSpacing.md),
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton.icon(
-                          onPressed: () async {
-                            final allowed = await requireSignedIn(
-                              context,
-                              ref,
-                              next: _productRoute,
-                              reason: 'Sign in to chat with this seller and return to this product.',
-                            );
-                            if (!allowed || !context.mounted) return;
-                            Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => MallShopChatScreen(
-                                  shopSlug: shop.slug,
-                                  shopName: shop.name,
-                                  referencedListing: listing,
+                      Wrap(
+                        spacing: AppSpacing.sm,
+                        runSpacing: AppSpacing.sm,
+                        children: [
+                          FilledButton.icon(
+                            onPressed: () async {
+                              final allowed = await requireSignedIn(
+                                context,
+                                ref,
+                                next: _productRoute,
+                                reason: 'Sign in to chat with this seller and return to this product.',
+                              );
+                              if (!allowed || !context.mounted) return;
+                              Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => MallShopChatScreen(
+                                    shopSlug: shop.slug,
+                                    shopName: shop.name,
+                                    referencedListing: listing,
+                                  ),
                                 ),
-                              ),
-                            );
-                          },
-                          icon: const Icon(Icons.chat_bubble_outline),
-                          label: const Text('Chat directly with seller'),
-                        ),
+                              );
+                            },
+                            icon: const Icon(Icons.chat_bubble_outline),
+                            label: const Text('Chat with Seller'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () async {
+                              final allowed = await requireSignedIn(
+                                context,
+                                ref,
+                                next: _productRoute,
+                                reason: 'Sign in to negotiate a price with this seller.',
+                              );
+                              if (!allowed || !context.mounted) return;
+                              Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => MallShopChatScreen(
+                                    shopSlug: shop.slug,
+                                    shopName: shop.name,
+                                    referencedListing: listing,
+                                  ),
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.local_offer_outlined),
+                            label: const Text('Make Offer'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () {
+                              final unitPrice = listing.priceMinor / 100.0;
+                              Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => CreateQuotationScreen(
+                                    mallSellerName: shop.name.isNotEmpty
+                                        ? shop.name
+                                        : null,
+                                    mallItems: [
+                                      QuotationLineItem(
+                                        name: listing.title,
+                                        description: listing.description,
+                                        quantity: 1,
+                                        unitName: 'pcs',
+                                        unitPrice: unitPrice,
+                                        amount: unitPrice,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.receipt_long_outlined),
+                            label: const Text('Add to Quotation'),
+                          ),
+                        ],
                       ),
                     ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              SoftSurface(
+                padding: const EdgeInsets.all(AppSpacing.md),
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      backgroundColor: scheme.primaryContainer,
+                      foregroundColor: scheme.onPrimaryContainer,
+                      child: const Icon(Icons.handyman_outlined),
+                    ),
+                    const SizedBox(width: AppSpacing.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Need installation or setup?',
+                            style: textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Book a verified technician on Ispilo to install & configure ${listing.title}.',
+                            style: textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    FilledButton.tonal(
+                      onPressed: () => context.push(
+                        '/requests/new?title=${Uri.encodeQueryComponent('Install ${listing.title}')}',
+                      ),
+                      child: const Text('Book Tech'),
+                    ),
                   ],
                 ),
               ),
@@ -703,7 +907,17 @@ class _MallProductDetailScreenState
                 const SizedBox(height: AppSpacing.lg),
                 MallShopLocationCard(shop: shop),
               ],
+              if (shop.slug.isNotEmpty) ...[
+                const SizedBox(height: AppSpacing.lg),
+                _ShopDeliveryZonesCard(shopSlug: shop.slug),
+              ],
             ],
+            const SizedBox(height: AppSpacing.lg),
+            _ListingQuestionsSection(
+              listingId: listing.id,
+              signedIn: signedIn,
+              productRoute: _productRoute,
+            ),
             if (offers.isNotEmpty) ...[
               const SizedBox(height: AppSpacing.lg),
               Text(
@@ -864,6 +1078,434 @@ class _RecommendationRail extends StatelessWidget {
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+class _BulkTiersCard extends ConsumerWidget {
+  const _BulkTiersCard({
+    required this.listingId,
+    required this.basePriceMinor,
+  });
+
+  final String listingId;
+  final int basePriceMinor;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tiersAsync = ref.watch(mallListingBulkTiersProvider(listingId));
+    return tiersAsync.when(
+      loading: () => const SizedBox.shrink(),
+      error: (_, _) => const SizedBox.shrink(),
+      data: (tiers) {
+        if (tiers.isEmpty) return const SizedBox.shrink();
+        final theme = Theme.of(context);
+        final scheme = theme.colorScheme;
+        return SoftSurface(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.layers_outlined, size: 18, color: scheme.primary),
+                  const SizedBox(width: 6),
+                  Text(
+                    'Wholesale / Bulk Pricing',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              Wrap(
+                spacing: AppSpacing.sm,
+                runSpacing: AppSpacing.sm,
+                children: [
+                  for (final t in tiers)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.primaryContainer.withValues(alpha: 0.45),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: scheme.primary.withValues(alpha: 0.25),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${t.minQty}+ pcs',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          Text(
+                            '${t.formattedUnitPrice} / pc',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.primary,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          if (basePriceMinor > t.unitPriceMinor)
+                            Text(
+                              'Save ${(((basePriceMinor - t.unitPriceMinor) * 100) / basePriceMinor).round()}%',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: Colors.green.shade700,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ListingProofCard extends ConsumerWidget {
+  const _ListingProofCard({required this.listingId});
+
+  final String listingId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final proofAsync = ref.watch(mallListingProofProvider(listingId));
+    return proofAsync.when(
+      loading: () => const SizedBox.shrink(),
+      error: (_, _) => const SizedBox.shrink(),
+      data: (proof) {
+        if (!proof.isProofVerified &&
+            proof.proofPhotoUrl.isEmpty &&
+            proof.serialOrImei.isEmpty) {
+          return const SizedBox.shrink();
+        }
+        final theme = Theme.of(context);
+        final scheme = theme.colorScheme;
+        return SoftSurface(
+          padding: const EdgeInsets.all(AppSpacing.md),
+          child: Row(
+            children: [
+              CircleAvatar(
+                backgroundColor: Colors.green.shade50,
+                foregroundColor: Colors.green.shade700,
+                child: const Icon(Icons.verified_user_outlined),
+              ),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Verified Serial / Box Proof',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    if (proof.serialOrImei.isNotEmpty)
+                      Text(
+                        'Serial / IMEI: ${proof.serialOrImei}',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (proof.proofPhotoUrl.isNotEmpty)
+                GestureDetector(
+                  onTap: () => MediaViewer.showPhoto(
+                    context,
+                    url: proof.proofPhotoUrl,
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: SizedBox(
+                      width: 52,
+                      height: 52,
+                      child: SecureMediaImage(
+                        url: proof.proofPhotoUrl,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ShopDeliveryZonesCard extends ConsumerWidget {
+  const _ShopDeliveryZonesCard({required this.shopSlug});
+
+  final String shopSlug;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final zonesAsync = ref.watch(mallShopDeliveryZonesProvider(shopSlug));
+    return zonesAsync.when(
+      loading: () => const SizedBox.shrink(),
+      error: (_, _) => const SizedBox.shrink(),
+      data: (zones) {
+        if (zones.isEmpty) return const SizedBox.shrink();
+        final theme = Theme.of(context);
+        final scheme = theme.colorScheme;
+        return SoftSurface(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.local_shipping_outlined,
+                    size: 18,
+                    color: scheme.primary,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    'Delivery Fees & Pickup Stations',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              for (final z in zones)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    children: [
+                      Icon(
+                        z.isPickup
+                            ? Icons.store_mall_directory_outlined
+                            : Icons.pin_drop_outlined,
+                        size: 18,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              z.zoneName,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            if (z.county.isNotEmpty || z.etaText.isNotEmpty)
+                              Text(
+                                [
+                                  if (z.isPickup) 'Pickup Station',
+                                  if (z.county.isNotEmpty) z.county,
+                                  if (z.etaText.isNotEmpty) z.etaText,
+                                ].join(' · '),
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      Text(
+                        z.formattedFee,
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          color: z.feeMinor <= 0
+                              ? Colors.green.shade700
+                              : scheme.primary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ListingQuestionsSection extends ConsumerStatefulWidget {
+  const _ListingQuestionsSection({
+    required this.listingId,
+    required this.signedIn,
+    required this.productRoute,
+  });
+
+  final String listingId;
+  final bool signedIn;
+  final String productRoute;
+
+  @override
+  ConsumerState<_ListingQuestionsSection> createState() =>
+      _ListingQuestionsSectionState();
+}
+
+class _ListingQuestionsSectionState
+    extends ConsumerState<_ListingQuestionsSection> {
+  final _qCtrl = TextEditingController();
+  bool _submitting = false;
+
+  @override
+  void dispose() {
+    _qCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submitQuestion() async {
+    final text = _qCtrl.text.trim();
+    if (text.length < 4 || _submitting) return;
+    if (!await requireSignedIn(
+      context,
+      ref,
+      next: widget.productRoute,
+      reason: 'Sign in to ask a question about this product.',
+    )) {
+      return;
+    }
+    setState(() => _submitting = true);
+    try {
+      await ref.read(mallRepositoryProvider).askListingQuestion(
+            listingId: widget.listingId,
+            askerName: 'Buyer',
+            question: text,
+          );
+      _qCtrl.clear();
+      ref.invalidate(mallListingQuestionsProvider(widget.listingId));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not post question: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final questionsAsync = ref.watch(
+      mallListingQuestionsProvider(widget.listingId),
+    );
+
+    return SoftSurface(
+      padding: const EdgeInsets.all(AppSpacing.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.help_outline_rounded, size: 18, color: scheme.primary),
+              const SizedBox(width: 6),
+              Text(
+                'Product Q&A',
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _qCtrl,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    hintText: 'Ask about warranty, specs, or compatibility...',
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              FilledButton(
+                onPressed: _submitting ? null : _submitQuestion,
+                child: Text(_submitting ? '...' : 'Ask'),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.md),
+          questionsAsync.when(
+            loading: () => const LinearProgressIndicator(),
+            error: (_, _) => const Text('Could not load questions.'),
+            data: (questions) {
+              if (questions.isEmpty) {
+                return Text(
+                  'No questions yet. Be the first to ask the seller!',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                );
+              }
+              return Column(
+                children: [
+                  for (final q in questions)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(AppSpacing.sm),
+                        decoration: BoxDecoration(
+                          color: scheme.surfaceContainerHighest.withValues(
+                            alpha: 0.45,
+                          ),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Q: ${q.question}',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            if (q.answer.trim().isNotEmpty)
+                              Text(
+                                'A: ${q.answer}',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: scheme.primary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              )
+                            else
+                              Text(
+                                'Awaiting seller answer',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ],
       ),
     );
   }

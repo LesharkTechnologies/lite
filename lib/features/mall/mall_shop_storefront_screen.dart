@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -35,8 +36,26 @@ class _MallShopStorefrontScreenState
     extends ConsumerState<MallShopStorefrontScreen> {
   String? _selectedShelfId;
   bool _following = false;
+  final _shopSearchCtrl = TextEditingController();
+  String _shopSearch = '';
+  bool _inStockOnly = false;
+
+  @override
+  void dispose() {
+    _shopSearchCtrl.dispose();
+    super.dispose();
+  }
 
   String get _shopRoute => '/mall/shop/${Uri.encodeComponent(widget.shopSlug)}';
+  String get _publicShopUrl => 'https://ispilo.co.ke$_shopRoute';
+
+  Future<void> _copyShopLink() async {
+    await Clipboard.setData(ClipboardData(text: _publicShopUrl));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Store link copied: $_publicShopUrl')),
+    );
+  }
 
   Future<void> _followShop() async {
     final allowed = await requireSignedIn(
@@ -108,6 +127,11 @@ class _MallShopStorefrontScreenState
         ),
         actions: [
           IconButton(
+            tooltip: 'Copy public store link',
+            icon: const Icon(Icons.share_outlined),
+            onPressed: _copyShopLink,
+          ),
+          IconButton(
             tooltip: 'Refresh shop',
             icon: const Icon(Icons.refresh),
             onPressed: () =>
@@ -152,9 +176,19 @@ class _MallShopStorefrontScreenState
                       shelfId: _selectedShelfId,
                     )),
                   );
-            final products = _selectedShelfId == null
+            final rawProducts = _selectedShelfId == null
                 ? sf.products
                 : (shelfProductsAsync?.asData?.value ?? sf.products);
+            final products = rawProducts.where((p) {
+              if (_inStockOnly && p.quantity <= 0) return false;
+              if (_shopSearch.isNotEmpty) {
+                final q = _shopSearch;
+                return p.title.toLowerCase().contains(q) ||
+                    p.brandName.toLowerCase().contains(q) ||
+                    p.description.toLowerCase().contains(q);
+              }
+              return true;
+            }).toList();
             final loadingShelf =
                 _selectedShelfId != null &&
                 shelfProductsAsync?.isLoading == true;
@@ -397,6 +431,45 @@ class _MallShopStorefrontScreenState
                           label: Text('Free Tier · 3 items'),
                           visualDensity: VisualDensity.compact,
                         ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  Wrap(
+                    spacing: AppSpacing.sm,
+                    runSpacing: AppSpacing.sm,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          minWidth: 200,
+                          maxWidth: 340,
+                        ),
+                        child: TextField(
+                          controller: _shopSearchCtrl,
+                          onChanged: (v) => setState(
+                            () => _shopSearch = v.trim().toLowerCase(),
+                          ),
+                          decoration: InputDecoration(
+                            isDense: true,
+                            hintText: 'Search in ${sf.shop.name}...',
+                            prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                            suffixIcon: _shopSearch.isNotEmpty
+                                ? IconButton(
+                                    onPressed: () {
+                                      _shopSearchCtrl.clear();
+                                      setState(() => _shopSearch = '');
+                                    },
+                                    icon: const Icon(Icons.close_rounded, size: 18),
+                                  )
+                                : null,
+                          ),
+                        ),
+                      ),
+                      FilterChip(
+                        label: const Text('In Stock Only'),
+                        selected: _inStockOnly,
+                        onSelected: (v) => setState(() => _inStockOnly = v),
+                      ),
                     ],
                   ),
                   const SizedBox(height: AppSpacing.sm),

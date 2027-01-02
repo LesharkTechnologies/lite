@@ -40,6 +40,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final appLocale = ref.watch(appLocaleProvider);
     final strings = ref.strings;
     final appLock = ref.watch(appLockProvider);
+    final privacyShield = ref.watch(privacyShieldProvider);
     final role = ref.watch(sessionRoleProvider).asData?.value;
     final isAdmin = role == 'admin';
 
@@ -296,6 +297,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         onChanged: (value) => _setAppLock(context, ref, value),
                       ),
                       onTap: () => _setAppLock(context, ref, !appLock),
+                    ),
+                    Divider(height: 1, color: scheme.outlineVariant),
+                    TactileActionTile(
+                      icon: Icons.visibility_off_outlined,
+                      title: 'Privacy shield',
+                      subtitle: 'Hide app preview in recent apps switcher. Off by default.',
+                      trailing: Switch.adaptive(
+                        value: privacyShield,
+                        onChanged: (value) => ref
+                            .read(privacyShieldProvider.notifier)
+                            .setEnabled(value),
+                      ),
+                      onTap: () => ref
+                          .read(privacyShieldProvider.notifier)
+                          .setEnabled(!privacyShield),
                     ),
                     Divider(height: 1, color: scheme.outlineVariant),
                     TactileActionTile(

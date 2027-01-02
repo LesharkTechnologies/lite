@@ -55,6 +55,7 @@ class HomeStackQuestion {
     required this.authorName,
     this.authorUsername = '',
     this.authorAvatar = '',
+    this.imageUrls = const [],
   });
 
   final String id;
@@ -64,6 +65,7 @@ class HomeStackQuestion {
   final String authorName;
   final String authorUsername;
   final String authorAvatar;
+  final List<String> imageUrls;
 
   String get displayHandle {
     final u = authorUsername.trim();
@@ -99,15 +101,35 @@ final homeStackQuestionsProvider =
             .whereType<Map>()
             .map((e) => Map<String, dynamic>.from(e))
             .map(
-              (m) => HomeStackQuestion(
-                id: '${m['id'] ?? ''}'.trim(),
-                title: '${m['title'] ?? ''}'.trim(),
-                body: '${m['body'] ?? ''}'.trim(),
-                answerCount: (m['answer_count'] as num?)?.toInt() ?? 0,
-                authorName: '${m['author_name'] ?? 'Community member'}'.trim(),
-                authorUsername: '${m['author_username'] ?? m['username'] ?? ''}'.trim(),
-                authorAvatar: '${m['author_avatar'] ?? m['avatar_url'] ?? ''}'.trim(),
-              ),
+              (m) {
+                final rawAtts = m['attachments'];
+                final imgs = <String>[];
+                if (rawAtts is List) {
+                  for (final att in rawAtts) {
+                    if (att is String && att.trim().isNotEmpty) {
+                      imgs.add(att.trim());
+                    } else if (att is Map) {
+                      final u = (att['media_url'] ?? att['url'] ?? '')
+                          .toString()
+                          .trim();
+                      if (u.isNotEmpty) imgs.add(u);
+                    }
+                  }
+                }
+                return HomeStackQuestion(
+                  id: '${m['id'] ?? ''}'.trim(),
+                  title: '${m['title'] ?? ''}'.trim(),
+                  body: '${m['body'] ?? ''}'.trim(),
+                  answerCount: (m['answer_count'] as num?)?.toInt() ?? 0,
+                  authorName: '${m['author_name'] ?? 'Community member'}'
+                      .trim(),
+                  authorUsername:
+                      '${m['author_username'] ?? m['username'] ?? ''}'.trim(),
+                  authorAvatar:
+                      '${m['author_avatar'] ?? m['avatar_url'] ?? ''}'.trim(),
+                  imageUrls: imgs,
+                );
+              },
             )
             .where((q) => q.id.isNotEmpty && q.title.isNotEmpty)
             .toList(growable: false);
@@ -331,6 +353,7 @@ class _MixedCommunityItem {
     required this.badge,
     this.authorHandle = '',
     this.authorAvatar = '',
+    this.imageUrls = const [],
     this.socialPost,
   });
 
@@ -342,6 +365,7 @@ class _MixedCommunityItem {
   final String badge;
   final String authorHandle;
   final String authorAvatar;
+  final List<String> imageUrls;
   final SocialPost? socialPost;
 }
 
@@ -410,6 +434,7 @@ class HomeCommunityMixSection extends ConsumerWidget {
           badge: 'Stack Q&A',
           authorHandle: q.displayHandle,
           authorAvatar: q.authorAvatar,
+          imageUrls: q.imageUrls,
           route: '/stack/questions/${Uri.encodeComponent(q.id)}',
         ),
     ], seed ^ 101);
@@ -553,6 +578,19 @@ class HomeCommunityMixSection extends ConsumerWidget {
                                       height: 1.35,
                                     ),
                                   ),
+                                  if (item.imageUrls.isNotEmpty) ...[
+                                    const SizedBox(height: AppSpacing.sm),
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(12),
+                                      child: AspectRatio(
+                                        aspectRatio: 16 / 9,
+                                        child: SecureMediaImage(
+                                          url: item.imageUrls.first,
+                                          fit: BoxFit.cover,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),

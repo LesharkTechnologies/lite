@@ -62,6 +62,11 @@ class _CreateQuotationScreenState extends ConsumerState<CreateQuotationScreen> {
 
   String? _requestId;
   String? _customerId;
+  bool _manualClientMode = false;
+  String _manualClientName = '';
+  String _manualClientPhone = '';
+  String _manualClientEmail = '';
+  String _manualClientLocation = '';
   bool _busy = false;
   String? _error;
   String? _idempotencyKey;
@@ -123,6 +128,14 @@ class _CreateQuotationScreenState extends ConsumerState<CreateQuotationScreen> {
     _requestId = quotation.requestId;
     _customerId = quotation.customerId;
     _jobId.text = quotation.requestId;
+    if (quotation.requestId.trim().isEmpty &&
+        quotation.customerName.trim().isNotEmpty &&
+        !quotation.customerName.startsWith('You (')) {
+      _manualClientMode = true;
+      _manualClientName = quotation.customerName.trim();
+      _manualClientPhone = quotation.customerPhone.trim();
+      _manualClientEmail = quotation.customerEmail.trim();
+    }
     _notes.text = quotation.notes;
     _transport.text = quotation.transport > 0
         ? _formatNumber(quotation.transport)
@@ -279,6 +292,122 @@ class _CreateQuotationScreenState extends ConsumerState<CreateQuotationScreen> {
     });
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text('Loaded "${picked.title}" kit.')));
+  }
+
+  Future<bool> _openManualClientDialog() async {
+    final nameCtrl = TextEditingController(text: _manualClientName);
+    final phoneCtrl = TextEditingController(text: _manualClientPhone);
+    final emailCtrl = TextEditingController(text: _manualClientEmail);
+    final locationCtrl = TextEditingController(text: _manualClientLocation);
+    String? dialogError;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Client details'),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: nameCtrl,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: const InputDecoration(
+                      labelText: 'Client full name / business',
+                      hintText: 'e.g. Jane Wanjiku / Acme Ltd',
+                      prefixIcon: Icon(Icons.person_outline_rounded),
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  TextField(
+                    controller: phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(
+                      labelText: 'Client phone number',
+                      hintText: 'e.g. 0712345678',
+                      prefixIcon: Icon(Icons.phone_outlined),
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  TextField(
+                    controller: emailCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(
+                      labelText: 'Client email (optional)',
+                      hintText: 'client@example.com',
+                      prefixIcon: Icon(Icons.email_outlined),
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  TextField(
+                    controller: locationCtrl,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: const InputDecoration(
+                      labelText: 'Location / town (optional)',
+                      hintText: 'e.g. Westlands, Nairobi',
+                      prefixIcon: Icon(Icons.location_on_outlined),
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  if (dialogError != null) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    Text(
+                      dialogError!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (nameCtrl.text.trim().isEmpty &&
+                    phoneCtrl.text.trim().isEmpty) {
+                  setDialogState(
+                    () => dialogError =
+                        'Enter the client name or phone number.',
+                  );
+                  return;
+                }
+                Navigator.pop(dialogContext, true);
+              },
+              child: const Text('Save client'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved == true && mounted) {
+      setState(() {
+        _manualClientMode = true;
+        _manualClientName = nameCtrl.text.trim();
+        _manualClientPhone = phoneCtrl.text.trim();
+        _manualClientEmail = emailCtrl.text.trim();
+        _manualClientLocation = locationCtrl.text.trim();
+        _error = null;
+      });
+    }
+    nameCtrl.dispose();
+    phoneCtrl.dispose();
+    emailCtrl.dispose();
+    locationCtrl.dispose();
+    return saved == true;
   }
 
   Future<void> _saveCurrentAsKit() async {
@@ -728,9 +857,10 @@ class _CreateQuotationScreenState extends ConsumerState<CreateQuotationScreen> {
             ],
             DropdownButtonFormField<String>(
               key: ValueKey(
-                'quotation-target-${selectedTarget?.requestId ?? '__self__'}-${targets.length}',
+                'quotation-target-${selectedTarget?.requestId ?? (_manualClientMode ? '__manual__' : '__self__')}-${targets.length}',
               ),
-              initialValue: selectedTarget?.requestId ?? '__self__',
+              initialValue: selectedTarget?.requestId ??
+                  (_manualClientMode ? '__manual__' : '__self__'),
               isExpanded: true,
               decoration: const InputDecoration(
                 labelText: 'Quotation recipient',
@@ -741,6 +871,16 @@ class _CreateQuotationScreenState extends ConsumerState<CreateQuotationScreen> {
                   value: '__self__',
                   child: Text(
                     'Personal / self quotation · You ($selfHandle)',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                DropdownMenuItem(
+                  value: '__manual__',
+                  child: Text(
+                    _manualClientName.isNotEmpty
+                        ? 'Manual client · $_manualClientName'
+                        : 'Manual client (enter client details)',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -757,22 +897,89 @@ class _CreateQuotationScreenState extends ConsumerState<CreateQuotationScreen> {
               ],
               onChanged: _busy
                   ? null
-                  : (value) {
+                  : (value) async {
                       if (value == null || value == '__self__') {
                         setState(() {
                           _requestId = null;
                           _customerId = null;
+                          _manualClientMode = false;
                           _jobId.clear();
                           _error = null;
                         });
                         return;
                       }
+                      if (value == '__manual__') {
+                        setState(() {
+                          _requestId = null;
+                          _customerId = null;
+                          _manualClientMode = true;
+                          _jobId.clear();
+                          _error = null;
+                        });
+                        await _openManualClientDialog();
+                        return;
+                      }
+                      setState(() => _manualClientMode = false);
                       final target = targets.firstWhere(
                         (item) => item.requestId == value,
                       );
                       _selectTarget(target);
                     },
             ),
+            if (selectedTarget == null && _manualClientMode) ...[
+              const SizedBox(height: AppSpacing.sm),
+              Container(
+                padding: const EdgeInsets.all(AppSpacing.md),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  border: Border.all(color: scheme.outlineVariant),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.person_outline_rounded, color: scheme.primary),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _manualClientName.isNotEmpty
+                                ? _manualClientName
+                                : 'Manual client details needed',
+                            style: Theme.of(context).textTheme.titleSmall,
+                          ),
+                          Text(
+                            [
+                              if (_manualClientPhone.isNotEmpty)
+                                _manualClientPhone,
+                              if (_manualClientEmail.isNotEmpty)
+                                _manualClientEmail,
+                              if (_manualClientLocation.isNotEmpty)
+                                _manualClientLocation,
+                            ].join(' · ').isNotEmpty
+                                ? [
+                                    if (_manualClientPhone.isNotEmpty)
+                                      _manualClientPhone,
+                                    if (_manualClientEmail.isNotEmpty)
+                                      _manualClientEmail,
+                                    if (_manualClientLocation.isNotEmpty)
+                                      _manualClientLocation,
+                                  ].join(' · ')
+                                : 'Tap Edit to add phone number and client info.',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _busy ? null : _openManualClientDialog,
+                      child: const Text('Edit'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             if (selectedTarget == null) ...[
               const SizedBox(height: AppSpacing.md),
               Container(
@@ -1243,12 +1450,25 @@ class _CreateQuotationScreenState extends ConsumerState<CreateQuotationScreen> {
       final effectiveCustomerId = effectiveRequestId.isEmpty
           ? (currentProfile?.userId.trim() ?? '')
           : (_customerId ?? '').trim();
+      if (_manualClientMode &&
+          _manualClientName.trim().isEmpty &&
+          _manualClientPhone.trim().isEmpty) {
+        final ok = await _openManualClientDialog();
+        if (!ok || !mounted) {
+          setState(() => _busy = false);
+          return;
+        }
+      }
       final quotation = _isEditing
           ? await repo.update(
               id: widget.quotationId!,
               customerId: (_customerId ?? '').trim(),
               requestId: effectiveRequestId,
               items: items,
+              customerName: _manualClientMode ? _manualClientName : '',
+              customerPhone: _manualClientMode ? _manualClientPhone : '',
+              customerEmail: _manualClientMode ? _manualClientEmail : '',
+              customerLocation: _manualClientMode ? _manualClientLocation : '',
               companyLogoUrl: companyLogoUrl,
               transportAmount: parsedTransport,
               terms: parsedTerms,
@@ -1263,6 +1483,10 @@ class _CreateQuotationScreenState extends ConsumerState<CreateQuotationScreen> {
               requestId: effectiveRequestId,
               idempotencyKey: _idempotencyKey ??= const Uuid().v4(),
               items: items,
+              customerName: _manualClientMode ? _manualClientName : '',
+              customerPhone: _manualClientMode ? _manualClientPhone : '',
+              customerEmail: _manualClientMode ? _manualClientEmail : '',
+              customerLocation: _manualClientMode ? _manualClientLocation : '',
               companyLogoUrl: companyLogoUrl,
               transportAmount: parsedTransport,
               terms: parsedTerms,

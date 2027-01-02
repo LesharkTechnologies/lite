@@ -39,6 +39,11 @@ import '../features/jobs/job_detail_screen.dart';
 import '../features/jobs/data/job_detail_repository.dart';
 import '../features/chat/job_chat_screen.dart';
 import '../features/chat/chat_list_screen.dart';
+import '../features/chat_rooms/chat_rooms_screen.dart';
+import '../features/chat_rooms/create_chat_room_screen.dart';
+import '../features/chat_rooms/chat_room_conversation_screen.dart';
+import '../features/chat_rooms/chat_room_info_screen.dart';
+import '../features/chat_rooms/chat_room_invite_preview_screen.dart';
 import '../features/quotations/data/quotation_repository.dart';
 import '../features/quotations/pdf_preview_screen.dart';
 import '../features/quotations/quotation_screens.dart';
@@ -74,6 +79,7 @@ import '../features/stack/stack_history_screen.dart';
 import '../features/stack/stack_hidden_screen.dart';
 import '../core/security/secure_screen.dart';
 import '../core/utils/session_route_memory.dart';
+import 'deep_link_listener.dart';
 import 'guest_browse_policy.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
@@ -97,6 +103,14 @@ final routerProvider = Provider<GoRouter>((ref) {
       final loc = state.uri.path;
       final isAuthPath = isAuthAppPath(loc);
       final isPublicBrowsePath = isGuestBrowsePath(loc);
+      final queryNext = safePostAuthDestination(
+        state.uri.queryParameters['next'],
+      );
+      if (isAuthPath && queryNext != null) {
+        ref
+            .read(authContinuationProvider.notifier)
+            .rememberAfterSignIn(queryNext);
+      }
 
       final hasSession = await ref.read(hasSessionProvider.future);
       if (!hasSession &&
@@ -115,7 +129,10 @@ final routerProvider = Provider<GoRouter>((ref) {
         return '/sign-in';
       }
       if (hasSession && isAuthPath) {
-        final next = safePostAuthDestination(state.uri.queryParameters['next']);
+        final remembered = safePostAuthDestination(
+          ref.read(authContinuationProvider.notifier).take(),
+        );
+        final next = queryNext ?? remembered;
         if (next != null) return next;
         final role = await ref.read(sessionRoleProvider.future);
         if (role == 'admin') return '/admin';
@@ -189,6 +206,37 @@ final routerProvider = Provider<GoRouter>((ref) {
           recipientId: state.pathParameters['userId']!,
           recipientName: state.uri.queryParameters['name'] ?? 'ISPilo user',
           recipientAvatar: state.uri.queryParameters['avatar'] ?? '',
+          initialRequestContact:
+              state.uri.queryParameters['request_contact'] == '1',
+          initialMessage: state.uri.queryParameters['initial_msg'],
+        ),
+      ),
+      GoRoute(
+        path: '/rooms',
+        builder: (context, state) => ChatRoomsScreen(
+          initialQuery: state.uri.queryParameters['q'] ?? '',
+        ),
+      ),
+      GoRoute(
+        path: '/rooms/create',
+        builder: (context, state) => const CreateChatRoomScreen(),
+      ),
+      GoRoute(
+        path: '/rooms/join/:token',
+        builder: (context, state) => ChatRoomInvitePreviewScreen(
+          token: state.pathParameters['token']!,
+        ),
+      ),
+      GoRoute(
+        path: '/rooms/:roomId/info',
+        builder: (context, state) => ChatRoomInfoScreen(
+          roomId: state.pathParameters['roomId']!,
+        ),
+      ),
+      GoRoute(
+        path: '/rooms/:roomId',
+        builder: (context, state) => ChatRoomConversationScreen(
+          roomId: state.pathParameters['roomId']!,
         ),
       ),
       GoRoute(
@@ -207,13 +255,17 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/social/admin/reports',
-        builder: (context, state) =>
-            const _AdminAccessGate(child: SocialReportsScreen()),
+        builder: (context, state) => const _AdminAccessGate(
+          protectScreen: false,
+          child: SocialReportsScreen(),
+        ),
       ),
       GoRoute(
         path: '/stack/admin/moderation',
-        builder: (context, state) =>
-            const _AdminAccessGate(child: StackAdminScreen()),
+        builder: (context, state) => const _AdminAccessGate(
+          protectScreen: false,
+          child: StackAdminScreen(),
+        ),
       ),
       GoRoute(
         path: '/stack/home',
@@ -634,8 +686,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/admin/content',
-        builder: (context, state) =>
-            const _AdminAccessGate(child: AdminContentScreen()),
+        builder: (context, state) => const _AdminAccessGate(
+          protectScreen: false,
+          child: AdminContentScreen(),
+        ),
       ),
       GoRoute(
         path: '/secure-preview',
@@ -791,12 +845,18 @@ final routerProvider = Provider<GoRouter>((ref) {
     router.dispose();
     refresh.dispose();
   });
+  final deepLinkSub = attachWarmStartDeepLinkListener(router);
+  ref.onDispose(() {
+    deepLinkSub?.cancel();
+    refresh.dispose();
+  });
   return router;
 });
 
 class _AdminAccessGate extends ConsumerWidget {
-  const _AdminAccessGate({required this.child});
+  const _AdminAccessGate({required this.child, this.protectScreen = true});
   final Widget child;
+  final bool protectScreen;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -806,9 +866,11 @@ class _AdminAccessGate extends ConsumerWidget {
           loading: () =>
               const Scaffold(body: Center(child: CircularProgressIndicator())),
           error: (_, _) => const _AdminDenied(),
-          data: (role) => role == 'admin'
-              ? SecureScreen(child: AdminSecurityGate(child: child))
-              : const _AdminDenied(),
+          data: (role) {
+            if (role != 'admin') return const _AdminDenied();
+            final gated = AdminSecurityGate(child: child);
+            return protectScreen ? SecureScreen(child: gated) : gated;
+          },
         );
   }
 }

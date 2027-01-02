@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -13,14 +15,18 @@ import '../../widgets/skeletons.dart';
 import '../../widgets/soft_surface.dart';
 import '../../widgets/system_state_view.dart';
 import '../mall/mall_shop_chat_screen.dart';
+import '../chat_rooms/data/chat_rooms_repository.dart';
 import '../media/widgets/secure_media_image.dart';
 import '../profile/providers.dart';
+import '../social/broadcast_channels_screen.dart';
 import '../social/providers.dart';
 import 'data/chat_realtime.dart';
 import 'data/job_chat_repository.dart';
 import 'providers.dart';
 
-enum _InboxFilter { all, unread, direct, jobs, shops }
+enum _InboxFilter { all, users, groups, unread, jobs, shops }
+
+enum _InboxSort { recent, unreadFirst, nameAsc }
 
 class ChatListScreen extends ConsumerStatefulWidget {
   const ChatListScreen({super.key});
@@ -34,16 +40,273 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
   Timer? _debounce;
   String _query = '';
   _InboxFilter _filter = _InboxFilter.all;
+  _InboxSort _usersSort = _InboxSort.recent;
+  _InboxSort _groupsSort = _InboxSort.recent;
   UserChatRealtime? _realtime;
   StreamSubscription<ChatRealtimeEvent>? _liveSub;
   Timer? _liveRefresh;
   final Set<String> _selectedJobIds = <String>{};
 
+  List<ChatConversation> _sortConversations(List<ChatConversation> list) {
+    final out = List<ChatConversation>.from(list);
+    switch (_usersSort) {
+      case _InboxSort.unreadFirst:
+        out.sort((a, b) {
+          final byUnread = b.unreadCount.compareTo(a.unreadCount);
+          if (byUnread != 0) return byUnread;
+          return (b.lastMessageAt ?? DateTime(0)).compareTo(
+            a.lastMessageAt ?? DateTime(0),
+          );
+        });
+      case _InboxSort.nameAsc:
+        out.sort((a, b) {
+          final an = (a.peerName.isEmpty ? a.title : a.peerName).toLowerCase();
+          final bn = (b.peerName.isEmpty ? b.title : b.peerName).toLowerCase();
+          return an.compareTo(bn);
+        });
+      case _InboxSort.recent:
+        out.sort((a, b) {
+          if (a.isPinned != b.isPinned) return a.isPinned ? -1 : 1;
+          return (b.lastMessageAt ?? DateTime(0)).compareTo(
+            a.lastMessageAt ?? DateTime(0),
+          );
+        });
+    }
+    return out;
+  }
+
+  List<ChatRoom> _sortRooms(List<ChatRoom> list) {
+    final out = List<ChatRoom>.from(list);
+    switch (_groupsSort) {
+      case _InboxSort.unreadFirst:
+        out.sort((a, b) {
+          final byUnread = b.unreadCount.compareTo(a.unreadCount);
+          if (byUnread != 0) return byUnread;
+          return (b.lastActivity ?? DateTime(0)).compareTo(
+            a.lastActivity ?? DateTime(0),
+          );
+        });
+      case _InboxSort.nameAsc:
+        out.sort(
+          (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+        );
+      case _InboxSort.recent:
+        out.sort(
+          (a, b) => (b.lastActivity ?? DateTime(0)).compareTo(
+            a.lastActivity ?? DateTime(0),
+          ),
+        );
+    }
+    return out;
+  }
+
+  String _extractRoomInviteToken(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    final uri = Uri.tryParse(trimmed);
+    if (uri != null && uri.pathSegments.isNotEmpty) {
+      final joinIdx = uri.pathSegments.indexOf('join');
+      if (joinIdx >= 0 && joinIdx + 1 < uri.pathSegments.length) {
+        return uri.pathSegments[joinIdx + 1].trim();
+      }
+      if (uri.hasScheme && uri.pathSegments.isNotEmpty) {
+        return uri.pathSegments.last.trim();
+      }
+    }
+    return trimmed;
+  }
+
+  Future<void> _openStartChatByPhoneDialog() async {
+    final ctrl = TextEditingController();
+    var busy = false;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) => AlertDialog(
+          title: const Text('New Chat by Phone'),
+          content: TextField(
+            controller: ctrl,
+            keyboardType: TextInputType.phone,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: 'Phone number',
+              hintText: 'e.g. 0712345678 or +254712345678',
+              prefixIcon: Icon(Icons.phone_outlined),
+              border: OutlineInputBorder(),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: busy ? null : () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      final phone = ctrl.text.trim();
+                      if (phone.length < 7) return;
+                      setDialog(() => busy = true);
+                      try {
+                        final res = await ref
+                            .read(safeDioProvider)
+                            .get(
+                              '/users/lookup',
+                              queryParameters: {'phone': phone},
+                            );
+                        final raw = res.data;
+                        final data = raw is Map && raw['data'] is Map
+                            ? Map<String, dynamic>.from(raw['data'] as Map)
+                            : raw is Map
+                            ? Map<String, dynamic>.from(raw)
+                            : const <String, dynamic>{};
+                        final uid =
+                            (data['id'] ?? data['user_id'] ?? '').toString();
+                        final name =
+                            (data['full_name'] ??
+                                    data['name'] ??
+                                    data['display_name'] ??
+                                    phone)
+                                .toString();
+                        final avatar = (data['avatar_url'] ?? '').toString();
+                        if (uid.isNotEmpty) {
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          if (!mounted) return;
+                          context.push(
+                            '/social/chat/${Uri.encodeComponent(uid)}?name=${Uri.encodeQueryComponent(name)}&avatar=${Uri.encodeQueryComponent(avatar)}',
+                          );
+                          return;
+                        }
+                        throw Exception('User not found');
+                      } catch (_) {
+                        setDialog(() => busy = false);
+                        if (ctx.mounted) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'No ISPilo user found with that phone number.',
+                              ),
+                            ),
+                          );
+                        }
+                      }
+                    },
+              child: Text(busy ? 'Searching...' : 'Start Chat'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openJoinGroupDialog() async {
+    final ctrl = TextEditingController();
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Join Group'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Group URL or invite code',
+            hintText: 'https://ispilo.co.ke/rooms/join/...',
+            prefixIcon: Icon(Icons.link_rounded),
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final token = _extractRoomInviteToken(ctrl.text);
+              if (token.isEmpty) return;
+              Navigator.pop(ctx);
+              context.push('/rooms/join/${Uri.encodeComponent(token)}');
+            },
+            child: const Text('Open Invite'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openNewActionSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const CircleAvatar(
+                child: Icon(Icons.phone_outlined),
+              ),
+              title: const Text('New Chat (Phone Number)'),
+              subtitle: const Text('Paste a phone number to message a user'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _openStartChatByPhoneDialog();
+              },
+            ),
+            ListTile(
+              leading: const CircleAvatar(
+                child: Icon(Icons.link_rounded),
+              ),
+              title: const Text('Join Group (URL or Code)'),
+              subtitle: const Text('Paste a group invite link or code'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _openJoinGroupDialog();
+              },
+            ),
+            ListTile(
+              leading: const CircleAvatar(
+                child: Icon(Icons.group_add_outlined),
+              ),
+              title: const Text('Create Group'),
+              subtitle: const Text('You become the Owner and can add Admins'),
+              onTap: () {
+                Navigator.pop(ctx);
+                context.push('/rooms/create');
+              },
+            ),
+            const Divider(height: 1),
+            ListTile(
+              leading: const CircleAvatar(
+                child: Icon(Icons.person_search_outlined),
+              ),
+              title: const Text('Find Users'),
+              subtitle: const Text('Search by name or @username'),
+              onTap: () {
+                Navigator.pop(ctx);
+                context.push('/social/search');
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _sortLabel(_InboxSort s) => switch (s) {
+    _InboxSort.recent => 'Recent',
+    _InboxSort.unreadFirst => 'Unread first',
+    _InboxSort.nameAsc => 'Name A–Z',
+  };
+
   void _refreshConversations() {
     if (!mounted) return;
     ref.invalidate(chatConversationsProvider(_query));
+    ref.invalidate(myChatRoomsProvider(_query));
     if (_query.isNotEmpty) {
       ref.invalidate(chatConversationsProvider(''));
+      ref.invalidate(myChatRoomsProvider(''));
     }
   }
 
@@ -216,7 +479,11 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
   Widget build(BuildContext context) {
     final myProfile = ref.watch(currentProfileProvider).asData?.value;
     final conversations = ref.watch(chatConversationsProvider(_query));
+    final myRoomsAsync = ref.watch(myChatRoomsProvider(_query));
     final allItems = conversations.asData?.value ?? const <ChatConversation>[];
+    final allRooms = _sortRooms(
+      myRoomsAsync.asData?.value ?? const <ChatRoom>[],
+    );
     final isSelecting = _selectedJobIds.isNotEmpty;
     final selectedItems = allItems
         .where((c) => _selectedJobIds.contains(c.jobId))
@@ -267,6 +534,130 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
               leading: const AppBackButton(),
               title: const Text('Chats'),
               actions: [
+                IconButton(
+                  tooltip: 'Chat Rooms',
+                  onPressed: () => context.push('/rooms'),
+                  icon: const Icon(Icons.groups_outlined),
+                ),
+                IconButton(
+                  tooltip: 'Broadcast channels',
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const BroadcastChannelsScreen(),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.campaign_outlined),
+                ),
+                IconButton(
+                  tooltip: 'Backup & sync across devices',
+                  onPressed: () async {
+                    final repo = ref.read(socialRepositoryProvider);
+                    try {
+                      await repo.triggerChatSync();
+                      final backup = await repo.backupSocialChats();
+                      await Clipboard.setData(
+                        ClipboardData(text: jsonEncode(backup)),
+                      );
+                      ref.invalidate(chatConversationsProvider);
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'Synced across devices & copied backup (${backup['message_count'] ?? 0} messages).',
+                            ),
+                          ),
+                        );
+                      }
+                    } catch (e) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Backup/sync failed: $e')),
+                        );
+                      }
+                    }
+                  },
+                  icon: const Icon(Icons.cloud_sync_outlined),
+                ),
+                IconButton(
+                  tooltip: 'Archived chats',
+                  onPressed: () async {
+                    final repo = ref.read(socialRepositoryProvider);
+                    List<Map<String, dynamic>> archived = const [];
+                    try {
+                      archived = await repo.archivedSocialConversations();
+                    } catch (_) {}
+                    if (!context.mounted) return;
+                    await showModalBottomSheet<void>(
+                      context: context,
+                      showDragHandle: true,
+                      useSafeArea: true,
+                      builder: (ctx) => SafeArea(
+                        child: StatefulBuilder(
+                          builder: (ctx, setSheet) => Padding(
+                            padding: const EdgeInsets.all(AppSpacing.md),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Archived Chats (${archived.length})',
+                                  style: Theme.of(ctx).textTheme.titleMedium
+                                      ?.copyWith(fontWeight: FontWeight.w800),
+                                ),
+                                const SizedBox(height: AppSpacing.sm),
+                                if (archived.isEmpty)
+                                  const Padding(
+                                    padding: EdgeInsets.symmetric(vertical: 20),
+                                    child: Center(
+                                      child: Text('No archived chats.'),
+                                    ),
+                                  )
+                                else
+                                  for (final a in archived)
+                                    ListTile(
+                                      contentPadding: EdgeInsets.zero,
+                                      leading: const CircleAvatar(
+                                        child: Icon(Icons.archive_outlined),
+                                      ),
+                                      title: Text(
+                                        (a['peer_name'] ?? 'ISPilo user')
+                                            .toString(),
+                                      ),
+                                      trailing: TextButton(
+                                        onPressed: () async {
+                                          final cid =
+                                              (a['conversation_id'] ?? '')
+                                                  .toString();
+                                          if (cid.isEmpty) return;
+                                          await repo.setSocialArchived(
+                                            cid,
+                                            false,
+                                          );
+                                          archived = archived
+                                              .where(
+                                                (e) =>
+                                                    e['conversation_id'] != cid,
+                                              )
+                                              .toList();
+                                          setSheet(() {});
+                                          ref.invalidate(
+                                            chatConversationsProvider,
+                                          );
+                                        },
+                                        child: const Text('Unarchive'),
+                                      ),
+                                    ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.archive_outlined),
+                ),
                 if (myProfile != null && myProfile.userId.isNotEmpty)
                   IconButton(
                     tooltip: 'Chat with yourself',
@@ -282,10 +673,10 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                 ),
               ],
             ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => context.push('/social/search'),
-        icon: const Icon(Icons.chat_outlined),
-        label: const Text('New Chat'),
+      floatingActionButton: FloatingActionButton(
+        tooltip: 'New chat or group',
+        onPressed: _openNewActionSheet,
+        child: const Icon(Icons.add_rounded),
       ),
       body: Center(
         child: ConstrainedBox(
@@ -335,21 +726,32 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                       ),
                       const SizedBox(width: AppSpacing.xs),
                       FilterChip(
+                        label: const Text('Users'),
+                        selected: _filter == _InboxFilter.users,
+                        onSelected: (_) =>
+                            setState(() => _filter = _InboxFilter.users),
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      FilterChip(
                         label: Text(
-                          allItems.any((c) => !c.isMuted && c.unreadCount > 0)
-                              ? 'Unread (${allItems.where((c) => !c.isMuted).fold<int>(0, (s, c) => s + c.unreadCount)})'
+                          allRooms.isNotEmpty
+                              ? 'Groups (${allRooms.length})'
+                              : 'Groups',
+                        ),
+                        selected: _filter == _InboxFilter.groups,
+                        onSelected: (_) =>
+                            setState(() => _filter = _InboxFilter.groups),
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      FilterChip(
+                        label: Text(
+                          allItems.any((c) => c.unreadCount > 0)
+                              ? 'Unread (${allItems.fold<int>(0, (s, c) => s + c.unreadCount)})'
                               : 'Unread',
                         ),
                         selected: _filter == _InboxFilter.unread,
                         onSelected: (_) =>
                             setState(() => _filter = _InboxFilter.unread),
-                      ),
-                      const SizedBox(width: AppSpacing.xs),
-                      FilterChip(
-                        label: const Text('Direct'),
-                        selected: _filter == _InboxFilter.direct,
-                        onSelected: (_) =>
-                            setState(() => _filter = _InboxFilter.direct),
                       ),
                       const SizedBox(width: AppSpacing.xs),
                       FilterChip(
@@ -386,8 +788,157 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                   ),
                 ),
               ),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.md,
+                  vertical: 2,
+                ),
+                child: Row(
+                  children: [
+                    if (_filter != _InboxFilter.groups)
+                      PopupMenuButton<_InboxSort>(
+                        tooltip: 'Sort user chats',
+                        initialValue: _usersSort,
+                        onSelected: (v) => setState(() => _usersSort = v),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(
+                            value: _InboxSort.recent,
+                            child: Text('Users: Recent'),
+                          ),
+                          PopupMenuItem(
+                            value: _InboxSort.unreadFirst,
+                            child: Text('Users: Unread first'),
+                          ),
+                          PopupMenuItem(
+                            value: _InboxSort.nameAsc,
+                            child: Text('Users: Name A–Z'),
+                          ),
+                        ],
+                        child: Chip(
+                          avatar: const Icon(Icons.sort_rounded, size: 16),
+                          label: Text('Users: ${_sortLabel(_usersSort)}'),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
+                    if (_filter == _InboxFilter.all)
+                      const SizedBox(width: AppSpacing.xs),
+                    if (_filter == _InboxFilter.all ||
+                        _filter == _InboxFilter.groups)
+                      PopupMenuButton<_InboxSort>(
+                        tooltip: 'Sort group rooms',
+                        initialValue: _groupsSort,
+                        onSelected: (v) => setState(() => _groupsSort = v),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(
+                            value: _InboxSort.recent,
+                            child: Text('Groups: Recent'),
+                          ),
+                          PopupMenuItem(
+                            value: _InboxSort.unreadFirst,
+                            child: Text('Groups: Unread first'),
+                          ),
+                          PopupMenuItem(
+                            value: _InboxSort.nameAsc,
+                            child: Text('Groups: Name A–Z'),
+                          ),
+                        ],
+                        child: Chip(
+                          avatar: const Icon(Icons.groups_outlined, size: 16),
+                          label: Text('Groups: ${_sortLabel(_groupsSort)}'),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
               Expanded(
-                child: conversations.when(
+                child: _filter == _InboxFilter.groups
+                    ? myRoomsAsync.when(
+                        loading: () => const _ChatListSkeleton(),
+                        error: (e, _) => SystemStateView(
+                          variant: SystemStateVariant.offline,
+                          statusLabel: 'Groups unavailable',
+                          title: 'Could not load chat rooms',
+                          body: 'Pull down or tap retry to reload your groups.',
+                          primaryLabel: 'Try again',
+                          onPrimary: () =>
+                              ref.invalidate(myChatRoomsProvider(_query)),
+                        ),
+                        data: (rooms) {
+                          final sortedRooms = _sortRooms(rooms);
+                          return RefreshIndicator(
+                            onRefresh: () =>
+                                ref.refresh(myChatRoomsProvider(_query).future),
+                            child: sortedRooms.isEmpty
+                                ? _NoChats(
+                                    hasFilter: _query.isNotEmpty,
+                                    onClear: () {
+                                      _debounce?.cancel();
+                                      _search.clear();
+                                      setState(() {
+                                        _query = '';
+                                        _filter = _InboxFilter.all;
+                                      });
+                                    },
+                                  )
+                                : ListView.separated(
+                                    physics:
+                                        const AlwaysScrollableScrollPhysics(),
+                                    padding: const EdgeInsets.fromLTRB(
+                                      AppSpacing.md,
+                                      AppSpacing.xs,
+                                      AppSpacing.md,
+                                      AppSpacing.xxl,
+                                    ),
+                                    itemCount: sortedRooms.length,
+                                    separatorBuilder: (_, _) =>
+                                        const SizedBox(height: AppSpacing.sm),
+                                    itemBuilder: (_, index) {
+                                      final room = sortedRooms[index];
+                                      return RaisedPanel(
+                                        padding: EdgeInsets.zero,
+                                        child: ListTile(
+                                          leading: CircleAvatar(
+                                            child: Icon(
+                                              room.isPublic
+                                                  ? Icons.groups_rounded
+                                                  : Icons.lock_rounded,
+                                            ),
+                                          ),
+                                          title: Text(
+                                            room.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                          subtitle: Text(
+                                            room.lastMessagePreview.isNotEmpty
+                                                ? room.lastMessagePreview
+                                                : '${room.category} • ${room.memberCount} members',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                          trailing: room.unreadCount > 0
+                                              ? Badge(
+                                                  label: Text(
+                                                    '${room.unreadCount}',
+                                                  ),
+                                                )
+                                              : const Icon(
+                                                  Icons.chevron_right_rounded,
+                                                ),
+                                          onTap: room.isPending
+                                              ? null
+                                              : () => context.push(
+                                                  '/rooms/${room.id}',
+                                                ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                          );
+                        },
+                      )
+                    : conversations.when(
                   loading: () => const _ChatListSkeleton(),
                   error: (_, _) => SystemStateView(
                     variant: SystemStateVariant.offline,
@@ -399,14 +950,15 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                         ref.invalidate(chatConversationsProvider(_query)),
                   ),
                   data: (items) {
-                    final filtered = switch (_filter) {
+                    final rawFiltered = switch (_filter) {
                       _InboxFilter.all => items,
-                      _InboxFilter.unread =>
-                        items.where((c) => c.unreadCount > 0).toList(),
-                      _InboxFilter.direct =>
+                      _InboxFilter.users =>
                         items
                             .where((c) => c.conversationType == 'social')
                             .toList(),
+                      _InboxFilter.groups => const <ChatConversation>[],
+                      _InboxFilter.unread =>
+                        items.where((c) => c.unreadCount > 0).toList(),
                       _InboxFilter.jobs =>
                         items
                             .where((c) => c.conversationType == 'job')
@@ -416,10 +968,17 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                             .where((c) => c.conversationType == 'mall_shop')
                             .toList(),
                     };
+                    final filtered = _sortConversations(rawFiltered);
+                    final showSections =
+                        _filter == _InboxFilter.all && allRooms.isNotEmpty;
                     return RefreshIndicator(
-                      onRefresh: () =>
-                          ref.refresh(chatConversationsProvider(_query).future),
-                      child: filtered.isEmpty
+                      onRefresh: () async {
+                        final _ = await ref.refresh(
+                          chatConversationsProvider(_query).future,
+                        );
+                        ref.invalidate(myChatRoomsProvider(_query));
+                      },
+                      child: filtered.isEmpty && !showSections
                           ? _NoChats(
                               hasFilter:
                                   _query.isNotEmpty ||
@@ -433,7 +992,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                                 });
                               },
                             )
-                          : ListView.separated(
+                          : ListView(
                               physics: const AlwaysScrollableScrollPhysics(),
                               padding: const EdgeInsets.fromLTRB(
                                 AppSpacing.md,
@@ -441,31 +1000,111 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                                 AppSpacing.md,
                                 AppSpacing.xxl,
                               ),
-                              itemCount: filtered.length,
-                              separatorBuilder: (_, _) =>
+                              children: [
+                                if (showSections) ...[
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(
+                                        'Groups (${allRooms.length})',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelLarge
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                      ),
+                                      TextButton(
+                                        onPressed: () => setState(
+                                          () => _filter = _InboxFilter.groups,
+                                        ),
+                                        child: const Text('See all'),
+                                      ),
+                                    ],
+                                  ),
+                                  for (final room in allRooms.take(3)) ...[
+                                    RaisedPanel(
+                                      padding: EdgeInsets.zero,
+                                      child: ListTile(
+                                        leading: CircleAvatar(
+                                          child: Icon(
+                                            room.isPublic
+                                                ? Icons.groups_rounded
+                                                : Icons.lock_rounded,
+                                          ),
+                                        ),
+                                        title: Text(
+                                          room.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        subtitle: Text(
+                                          room.lastMessagePreview.isNotEmpty
+                                              ? room.lastMessagePreview
+                                              : '${room.category} • ${room.memberCount} members',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        trailing: room.unreadCount > 0
+                                            ? Badge(
+                                                label: Text(
+                                                  '${room.unreadCount}',
+                                                ),
+                                              )
+                                            : const Icon(
+                                                Icons.chevron_right_rounded,
+                                              ),
+                                        onTap: room.isPending
+                                            ? null
+                                            : () => context.push(
+                                                '/rooms/${room.id}',
+                                              ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: AppSpacing.sm),
+                                  ],
+                                  if (filtered.isNotEmpty) ...[
+                                    const SizedBox(height: AppSpacing.xs),
+                                    Text(
+                                      'Users & Chats (${filtered.length})',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelLarge
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                    ),
+                                    const SizedBox(height: AppSpacing.xs),
+                                  ],
+                                ],
+                                for (final item in filtered) ...[
+                                  Builder(
+                                    builder: (_) {
+                                      final selectable =
+                                          item.conversationType == 'job' ||
+                                          item.conversationType == 'social';
+                                      final selected =
+                                          selectable &&
+                                          _selectedJobIds.contains(item.jobId);
+                                      return _ConversationTile(
+                                        item: item,
+                                        selected: selected,
+                                        selecting: isSelecting,
+                                        onToggleSelect: () => setState(() {
+                                          if (!selectable) return;
+                                          if (selected) {
+                                            _selectedJobIds.remove(item.jobId);
+                                          } else {
+                                            _selectedJobIds.add(item.jobId);
+                                          }
+                                        }),
+                                      );
+                                    },
+                                  ),
                                   const SizedBox(height: AppSpacing.sm),
-                              itemBuilder: (_, index) {
-                                final item = filtered[index];
-                                final selectable =
-                                    item.conversationType == 'job' ||
-                                    item.conversationType == 'social';
-                                final selected =
-                                    selectable &&
-                                    _selectedJobIds.contains(item.jobId);
-                                return _ConversationTile(
-                                  item: item,
-                                  selected: selected,
-                                  selecting: isSelecting,
-                                  onToggleSelect: () => setState(() {
-                                    if (!selectable) return;
-                                    if (selected) {
-                                      _selectedJobIds.remove(item.jobId);
-                                    } else {
-                                      _selectedJobIds.add(item.jobId);
-                                    }
-                                  }),
-                                );
-                              },
+                                ],
+                              ],
                             ),
                     );
                   },

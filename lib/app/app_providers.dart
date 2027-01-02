@@ -125,6 +125,20 @@ final appLockProvider = NotifierProvider<AppLockController, bool>(
   AppLockController.new,
 );
 
+class PrivacyShieldController extends Notifier<bool> {
+  @override
+  bool build() => ref.read(appPreferencesProvider).privacyShieldEnabled;
+
+  Future<void> setEnabled(bool enabled) async {
+    state = enabled;
+    await ref.read(appPreferencesProvider).setPrivacyShieldEnabled(enabled);
+  }
+}
+
+final privacyShieldProvider = NotifierProvider<PrivacyShieldController, bool>(
+  PrivacyShieldController.new,
+);
+
 class InAppNotificationsController extends Notifier<bool> {
   @override
   bool build() => ref.read(appPreferencesProvider).inAppNotificationsEnabled;

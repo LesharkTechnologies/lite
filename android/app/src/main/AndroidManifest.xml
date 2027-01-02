@@ -55,6 +55,11 @@
                 <data android:scheme="https" android:host="ispilo.co.ke" android:pathPrefix="/places"/>
                 <data android:scheme="https" android:host="ispilo.co.ke" android:pathPrefix="/stack"/>
                 <data android:scheme="https" android:host="ispilo.co.ke" android:pathPrefix="/billing-systems"/>
+                <data android:scheme="https" android:host="ispilo.co.ke" android:pathPrefix="/rooms"/>
+                <data android:scheme="https" android:host="ispilo.co.ke" android:pathPrefix="/mall"/>
+                <data android:scheme="https" android:host="ispilo.co.ke" android:pathPrefix="/shops"/>
+                <data android:scheme="https" android:host="ispilo.co.ke" android:pathPrefix="/products"/>
+                <data android:scheme="https" android:host="ispilo.co.ke" android:pathPrefix="/listings"/>
                 <data android:scheme="https" android:host="lite.ispilo.co.ke" android:pathPrefix="/jobs"/>
                 <data android:scheme="https" android:host="lite.ispilo.co.ke" android:pathPrefix="/isps"/>
                 <data android:scheme="https" android:host="lite.ispilo.co.ke" android:pathPrefix="/providers"/>
@@ -64,6 +69,11 @@
                 <data android:scheme="https" android:host="lite.ispilo.co.ke" android:pathPrefix="/quotations"/>
                 <data android:scheme="https" android:host="lite.ispilo.co.ke" android:pathPrefix="/u"/>
                 <data android:scheme="https" android:host="lite.ispilo.co.ke" android:pathPrefix="/billing-systems"/>
+                <data android:scheme="https" android:host="lite.ispilo.co.ke" android:pathPrefix="/rooms"/>
+                <data android:scheme="https" android:host="lite.ispilo.co.ke" android:pathPrefix="/mall"/>
+                <data android:scheme="https" android:host="lite.ispilo.co.ke" android:pathPrefix="/shops"/>
+                <data android:scheme="https" android:host="lite.ispilo.co.ke" android:pathPrefix="/products"/>
+                <data android:scheme="https" android:host="lite.ispilo.co.ke" android:pathPrefix="/listings"/>
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>

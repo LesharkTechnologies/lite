@@ -17,6 +17,19 @@ class ChatRealtimeEvent {
   final Map<String, dynamic> data;
 }
 
+/// Returns true when a realtime event was echoed back from the signed-in user.
+///
+/// Realtime topics broadcast to both participants, so typing indicators must
+/// ignore events whose `user_id` matches the local user.
+bool isRealtimeEventFromCurrentUser(
+  Map<String, dynamic> data,
+  String currentUserId,
+) {
+  final actorId = '${data['user_id'] ?? ''}'.trim();
+  final me = currentUserId.trim();
+  return actorId.isNotEmpty && me.isNotEmpty && actorId == me;
+}
+
 class _BaseRealtimeSocket with WidgetsBindingObserver {
   _BaseRealtimeSocket(this._dio, this._socketPath, {this.scope}) {
     WidgetsBinding.instance.addObserver(this);
@@ -224,6 +237,23 @@ class SupportChatRealtime extends _BaseRealtimeSocket {
         dio,
         '/support/chat/${Uri.encodeComponent(threadId)}/socket',
         scope: 'support',
+      );
+
+  void sendTyping(bool typing) {
+    sendRaw({'type': typing ? 'typing' : 'stopped_typing'});
+  }
+
+  void sendMarkRead() {
+    sendRaw({'type': 'mark_read'});
+  }
+}
+
+class ChatRoomRealtime extends _BaseRealtimeSocket {
+  ChatRoomRealtime(Dio dio, String roomId)
+    : super(
+        dio,
+        '/rooms/${Uri.encodeComponent(roomId)}/socket',
+        scope: 'chat',
       );
 
   void sendTyping(bool typing) {

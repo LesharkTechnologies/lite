@@ -368,6 +368,8 @@ class SocialRepository {
     String? replyToId,
     Map<String, String>? sharedCard,
     String? clientMessageId,
+    bool viewOnce = false,
+    int ttlSeconds = 0,
   }) async {
     final res = await _dio.post<Object?>(
       '/social/conversations/$conversationId/messages',
@@ -379,6 +381,8 @@ class SocialRepository {
           'shared_card': sharedCard,
         if (clientMessageId != null && clientMessageId.isNotEmpty)
           'client_message_id': clientMessageId,
+        if (viewOnce) 'view_once': true,
+        if (ttlSeconds > 0) 'ttl_seconds': ttlSeconds,
       },
     );
     return _unwrapMap(res.data);
@@ -396,6 +400,41 @@ class SocialRepository {
       '/social/conversations/${Uri.encodeComponent(conversationId)}/mute',
       data: {'muted': muted},
     );
+  }
+
+  Future<void> toggleSocialReaction(
+    String messageId,
+    String emoji,
+    bool currentlyMine,
+  ) async {
+    final encoded = Uri.encodeComponent(messageId);
+    if (currentlyMine) {
+      await _dio.delete<Object?>(
+        '/social/messages/$encoded/reactions',
+        queryParameters: {'emoji': emoji},
+      );
+    } else {
+      await _dio.post<Object?>(
+        '/social/messages/$encoded/reactions',
+        data: {'emoji': emoji},
+      );
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> listSocialReactions(
+    String messageId,
+  ) async {
+    final res = await _dio.get<Object?>(
+      '/social/messages/${Uri.encodeComponent(messageId)}/reactions',
+    );
+    final raw = res.data;
+    final list = raw is Map && raw['data'] is List
+        ? raw['data'] as List
+        : const [];
+    return list
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList(growable: false);
   }
 
   Future<void> clearSocialConversation(String conversationId) async {
@@ -425,10 +464,125 @@ class SocialRepository {
     );
   }
 
-  Future<void> deleteSocialMessage(String messageId) async {
+  Future<void> deleteSocialMessage(
+    String messageId, {
+    bool forMe = false,
+  }) async {
     await _dio.delete<Object?>(
       '/social/messages/${Uri.encodeComponent(messageId)}',
+      queryParameters: forMe ? {'scope': 'me'} : null,
     );
+  }
+
+  Future<void> setSocialArchived(String conversationId, bool archived) async {
+    await _dio.put<Object?>(
+      '/social/conversations/${Uri.encodeComponent(conversationId)}/archive',
+      data: {'archived': archived},
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> archivedSocialConversations() async {
+    final res = await _dio.get<Object?>('/social/conversations/archived');
+    return _unwrapList(res.data);
+  }
+
+  Future<Map<String, dynamic>> getChatAutoReply() async {
+    final res = await _dio.get<Object?>('/social/chat/auto-reply');
+    return _unwrapMap(res.data);
+  }
+
+  Future<void> setChatAutoReply({
+    required bool enabled,
+    required String message,
+  }) async {
+    await _dio.put<Object?>(
+      '/social/chat/auto-reply',
+      data: {'enabled': enabled, 'message': message.trim()},
+    );
+  }
+
+  Future<Map<String, dynamic>> backupSocialChats() async {
+    final res = await _dio.get<Object?>('/social/chat/backup');
+    return _unwrapMap(res.data);
+  }
+
+  Future<void> triggerChatSync() async {
+    await _dio.post<Object?>('/social/chat/sync');
+  }
+
+  Future<List<Map<String, dynamic>>> listBroadcastChannels() async {
+    final res = await _dio.get<Object?>('/social/channels');
+    return _unwrapList(res.data);
+  }
+
+  Future<Map<String, dynamic>> createBroadcastChannel({
+    required String name,
+    String description = '',
+    String category = 'general',
+  }) async {
+    final res = await _dio.post<Object?>(
+      '/social/channels',
+      data: {
+        'name': name.trim(),
+        'description': description.trim(),
+        'category': category.trim(),
+      },
+    );
+    return _unwrapMap(res.data);
+  }
+
+  Future<void> followBroadcastChannel(String channelId) async {
+    await _dio.post<Object?>(
+      '/social/channels/${Uri.encodeComponent(channelId)}/follow',
+    );
+  }
+
+  Future<void> unfollowBroadcastChannel(String channelId) async {
+    await _dio.delete<Object?>(
+      '/social/channels/${Uri.encodeComponent(channelId)}/follow',
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> broadcastChannelMessages(
+    String channelId,
+  ) async {
+    final res = await _dio.get<Object?>(
+      '/social/channels/${Uri.encodeComponent(channelId)}/messages',
+    );
+    return _unwrapList(res.data);
+  }
+
+  Future<Map<String, dynamic>> postBroadcastMessage(
+    String channelId,
+    String body,
+  ) async {
+    final res = await _dio.post<Object?>(
+      '/social/channels/${Uri.encodeComponent(channelId)}/messages',
+      data: {'body': body.trim()},
+    );
+    return _unwrapMap(res.data);
+  }
+
+  Future<void> setSocialDisappearing(
+    String conversationId,
+    int ttlSeconds,
+  ) async {
+    await _dio.put<Object?>(
+      '/social/conversations/${Uri.encodeComponent(conversationId)}/disappearing',
+      data: {'ttl_seconds': ttlSeconds},
+    );
+  }
+
+  Future<List<String>> openViewOnceMedia(String messageId) async {
+    final res = await _dio.post<Object?>(
+      '/social/messages/${Uri.encodeComponent(messageId)}/view-once',
+    );
+    final map = _unwrapMap(res.data);
+    final raw = map['attachment_urls'];
+    if (raw is List) {
+      return raw.map((e) => e.toString()).where((s) => s.isNotEmpty).toList();
+    }
+    return const [];
   }
 
   /// Forwards an existing Social Chat or Job Chat message (reusing attachment

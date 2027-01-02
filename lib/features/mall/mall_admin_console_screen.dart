@@ -559,7 +559,7 @@ class _SponsorshipTabState extends ConsumerState<_SponsorshipTab> {
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
                       labelText: 'Price (KES)',
-                      helperText: 'Price charged via Palpluss M-Pesa',
+                      helperText: 'Price charged via M-Pesa',
                     ),
                   ),
                   const SizedBox(height: AppSpacing.xs),

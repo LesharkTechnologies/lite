@@ -96,11 +96,13 @@ class SupportLiveChatView extends ConsumerStatefulWidget {
 
 class _SupportLiveChatViewState extends ConsumerState<SupportLiveChatView> {
   final _ctrl = TextEditingController();
+  final _focusNode = FocusNode();
   final _scrollCtrl = ScrollController();
   SupportChatRealtime? _realtime;
   StreamSubscription<ChatRealtimeEvent>? _sub;
   Timer? _typingTimer;
   Timer? _selfTypingTimer;
+  DateTime? _lastTypingSentAt;
   String? _connectedThreadId;
   bool _peerTyping = false;
   bool _sending = false;
@@ -114,14 +116,30 @@ class _SupportLiveChatViewState extends ConsumerState<SupportLiveChatView> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    _focusNode.addListener(() {
+      if (!_focusNode.hasFocus) _stopSelfTyping();
+    });
+  }
+
+  @override
   void dispose() {
     _typingTimer?.cancel();
     _selfTypingTimer?.cancel();
     _sub?.cancel();
     _realtime?.close();
+    _focusNode.dispose();
     _ctrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
+  }
+
+  void _stopSelfTyping() {
+    _selfTypingTimer?.cancel();
+    _selfTypingTimer = null;
+    _lastTypingSentAt = null;
+    _realtime?.sendTyping(false);
   }
 
   void _ensureSocket(String threadId) {
@@ -178,6 +196,7 @@ class _SupportLiveChatViewState extends ConsumerState<SupportLiveChatView> {
   Future<void> _send([String? overrideText]) async {
     final text = (overrideText ?? _ctrl.text).trim();
     if (text.isEmpty || _sending) return;
+    _stopSelfTyping();
     setState(() => _sending = true);
     try {
       final repo = ref.read(supportChatRepositoryProvider);
@@ -187,7 +206,6 @@ class _SupportLiveChatViewState extends ConsumerState<SupportLiveChatView> {
         await repo.sendMessage(text);
       }
       if (overrideText == null) _ctrl.clear();
-      _realtime?.sendTyping(false);
       _refresh();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_scrollCtrl.hasClients) {
@@ -336,74 +354,95 @@ class _SupportLiveChatViewState extends ConsumerState<SupportLiveChatView> {
                       itemCount: messages.length,
                       itemBuilder: (context, index) {
                         final msg = messages[messages.length - 1 - index];
+                        final olderMsg = index + 1 < messages.length
+                            ? messages[messages.length - 2 - index]
+                            : null;
+                        final showDateSeparator =
+                            olderMsg == null ||
+                            !_sameSupportChatDay(
+                              msg.createdAt,
+                              olderMsg.createdAt,
+                            );
                         final isMine = widget.isAdmin
                             ? msg.isFromAgent
                             : !msg.isFromAgent;
-                        return Align(
-                          alignment: isMine
-                              ? Alignment.centerRight
-                              : Alignment.centerLeft,
-                          child: Container(
-                            constraints: BoxConstraints(
-                              maxWidth: widget.compact ? 260 : 480,
-                            ),
-                            margin: const EdgeInsets.only(bottom: 8),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 9,
-                            ),
-                            decoration: BoxDecoration(
-                              color: isMine
-                                  ? scheme.primaryContainer
-                                  : scheme.surfaceContainerLow,
-                              borderRadius: BorderRadius.circular(AppRadius.lg),
-                              border: Border.all(
-                                color: isMine
-                                    ? scheme.primary.withValues(alpha: 0.3)
-                                    : scheme.outlineVariant,
+                        return Column(
+                          children: [
+                            if (showDateSeparator)
+                              _SupportChatDaySeparator(date: msg.createdAt),
+                            Align(
+                              alignment: isMine
+                                  ? Alignment.centerRight
+                                  : Alignment.centerLeft,
+                              child: Container(
+                                constraints: BoxConstraints(
+                                  maxWidth: widget.compact ? 260 : 480,
+                                ),
+                                margin: const EdgeInsets.only(bottom: 8),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 9,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isMine
+                                      ? scheme.primaryContainer
+                                      : scheme.surfaceContainerLow,
+                                  borderRadius: BorderRadius.circular(
+                                    AppRadius.lg,
+                                  ),
+                                  border: Border.all(
+                                    color: isMine
+                                        ? scheme.primary.withValues(alpha: 0.3)
+                                        : scheme.outlineVariant,
+                                  ),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      msg.isFromAgent
+                                          ? 'Agent'
+                                          : (msg.senderLabel.isEmpty
+                                                ? 'Customer'
+                                                : msg.senderLabel),
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w700,
+                                            color: isMine
+                                                ? scheme.onPrimaryContainer
+                                                : scheme.primary,
+                                          ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      msg.body,
+                                      style: theme.textTheme.bodyMedium
+                                          ?.copyWith(
+                                            color: isMine
+                                                ? scheme.onPrimaryContainer
+                                                : scheme.onSurface,
+                                          ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      DateFormat('h:mm a').format(
+                                        msg.createdAt.toLocal(),
+                                      ),
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(
+                                            fontSize: 10,
+                                            color: (isMine
+                                                    ? scheme
+                                                          .onPrimaryContainer
+                                                    : scheme.onSurfaceVariant)
+                                                .withValues(alpha: 0.75),
+                                          ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  msg.isFromAgent
-                                      ? 'Agent'
-                                      : (msg.senderLabel.isEmpty
-                                          ? 'Customer'
-                                          : msg.senderLabel),
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    fontWeight: FontWeight.w700,
-                                    color: isMine
-                                        ? scheme.onPrimaryContainer
-                                        : scheme.primary,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  msg.body,
-                                  style: theme.textTheme.bodyMedium?.copyWith(
-                                    color: isMine
-                                        ? scheme.onPrimaryContainer
-                                        : scheme.onSurface,
-                                  ),
-                                ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  DateFormat('h:mm a').format(
-                                    msg.createdAt.toLocal(),
-                                  ),
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    fontSize: 10,
-                                    color: (isMine
-                                            ? scheme.onPrimaryContainer
-                                            : scheme.onSurfaceVariant)
-                                        .withValues(alpha: 0.75),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
+                          ],
                         );
                       },
                     ),
@@ -468,16 +507,30 @@ class _SupportLiveChatViewState extends ConsumerState<SupportLiveChatView> {
                     Expanded(
                       child: TextField(
                         controller: _ctrl,
+                        focusNode: _focusNode,
                         minLines: 1,
                         maxLines: 4,
                         keyboardType: TextInputType.multiline,
                         textInputAction: TextInputAction.newline,
                         onChanged: (v) {
-                          _realtime?.sendTyping(v.trim().isNotEmpty);
+                          if (v.trim().isEmpty) {
+                            _stopSelfTyping();
+                            return;
+                          }
+                          final now = DateTime.now();
+                          if (_lastTypingSentAt == null ||
+                              now.difference(_lastTypingSentAt!) >=
+                                  const Duration(milliseconds: 2500)) {
+                            _lastTypingSentAt = now;
+                            _realtime?.sendTyping(true);
+                          }
                           _selfTypingTimer?.cancel();
                           _selfTypingTimer = Timer(
                             const Duration(seconds: 3),
-                            () => _realtime?.sendTyping(false),
+                            () {
+                              _lastTypingSentAt = null;
+                              _realtime?.sendTyping(false);
+                            },
                           );
                         },
                         decoration: InputDecoration(
@@ -524,6 +577,51 @@ class _SupportLiveChatViewState extends ConsumerState<SupportLiveChatView> {
           ],
         );
       },
+    );
+  }
+}
+
+bool _sameSupportChatDay(DateTime a, DateTime b) {
+  final al = a.toLocal();
+  final bl = b.toLocal();
+  return al.year == bl.year && al.month == bl.month && al.day == bl.day;
+}
+
+class _SupportChatDaySeparator extends StatelessWidget {
+  const _SupportChatDaySeparator({required this.date});
+
+  final DateTime date;
+
+  @override
+  Widget build(BuildContext context) {
+    final local = date.toLocal();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(local.year, local.month, local.day);
+    final label = day == today
+        ? 'Today'
+        : day == today.subtract(const Duration(days: 1))
+        ? 'Yesterday'
+        : DateFormat('EEE, MMM d, y').format(local);
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        children: [
+          Expanded(child: Divider(color: scheme.outlineVariant)),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Text(
+              label,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          Expanded(child: Divider(color: scheme.outlineVariant)),
+        ],
+      ),
     );
   }
 }

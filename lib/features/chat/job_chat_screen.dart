@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,6 +12,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:record/record.dart';
 import 'package:video_player/video_player.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/cache/media_local_store.dart';
 import '../../core/cache/video_file_controller.dart';
@@ -18,6 +20,8 @@ import '../../core/network/connectivity_service.dart';
 import '../../core/security/input_validators.dart';
 import '../../theme/app_tokens.dart';
 import '../../widgets/app_back_button.dart';
+import '../../widgets/ispilo_share_sheet.dart';
+import '../../widgets/media_viewer_sheet.dart';
 import '../../widgets/skeletons.dart';
 import '../../widgets/system_state_view.dart';
 import 'data/job_chat_repository.dart';
@@ -51,28 +55,34 @@ class _PendingChatMedia {
   final String key;
   final XFile file;
   bool uploading = false;
+  CancelToken? cancelToken;
   String? error;
 }
 
 class _JobChatScreenState extends ConsumerState<JobChatScreen> {
   final _message = TextEditingController();
+  final _messageFocus = FocusNode();
   final _scrollCtrl = ScrollController();
   bool _sending = false;
   String? _sendError;
   final List<String> _attachmentUrls = [];
   final List<_PendingChatMedia> _pendingMedia = [];
   Timer? _mediaRetryTimer;
+  Timer? _draftTimer;
+  bool _uploadCancelled = false;
   List<PendingChatMessage> _pendingOutbox = const [];
   bool _uploading = false;
   MediaTransferProgress? _uploadProgress;
   bool _recording = false;
   Duration _recordingElapsed = Duration.zero;
   Timer? _recordingTimer;
+  double _recordingSlideDx = 0;
   String? _pendingVoicePath;
   AudioPlayer? _previewPlayer;
   bool _previewPlaying = false;
   Duration _previewPosition = Duration.zero;
   Duration _previewDuration = Duration.zero;
+  double _previewSpeed = 1.0;
   StreamSubscription<Duration>? _previewPosSub;
   StreamSubscription<PlayerState>? _previewStateSub;
   bool _loadingOlderBatch = false;
@@ -86,13 +96,20 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
   Timer? _peerRecordingTimer;
   Timer? _selfTypingTimer;
   DateTime? _lastTypingSentAt;
+  String _myUserId = '';
   bool _peerTyping = false;
   bool _peerRecording = false;
   final Set<String> _selectedIds = <String>{};
 
+  String get _draftKey => 'job_chat_draft_${widget.jobId}';
+
   @override
   void initState() {
     super.initState();
+    _loadDraft();
+    _messageFocus.addListener(() {
+      if (!_messageFocus.hasFocus) _stopSelfTyping();
+    });
     _scrollCtrl.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -116,19 +133,25 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
   }
 
   Future<void> _startRealtime() async {
+    if (_myUserId.isEmpty) {
+      try {
+        final profile = await ref.read(currentProfileProvider.future);
+        _myUserId = profile.userId.trim();
+      } catch (_) {}
+    }
+    if (!mounted) return;
     final realtime = ChatRealtime(ref.read(safeDioProvider), widget.jobId);
     _realtime = realtime;
     _liveSubscription = realtime.events.listen((event) {
       if (!mounted) return;
-      final currentUserId = ref
-          .read(currentProfileProvider)
-          .asData
-          ?.value
-          .userId;
+      final currentUserId = _myUserId.isNotEmpty
+          ? _myUserId
+          : ref.read(currentProfileProvider).asData?.value.userId.trim() ?? '';
       if (event.type == 'chat_message') {
         ref.invalidate(jobChatMessagesProvider(widget.jobId));
         final senderId = event.data['sender_id']?.toString();
-        if (senderId != null && senderId != currentUserId) {
+        if (senderId != null &&
+            (currentUserId.isEmpty || senderId != currentUserId)) {
           if (realtime.isConnected) {
             realtime.sendMarkRead();
           } else {
@@ -141,27 +164,27 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
       } else if (event.type == 'chat_read' || event.type == 'chat_deleted') {
         ref.invalidate(jobChatMessagesProvider(widget.jobId));
       } else if (event.type == 'typing') {
-        if (event.data['user_id']?.toString() == currentUserId) return;
+        if (isRealtimeEventFromCurrentUser(event.data, currentUserId)) return;
         setState(() => _peerTyping = true);
         _peerTypingTimer?.cancel();
         _peerTypingTimer = Timer(const Duration(seconds: 3), () {
           if (mounted) setState(() => _peerTyping = false);
         });
       } else if (event.type == 'stopped_typing') {
-        if (event.data['user_id']?.toString() == currentUserId) return;
+        if (isRealtimeEventFromCurrentUser(event.data, currentUserId)) return;
         _peerTypingTimer?.cancel();
-        setState(() => _peerTyping = false);
+        if (mounted) setState(() => _peerTyping = false);
       } else if (event.type == 'recording') {
-        if (event.data['user_id']?.toString() == currentUserId) return;
+        if (isRealtimeEventFromCurrentUser(event.data, currentUserId)) return;
         setState(() => _peerRecording = true);
         _peerRecordingTimer?.cancel();
         _peerRecordingTimer = Timer(const Duration(seconds: 6), () {
           if (mounted) setState(() => _peerRecording = false);
         });
       } else if (event.type == 'stopped_recording') {
-        if (event.data['user_id']?.toString() == currentUserId) return;
+        if (isRealtimeEventFromCurrentUser(event.data, currentUserId)) return;
         _peerRecordingTimer?.cancel();
-        setState(() => _peerRecording = false);
+        if (mounted) setState(() => _peerRecording = false);
       }
     });
     await realtime.connect();
@@ -211,6 +234,51 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
     }
   }
 
+  Future<void> _loadDraft() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_draftKey) ?? '';
+      if (!mounted || saved.isEmpty || _message.text.isNotEmpty) return;
+      _message.text = saved;
+      _message.selection = TextSelection.collapsed(offset: saved.length);
+    } catch (_) {}
+  }
+
+  void _scheduleDraftSave(String value) {
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 350), () {
+      _persistDraft(value);
+    });
+  }
+
+  Future<void> _persistDraft(String value) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final trimmed = value.trim();
+      if (trimmed.isEmpty) {
+        await prefs.remove(_draftKey);
+      } else {
+        await prefs.setString(_draftKey, trimmed);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _clearDraft() async {
+    _draftTimer?.cancel();
+    _draftTimer = null;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_draftKey);
+    } catch (_) {}
+  }
+
+  void _stopSelfTyping() {
+    _selfTypingTimer?.cancel();
+    _selfTypingTimer = null;
+    _lastTypingSentAt = null;
+    _realtime?.sendTyping(false);
+  }
+
   Future<void> _loadOutbox() async {
     final all = await ref.read(chatOutboxProvider).read();
     if (!mounted) return;
@@ -223,8 +291,19 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
 
   @override
   void dispose() {
+    _draftTimer?.cancel();
+    final draft = _message.text.trim();
+    if (draft.isEmpty) {
+      unawaited(_clearDraft());
+    } else {
+      unawaited(_persistDraft(draft));
+    }
+    for (final item in _pendingMedia) {
+      item.cancelToken?.cancel('disposed');
+    }
     _scrollCtrl.removeListener(_onScroll);
     _scrollCtrl.dispose();
+    _messageFocus.dispose();
     _message.dispose();
     _syncTimer?.cancel();
     _mediaRetryTimer?.cancel();
@@ -242,6 +321,7 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
   }
 
   Future<void> _send() async {
+    _stopSelfTyping();
     if (_pendingMedia.isNotEmpty) {
       if (mounted) {
         setState(() {
@@ -278,6 +358,7 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
           .add(widget.jobId, body, attachments);
       if (!mounted) return;
       _message.clear();
+      unawaited(_clearDraft());
       setState(() {
         _attachmentUrls.clear();
         _pendingOutbox = [..._pendingOutbox, pending!];
@@ -335,21 +416,34 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
 
   Future<void> _retryPendingMedia({required bool failedOnly}) async {
     if (_uploading) return;
+    _uploadCancelled = false;
     final items = _pendingMedia
         .where((item) => !failedOnly || item.error != null)
         .toList(growable: false);
     for (final item in items) {
-      if (!mounted || !_pendingMedia.contains(item)) return;
+      if (!mounted || !_pendingMedia.contains(item) || _uploadCancelled) break;
       await _uploadPendingMedia(item);
     }
+    _uploadCancelled = false;
+  }
+
+  bool _isUploadCancel(Object error, _PendingChatMedia item) {
+    return _uploadCancelled ||
+        (item.cancelToken?.isCancelled ?? false) ||
+        (error is MediaUploadFailure &&
+            error.message.toLowerCase().contains('cancel')) ||
+        (error is DioException && error.type == DioExceptionType.cancel);
   }
 
   Future<void> _uploadPendingMedia(_PendingChatMedia item) async {
     if (_uploading || item.uploading) return;
+    final cancelToken = CancelToken();
     setState(() {
       item.uploading = true;
+      item.cancelToken = cancelToken;
       item.error = null;
       _uploading = true;
+      _uploadCancelled = false;
       _uploadProgress = null;
     });
     try {
@@ -358,6 +452,7 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
           .upload(
             item.file,
             MediaKind.chat,
+            cancelToken: cancelToken,
             onTransferProgress: (progress) {
               if (mounted) setState(() => _uploadProgress = progress);
             },
@@ -369,13 +464,27 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
         });
       }
     } on MediaUploadFailure catch (failure) {
+      final cancelled = _isUploadCancel(failure, item);
       if (mounted) {
         setState(() {
-          item.error = failure.message;
-          _sendError = 'Media upload failed. Tap the red retry button.';
+          item.error = cancelled ? null : failure.message;
+          _sendError = cancelled
+              ? 'Upload cancelled. Tap upload to resume.'
+              : 'Media upload failed. Tap the red retry button.';
+        });
+      }
+    } on DioException catch (error) {
+      final cancelled = _isUploadCancel(error, item);
+      if (mounted) {
+        setState(() {
+          item.error = cancelled ? null : 'Upload failed. Check your connection.';
+          _sendError = cancelled
+              ? 'Upload cancelled. Tap upload to resume.'
+              : 'Media upload failed. Tap the red retry button.';
         });
       }
     } finally {
+      item.cancelToken = null;
       if (mounted) {
         setState(() {
           item.uploading = false;
@@ -494,6 +603,90 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
     }
   }
 
+  Future<void> _copyMessages(List<JobChatMessage> messages) async {
+    final text = messages
+        .map((m) => m.body.trim())
+        .where((m) => m.isNotEmpty)
+        .join('\n\n');
+    if (text.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No text to copy from selected messages.')),
+        );
+      }
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            messages.length == 1
+                ? 'Message copied'
+                : '${messages.length} messages copied',
+          ),
+        ),
+      );
+    }
+  }
+
+  void _forwardMessages(List<JobChatMessage> messages) {
+    final forwardable = messages
+        .where((m) => m.id.isNotEmpty && !m.id.startsWith('pending-'))
+        .toList(growable: false);
+    if (forwardable.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Wait for the message to finish sending before forwarding.'),
+        ),
+      );
+      return;
+    }
+    final ids = forwardable.map((m) => m.id).toList(growable: false);
+    final preview = forwardable
+        .map((m) => m.body.trim())
+        .where((m) => m.isNotEmpty)
+        .take(2)
+        .join(' · ');
+    var attachments = 0;
+    for (final m in forwardable) {
+      attachments += m.attachmentUrls.length;
+    }
+    ChatForwardSheet.show(
+      context,
+      sourceType: 'job',
+      sourceMessageId: ids.first,
+      sourceMessageIds: ids,
+      previewText: ids.length > 1
+          ? '${ids.length} selected messages${preview.isEmpty ? '' : ' · $preview'}'
+          : (preview.isEmpty ? 'Attachment' : preview),
+      attachmentCount: attachments,
+    );
+  }
+
+  void _shareMessages(List<JobChatMessage> messages) {
+    final lines = messages
+        .map((m) => m.body.trim())
+        .where((m) => m.isNotEmpty)
+        .toList(growable: false);
+    if (lines.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No text to share from selected messages.'),
+        ),
+      );
+      return;
+    }
+    IspiloShareSheet.show(
+      context,
+      category: 'CHAT',
+      title: 'Shared from ISPilo Job Chat',
+      subtitle: '${messages.length} message${messages.length == 1 ? '' : 's'}',
+      url: 'https://ispilo.co.ke',
+      shareText: lines.join('\n\n'),
+    );
+  }
+
   Future<void> _showMessageActions(
     BuildContext context,
     JobChatMessage message, {
@@ -527,6 +720,12 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
                 title: const Text('Copy message'),
                 onTap: () => Navigator.pop(sheetCtx, 'copy'),
               ),
+            if (hasText)
+              ListTile(
+                leading: const Icon(Icons.ios_share_rounded),
+                title: const Text('Share message'),
+                onTap: () => Navigator.pop(sheetCtx, 'share'),
+              ),
             ListTile(
               leading: Icon(
                 Icons.delete_outline_rounded,
@@ -556,13 +755,7 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
     );
     if (!mounted || !context.mounted || action == null) return;
     if (action == 'forward') {
-      await ChatForwardSheet.show(
-        context,
-        sourceType: 'job',
-        sourceMessageId: message.id,
-        previewText: message.body,
-        attachmentCount: message.attachmentUrls.length,
-      );
+      _forwardMessages([message]);
       return;
     }
     if (action == 'select') {
@@ -570,11 +763,11 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
       return;
     }
     if (action == 'copy') {
-      await Clipboard.setData(ClipboardData(text: message.body));
-      if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('Message copied')));
-      }
+      await _copyMessages([message]);
+      return;
+    }
+    if (action == 'share') {
+      _shareMessages([message]);
       return;
     }
     if ((action == 'delete_me' || action == 'delete_everyone') &&
@@ -632,7 +825,12 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
       _recordingTimer?.cancel();
       final path = await _recorder.stop();
       _realtime?.sendRecording(false);
-      if (mounted) setState(() => _recording = false);
+      if (mounted) {
+        setState(() {
+          _recording = false;
+          _recordingSlideDx = 0;
+        });
+      }
       if (path != null && path.isNotEmpty) {
         await _loadVoicePreview(path);
       }
@@ -664,6 +862,7 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
       setState(() {
         _recording = true;
         _recordingElapsed = Duration.zero;
+        _recordingSlideDx = 0;
         _sendError = null;
       });
     }
@@ -683,8 +882,26 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
       setState(() {
         _recording = false;
         _recordingElapsed = Duration.zero;
+        _recordingSlideDx = 0;
       });
     }
+  }
+
+  Future<void> _cyclePreviewSpeed() async {
+    final next = _previewSpeed == 1.0
+        ? 1.5
+        : (_previewSpeed == 1.5 ? 2.0 : 1.0);
+    setState(() => _previewSpeed = next);
+    await _previewPlayer?.setSpeed(next);
+  }
+
+  Future<void> _seekPreview(Duration position) async {
+    final player = _previewPlayer;
+    if (player == null) return;
+    final maxMs = _previewDuration.inMilliseconds;
+    if (maxMs <= 0) return;
+    final clamped = position.inMilliseconds.clamp(0, maxMs);
+    await player.seek(Duration(milliseconds: clamped));
   }
 
   Future<void> _loadVoicePreview(String path) async {
@@ -717,12 +934,14 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
       await player.dispose();
       return;
     }
+    await player.setSpeed(1.0);
     setState(() {
       _pendingVoicePath = path;
       _previewPlayer = player;
       _previewPlaying = false;
       _previewPosition = Duration.zero;
       _previewDuration = player.duration ?? _recordingElapsed;
+      _previewSpeed = 1.0;
     });
   }
 
@@ -737,6 +956,7 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
         _previewPlaying = false;
         _previewPosition = Duration.zero;
         _previewDuration = Duration.zero;
+        _previewSpeed = 1.0;
       });
     }
   }
@@ -758,6 +978,12 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
     final mins = d.inMinutes;
     final secs = (d.inSeconds % 60).toString().padLeft(2, '0');
     return '$mins:$secs';
+  }
+
+  double get _previewFraction {
+    if (_previewDuration.inMilliseconds <= 0) return 0;
+    return (_previewPosition.inMilliseconds / _previewDuration.inMilliseconds)
+        .clamp(0.0, 1.0);
   }
 
   Future<void> _uploadFile(XFile file) async {
@@ -836,6 +1062,33 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
               ),
               title: Text('${_selectedIds.length} selected'),
               actions: [
+                IconButton(
+                  tooltip: 'Copy selected',
+                  onPressed: () {
+                    final selected = List<JobChatMessage>.of(selectedMessages);
+                    setState(() => _selectedIds.clear());
+                    _copyMessages(selected);
+                  },
+                  icon: const Icon(Icons.copy_rounded),
+                ),
+                IconButton(
+                  tooltip: 'Forward selected',
+                  onPressed: () {
+                    final selected = List<JobChatMessage>.of(selectedMessages);
+                    setState(() => _selectedIds.clear());
+                    _forwardMessages(selected);
+                  },
+                  icon: const Icon(Icons.shortcut_rounded),
+                ),
+                IconButton(
+                  tooltip: 'Share selected',
+                  onPressed: () {
+                    final selected = List<JobChatMessage>.of(selectedMessages);
+                    setState(() => _selectedIds.clear());
+                    _shareMessages(selected);
+                  },
+                  icon: const Icon(Icons.ios_share_rounded),
+                ),
                 IconButton(
                   tooltip: 'Delete selected',
                   onPressed: () => _confirmAndDeleteMessages(
@@ -1208,6 +1461,48 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
                                         : scheme.onSurfaceVariant,
                                   ),
                                 ),
+                                if (item.uploading)
+                                  Positioned(
+                                    left: 0,
+                                    top: 0,
+                                    right: 0,
+                                    bottom: 0,
+                                    child: Center(
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        value:
+                                            _uploadProgress?.totalBytes !=
+                                                null &&
+                                            _uploadProgress!.totalBytes > 0
+                                            ? _uploadProgress!.fraction
+                                            : null,
+                                      ),
+                                    ),
+                                  ),
+                                if (item.uploading)
+                                  Positioned(
+                                    right: 0,
+                                    top: 0,
+                                    child: IconButton.filled(
+                                      tooltip: 'Cancel upload',
+                                      onPressed: () {
+                                        _uploadCancelled = true;
+                                        item.cancelToken?.cancel(
+                                          'Upload cancelled',
+                                        );
+                                      },
+                                      style: IconButton.styleFrom(
+                                        backgroundColor: scheme.error,
+                                        foregroundColor: scheme.onError,
+                                        minimumSize: const Size(26, 26),
+                                        padding: EdgeInsets.zero,
+                                      ),
+                                      icon: const Icon(
+                                        Icons.close_rounded,
+                                        size: 14,
+                                      ),
+                                    ),
+                                  ),
                                 Positioned(
                                   right: 0,
                                   bottom: 0,
@@ -1254,65 +1549,97 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
                       const SizedBox(height: 8),
                     ],
                     if (_recording) ...[
-                      Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
-                          color: scheme.errorContainer.withValues(alpha: 0.45),
-                          borderRadius: BorderRadius.circular(AppRadius.md),
-                          border: Border.all(
-                            color: scheme.error.withValues(alpha: 0.4),
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.mic_rounded,
-                              color: scheme.error,
-                              size: 20,
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onHorizontalDragUpdate: (details) {
+                          if (!_recording) return;
+                          setState(() {
+                            _recordingSlideDx =
+                                (_recordingSlideDx + details.delta.dx).clamp(
+                                  -160.0,
+                                  0.0,
+                                );
+                          });
+                        },
+                        onHorizontalDragEnd: (_) {
+                          if (!_recording) return;
+                          final shouldCancel = _recordingSlideDx <= -90;
+                          setState(() => _recordingSlideDx = 0);
+                          if (shouldCancel) _cancelRecording();
+                        },
+                        child: Transform.translate(
+                          offset: Offset(_recordingSlideDx, 0),
+                          child: Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
                             ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    'Recording ${_fmtDuration(_recordingElapsed)}',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelMedium
-                                        ?.copyWith(
-                                          fontWeight: FontWeight.w700,
-                                          color: scheme.error,
-                                        ),
-                                  ),
-                                  Text(
-                                    'Noise cancellation active',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelSmall
-                                        ?.copyWith(
-                                          color: scheme.onSurfaceVariant,
-                                        ),
-                                  ),
-                                ],
+                            decoration: BoxDecoration(
+                              color: (_recordingSlideDx <= -90
+                                      ? scheme.errorContainer
+                                      : scheme.errorContainer.withValues(
+                                          alpha: 0.45,
+                                        )),
+                              borderRadius: BorderRadius.circular(AppRadius.md),
+                              border: Border.all(
+                                color: scheme.error.withValues(alpha: 0.4),
                               ),
                             ),
-                            IconButton(
-                              tooltip: 'Discard recording',
-                              onPressed: _cancelRecording,
-                              icon: const Icon(Icons.delete_outline_rounded),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.mic_rounded,
+                                  color: scheme.error,
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        'Recording ${_fmtDuration(_recordingElapsed)}',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelMedium
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w700,
+                                              color: scheme.error,
+                                            ),
+                                      ),
+                                      Text(
+                                        _recordingSlideDx <= -90
+                                            ? 'Release to cancel recording'
+                                            : 'Slide left to cancel · Noise cancellation active',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelSmall
+                                            ?.copyWith(
+                                              color: _recordingSlideDx <= -90
+                                                  ? scheme.error
+                                                  : scheme.onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Discard recording',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: _cancelRecording,
+                                  icon: const Icon(Icons.delete_outline_rounded),
+                                ),
+                                FilledButton.tonalIcon(
+                                  onPressed: _toggleRecording,
+                                  icon: const Icon(Icons.stop_rounded, size: 18),
+                                  label: const Text('Preview'),
+                                ),
+                              ],
                             ),
-                            FilledButton.tonalIcon(
-                              onPressed: _toggleRecording,
-                              icon: const Icon(Icons.stop_rounded, size: 18),
-                              label: const Text('Preview'),
-                            ),
-                          ],
+                          ),
                         ),
                       ),
                     ] else if (_pendingVoicePath != null) ...[
@@ -1327,73 +1654,162 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
                           borderRadius: BorderRadius.circular(AppRadius.md),
                           border: Border.all(color: scheme.outlineVariant),
                         ),
-                        child: Row(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            IconButton.filledTonal(
-                              tooltip: _previewPlaying
-                                  ? 'Pause'
-                                  : 'Play preview',
-                              onPressed: () {
-                                final p = _previewPlayer;
-                                if (p == null) return;
-                                if (_previewPlaying) {
-                                  p.pause();
-                                } else {
-                                  p.play();
-                                }
-                              },
-                              icon: Icon(
-                                _previewPlaying
-                                    ? Icons.pause_rounded
-                                    : Icons.play_arrow_rounded,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    'Voice note preview (local)',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelMedium
-                                        ?.copyWith(fontWeight: FontWeight.w700),
+                            Row(
+                              children: [
+                                IconButton.filledTonal(
+                                  tooltip: _previewPlaying
+                                      ? 'Pause'
+                                      : 'Play preview',
+                                  style: IconButton.styleFrom(
+                                    minimumSize: const Size(40, 40),
+                                    padding: EdgeInsets.zero,
                                   ),
-                                  Text(
-                                    '${_fmtDuration(_previewPosition)} / ${_fmtDuration(_previewDuration)}',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelSmall
-                                        ?.copyWith(
-                                          color: scheme.onSurfaceVariant,
-                                        ),
+                                  onPressed: () {
+                                    final p = _previewPlayer;
+                                    if (p == null) return;
+                                    if (_previewPlaying) {
+                                      p.pause();
+                                    } else {
+                                      p.play();
+                                    }
+                                  },
+                                  icon: Icon(
+                                    _previewPlaying
+                                        ? Icons.pause_rounded
+                                        : Icons.play_arrow_rounded,
                                   ),
-                                ],
-                              ),
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        'Voice note preview (local)',
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelMedium
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                      ),
+                                      Row(
+                                        children: [
+                                          Text(
+                                            '${_fmtDuration(_previewPosition)} / ${_fmtDuration(_previewDuration)}',
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .labelSmall
+                                                ?.copyWith(
+                                                  color:
+                                                      scheme.onSurfaceVariant,
+                                                ),
+                                          ),
+                                          const Spacer(),
+                                          TextButton(
+                                            style: TextButton.styleFrom(
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 6,
+                                              ),
+                                              minimumSize: const Size(34, 28),
+                                              tapTargetSize:
+                                                  MaterialTapTargetSize
+                                                      .shrinkWrap,
+                                            ),
+                                            onPressed: _cyclePreviewSpeed,
+                                            child: Text(
+                                              '${_previewSpeed == _previewSpeed.roundToDouble() ? _previewSpeed.toInt() : _previewSpeed}x',
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w800,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Delete voice note',
+                                  visualDensity: VisualDensity.compact,
+                                  constraints: const BoxConstraints(
+                                    minWidth: 36,
+                                    minHeight: 36,
+                                  ),
+                                  padding: EdgeInsets.zero,
+                                  onPressed: _uploading
+                                      ? null
+                                      : _discardVoicePreview,
+                                  icon: Icon(
+                                    Icons.delete_outline_rounded,
+                                    color: scheme.error,
+                                  ),
+                                ),
+                                const SizedBox(width: 2),
+                                FilledButton.icon(
+                                  style: FilledButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                    ),
+                                    minimumSize: const Size(0, 34),
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  onPressed: _uploading || _sending
+                                      ? null
+                                      : () async {
+                                          await _sendPendingVoiceNote();
+                                          if (_attachmentUrls.isNotEmpty) {
+                                            await _send();
+                                          }
+                                        },
+                                  icon: const Icon(Icons.send_rounded, size: 15),
+                                  label: const Text('Send'),
+                                ),
+                              ],
                             ),
-                            IconButton(
-                              tooltip: 'Delete voice note',
-                              onPressed: _uploading
-                                  ? null
-                                  : _discardVoicePreview,
-                              icon: Icon(
-                                Icons.delete_outline_rounded,
-                                color: scheme.error,
+                            const SizedBox(height: 4),
+                            _VoiceWaveform(progress: _previewFraction),
+                            SliderTheme(
+                              data: SliderTheme.of(context).copyWith(
+                                trackHeight: 2,
+                                thumbShape: const RoundSliderThumbShape(
+                                  enabledThumbRadius: 5,
+                                ),
+                                overlayShape: const RoundSliderOverlayShape(
+                                  overlayRadius: 10,
+                                ),
                               ),
-                            ),
-                            FilledButton.icon(
-                              onPressed: _uploading || _sending
-                                  ? null
-                                  : () async {
-                                      await _sendPendingVoiceNote();
-                                      if (_attachmentUrls.isNotEmpty) {
-                                        await _send();
-                                      }
-                                    },
-                              icon: const Icon(Icons.send_rounded, size: 16),
-                              label: const Text('Send'),
+                              child: SizedBox(
+                                height: 24,
+                                child: Slider(
+                                  value: _previewDuration.inMilliseconds > 0
+                                      ? _previewPosition.inMilliseconds
+                                            .clamp(
+                                              0,
+                                              _previewDuration.inMilliseconds,
+                                            )
+                                            .toDouble()
+                                      : 0,
+                                  max: _previewDuration.inMilliseconds > 0
+                                      ? _previewDuration.inMilliseconds.toDouble()
+                                      : 1,
+                                  onChanged:
+                                      _previewPlayer != null &&
+                                          _previewDuration.inMilliseconds > 0
+                                      ? (v) => _seekPreview(
+                                          Duration(milliseconds: v.round()),
+                                        )
+                                      : null,
+                                ),
+                              ),
                             ),
                           ],
                         ),
@@ -1458,28 +1874,33 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
                         Expanded(
                           child: TextField(
                             controller: _message,
+                            focusNode: _messageFocus,
                             minLines: 1,
                             maxLines: 5,
                             maxLength: 4000,
                             keyboardType: TextInputType.multiline,
                             textInputAction: TextInputAction.newline,
                             onChanged: (value) {
-                              final now = DateTime.now();
-                              if (value.trim().isNotEmpty &&
-                                  (_lastTypingSentAt == null ||
-                                      now.difference(_lastTypingSentAt!) >=
-                                          const Duration(milliseconds: 2500))) {
-                                _lastTypingSentAt = now;
-                                _realtime?.sendTyping(true);
+                              _scheduleDraftSave(value);
+                              if (value.trim().isEmpty) {
+                                _stopSelfTyping();
+                              } else {
+                                final now = DateTime.now();
+                                if (_lastTypingSentAt == null ||
+                                    now.difference(_lastTypingSentAt!) >=
+                                        const Duration(milliseconds: 2500)) {
+                                  _lastTypingSentAt = now;
+                                  _realtime?.sendTyping(true);
+                                }
+                                _selfTypingTimer?.cancel();
+                                _selfTypingTimer = Timer(
+                                  const Duration(milliseconds: 2500),
+                                  () {
+                                    _lastTypingSentAt = null;
+                                    _realtime?.sendTyping(false);
+                                  },
+                                );
                               }
-                              _selfTypingTimer?.cancel();
-                              _selfTypingTimer = Timer(
-                                const Duration(milliseconds: 2500),
-                                () {
-                                  _lastTypingSentAt = null;
-                                  _realtime?.sendTyping(false);
-                                },
-                              );
                               if (_sendError != null) {
                                 setState(() => _sendError = null);
                               }
@@ -1509,7 +1930,7 @@ class _JobChatScreenState extends ConsumerState<JobChatScreen> {
                       ],
                     ),
                     Text(
-                      'Text, images, short videos and voice notes are stored securely. Up to 5 attachments.',
+                      'Text, images, PDF documents, short videos and voice notes are stored securely. Up to 5 attachments.',
                       style: Theme.of(context).textTheme.labelSmall
                           ?.copyWith(color: scheme.onSurfaceVariant),
                     ),
@@ -1591,10 +2012,7 @@ class _ChatBubble extends StatelessWidget {
             : MainAxisAlignment.start,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          if (!mine) ...[
-            avatarWidget,
-            const SizedBox(width: 8),
-          ],
+          if (!mine) ...[avatarWidget, const SizedBox(width: 8)],
           Flexible(
             child: ConstrainedBox(
               constraints: BoxConstraints(
@@ -1605,88 +2023,91 @@ class _ChatBubble extends StatelessWidget {
                   horizontal: AppSpacing.md,
                   vertical: AppSpacing.sm,
                 ),
-          decoration: BoxDecoration(
-            color: background,
-            borderRadius: BorderRadius.only(
-              topLeft: const Radius.circular(AppRadius.lg),
-              topRight: const Radius.circular(AppRadius.lg),
-              bottomLeft: Radius.circular(mine ? AppRadius.lg : AppRadius.xs),
-              bottomRight: Radius.circular(mine ? AppRadius.xs : AppRadius.lg),
-            ),
-            border: mine ? null : Border.all(color: scheme.outlineVariant),
-            boxShadow: [
-              BoxShadow(
-                color: scheme.shadow.withValues(alpha: 0.045),
-                blurRadius: 12,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (message.isForwarded)
-                ForwardedMessageBanner(
-                  fromUserId: message.forwardedFromUserId,
-                  fromHandle: message.forwardedFromHandle,
-                  fromRole: message.forwardedFromRole,
-                  fromTechId: message.forwardedFromTechId,
-                  forwardCount: message.forwardCount,
-                ),
-              if (!mine && message.senderName.isNotEmpty) ...[
-                Text(
-                  message.senderName,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: scheme.primary,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.xs),
-              ],
-              if (message.body.trim().isNotEmpty)
-                Text(
-                  message.body,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: foreground,
-                  ),
-                ),
-              if (message.attachmentUrls.isNotEmpty) ...[
-                const SizedBox(height: AppSpacing.sm),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final raw in message.attachmentUrls)
-                      if (UrlAllowlist.parse(raw) case final uri?)
-                        _ChatAttachment(uri: uri),
-                  ],
-                ),
-              ],
-              if (date.isNotEmpty) ...[
-                const SizedBox(height: AppSpacing.xs),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: Text(
-                    mine
-                        ? '$date  ${message.readAt == null ? '✓' : '✓✓'}'
-                        : date,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: mine
-                          ? scheme.onPrimaryContainer
-                          : scheme.onSurfaceVariant,
+                decoration: BoxDecoration(
+                  color: background,
+                  borderRadius: BorderRadius.only(
+                    topLeft: const Radius.circular(AppRadius.lg),
+                    topRight: const Radius.circular(AppRadius.lg),
+                    bottomLeft: Radius.circular(
+                      mine ? AppRadius.lg : AppRadius.xs,
+                    ),
+                    bottomRight: Radius.circular(
+                      mine ? AppRadius.xs : AppRadius.lg,
                     ),
                   ),
+                  border: mine
+                      ? null
+                      : Border.all(color: scheme.outlineVariant),
+                  boxShadow: [
+                    BoxShadow(
+                      color: scheme.shadow.withValues(alpha: 0.045),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
                 ),
-              ],
-            ],
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (message.isForwarded)
+                      ForwardedMessageBanner(
+                        fromUserId: message.forwardedFromUserId,
+                        fromHandle: message.forwardedFromHandle,
+                        fromRole: message.forwardedFromRole,
+                        fromTechId: message.forwardedFromTechId,
+                        forwardCount: message.forwardCount,
+                      ),
+                    if (!mine && message.senderName.isNotEmpty) ...[
+                      Text(
+                        message.senderName,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: scheme.primary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                    ],
+                    if (message.body.trim().isNotEmpty)
+                      Text(
+                        message.body,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: foreground,
+                        ),
+                      ),
+                    if (message.attachmentUrls.isNotEmpty) ...[
+                      const SizedBox(height: AppSpacing.sm),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final raw in message.attachmentUrls)
+                            if (UrlAllowlist.parse(raw) case final uri?)
+                              _ChatAttachment(uri: uri),
+                        ],
+                      ),
+                    ],
+                    if (date.isNotEmpty) ...[
+                      const SizedBox(height: AppSpacing.xs),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          mine
+                              ? '$date  ${message.readAt == null ? '✓' : '✓✓'}'
+                              : date,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: mine
+                                ? scheme.onPrimaryContainer
+                                : scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
           ),
-        ),
-      ),
-          ),
-          if (mine) ...[
-            const SizedBox(width: 8),
-            avatarWidget,
-          ],
+          if (mine) ...[const SizedBox(width: 8), avatarWidget],
         ],
       ),
     );
@@ -1699,6 +2120,8 @@ bool _isAudio(Uri uri) => RegExp(
   r'\.(m4a|aac|mp3|ogg|wav)$',
   caseSensitive: false,
 ).hasMatch(uri.path);
+bool _isPdf(Uri uri) =>
+    RegExp(r'\.pdf$', caseSensitive: false).hasMatch(uri.path);
 
 class _AttachmentThumbnail extends StatelessWidget {
   const _AttachmentThumbnail({required this.url});
@@ -1707,7 +2130,7 @@ class _AttachmentThumbnail extends StatelessWidget {
   Widget build(BuildContext context) {
     final uri = UrlAllowlist.parse(url);
     if (uri == null) return const SizedBox.square(dimension: 74);
-    if (_isVideo(uri) || _isAudio(uri)) {
+    if (_isVideo(uri) || _isAudio(uri) || _isPdf(uri)) {
       return Container(
         width: 74,
         height: 74,
@@ -1716,9 +2139,11 @@ class _AttachmentThumbnail extends StatelessWidget {
           color: Theme.of(context).colorScheme.surfaceContainerHighest,
         ),
         child: Icon(
-          _isAudio(uri)
-              ? Icons.graphic_eq_rounded
-              : Icons.play_circle_outline_rounded,
+          _isPdf(uri)
+              ? Icons.picture_as_pdf_outlined
+              : (_isAudio(uri)
+                    ? Icons.graphic_eq_rounded
+                    : Icons.play_circle_outline_rounded),
         ),
       );
     }
@@ -1742,6 +2167,7 @@ class _ChatAttachment extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (_isAudio(uri)) return _AudioAttachment(uri: uri);
+    if (_isPdf(uri)) return _PdfAttachment(url: uri.toString());
     if (_isVideo(uri)) return _VideoAttachment(uri: uri);
     return InkWell(
       onTap: () => showDialog<void>(
@@ -1789,56 +2215,329 @@ class _ChatAttachment extends StatelessWidget {
   }
 }
 
-class _AudioAttachment extends StatefulWidget {
+class _PdfAttachment extends ConsumerStatefulWidget {
+  const _PdfAttachment({required this.url});
+  final String url;
+  @override
+  ConsumerState<_PdfAttachment> createState() => _PdfAttachmentState();
+}
+
+class _PdfAttachmentState extends ConsumerState<_PdfAttachment> {
+  bool _downloading = false;
+
+  Future<void> _download() async {
+    if (_downloading) return;
+    setState(() => _downloading = true);
+    try {
+      final path = await MediaViewer.downloadMedia(ref, url: widget.url);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            path != null && path.isNotEmpty
+                ? 'Saved PDF to $path'
+                : 'PDF download started.',
+          ),
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not download PDF.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _downloading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final seg =
+        Uri.tryParse(widget.url)?.pathSegments.lastOrNull ?? 'Document.pdf';
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: _download,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: scheme.surface.withValues(alpha: 0.85),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: scheme.outlineVariant),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.picture_as_pdf_rounded, color: scheme.error, size: 22),
+            const SizedBox(width: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 180),
+              child: Text(
+                seg,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(
+                  context,
+                ).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700),
+              ),
+            ),
+            const SizedBox(width: 8),
+            _downloading
+                ? const SizedBox.square(
+                    dimension: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.download_rounded, size: 18),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _VoiceWaveform extends StatelessWidget {
+  const _VoiceWaveform({required this.progress, this.height = 22});
+
+  final double progress;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      height: height,
+      width: double.infinity,
+      child: CustomPaint(
+        painter: _VoiceWaveformPainter(
+          progress: progress.clamp(0.0, 1.0),
+          activeColor: scheme.primary,
+          inactiveColor: scheme.outlineVariant,
+        ),
+      ),
+    );
+  }
+}
+
+class _VoiceWaveformPainter extends CustomPainter {
+  const _VoiceWaveformPainter({
+    required this.progress,
+    required this.activeColor,
+    required this.inactiveColor,
+  });
+
+  final double progress;
+  final Color activeColor;
+  final Color inactiveColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const count = 32;
+    final slot = size.width / count;
+    final barWidth = slot * 0.52;
+    final paint = Paint();
+    for (var i = 0; i < count; i++) {
+      final factor = 0.25 + (((i * 7) % 11) / 11.0) * 0.75;
+      final barHeight = size.height * factor;
+      final rect = Rect.fromCenter(
+        center: Offset(slot * (i + 0.5), size.height / 2),
+        width: barWidth,
+        height: barHeight,
+      );
+      paint.color = (i + 0.5) / count <= progress
+          ? activeColor
+          : inactiveColor;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, Radius.circular(barWidth / 2)),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _VoiceWaveformPainter oldDelegate) {
+    return oldDelegate.progress != progress ||
+        oldDelegate.activeColor != activeColor ||
+        oldDelegate.inactiveColor != inactiveColor;
+  }
+}
+
+class _AudioAttachment extends ConsumerStatefulWidget {
   const _AudioAttachment({required this.uri});
   final Uri uri;
   @override
-  State<_AudioAttachment> createState() => _AudioAttachmentState();
+  ConsumerState<_AudioAttachment> createState() => _AudioAttachmentState();
 }
 
-class _AudioAttachmentState extends State<_AudioAttachment> {
+class _AudioAttachmentState extends ConsumerState<_AudioAttachment> {
   final _player = AudioPlayer();
   bool _loading = false;
+  bool _loaded = false;
+  double _speed = 1.0;
+
   @override
   void dispose() {
     _player.dispose();
     super.dispose();
   }
 
+  String _fmtDuration(Duration d) {
+    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
+  Future<void> _ensureLoaded() async {
+    if (_loaded) return;
+    final resolved = await ref
+        .read(mediaTicketManagerProvider)
+        .resolve(widget.uri);
+    await _player.setUrl(resolved.toString());
+    await _player.setSpeed(_speed);
+    _loaded = true;
+  }
+
   Future<void> _toggle() async {
     if (_loading) return;
     setState(() => _loading = true);
     try {
+      await _ensureLoaded();
       if (_player.playing) {
         await _player.pause();
       } else {
-        if (_player.duration == null) {
-          await _player.setUrl(widget.uri.toString());
-        }
         await _player.play();
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not play voice note.')),
+        );
       }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
 
+  Future<void> _cycleSpeed() async {
+    final next = _speed == 1.0 ? 1.5 : (_speed == 1.5 ? 2.0 : 1.0);
+    setState(() => _speed = next);
+    if (_loaded) await _player.setSpeed(next);
+  }
+
   @override
-  Widget build(BuildContext context) => StreamBuilder<PlayerState>(
-    stream: _player.playerStateStream,
-    builder: (_, snapshot) {
-      final playing = snapshot.data?.playing == true;
-      return OutlinedButton.icon(
-        onPressed: _toggle,
-        icon: _loading
-            ? const SizedBox.square(
-                dimension: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
-        label: const Text('Voice message'),
-      );
-    },
-  );
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return StreamBuilder<PlayerState>(
+      stream: _player.playerStateStream,
+      builder: (_, stateSnap) {
+        final playing = stateSnap.data?.playing == true;
+        return StreamBuilder<Duration>(
+          stream: _player.positionStream,
+          builder: (_, posSnap) {
+            final total = _loaded
+                ? (_player.duration ?? Duration.zero)
+                : Duration.zero;
+            final pos = posSnap.data ?? Duration.zero;
+            final maxMs = total.inMilliseconds > 0
+                ? total.inMilliseconds.toDouble()
+                : 1.0;
+            final curMs = pos.inMilliseconds
+                .clamp(0, maxMs.toInt())
+                .toDouble();
+            final progress = maxMs > 0 ? curMs / maxMs : 0.0;
+            return Container(
+              constraints: const BoxConstraints(minWidth: 210, maxWidth: 260),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              decoration: BoxDecoration(
+                color: scheme.surface.withValues(alpha: 0.85),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: scheme.outlineVariant),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _toggle,
+                        icon: _loading
+                            ? const SizedBox.square(
+                                dimension: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : Icon(
+                                playing
+                                    ? Icons.pause_rounded
+                                    : Icons.play_arrow_rounded,
+                              ),
+                      ),
+                      Expanded(
+                        child: _VoiceWaveform(progress: progress, height: 20),
+                      ),
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          minimumSize: const Size(34, 28),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        onPressed: _cycleSpeed,
+                        child: Text(
+                          '${_speed == _speed.roundToDouble() ? _speed.toInt() : _speed}x',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackHeight: 2,
+                      thumbShape: const RoundSliderThumbShape(
+                        enabledThumbRadius: 5,
+                      ),
+                      overlayShape: const RoundSliderOverlayShape(
+                        overlayRadius: 10,
+                      ),
+                    ),
+                    child: SizedBox(
+                      height: 22,
+                      child: Slider(
+                        value: curMs,
+                        max: maxMs,
+                        onChanged: _loaded
+                            ? (v) => _player.seek(
+                                Duration(milliseconds: v.round()),
+                              )
+                            : null,
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Row(
+                      children: [
+                        Text(
+                          _loaded && total.inMilliseconds > 0
+                              ? '${_fmtDuration(pos)} / ${_fmtDuration(total)}'
+                              : 'Voice message',
+                          style: const TextStyle(fontSize: 10),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
 }
 
 class _VideoAttachment extends ConsumerStatefulWidget {

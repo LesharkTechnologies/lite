@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/security/url_allowlist.dart';
@@ -120,6 +121,205 @@ class _MallShopChatScreenState extends ConsumerState<MallShopChatScreen> {
     }
   }
 
+  static const _offerPrefix = '[[OFFER]]|';
+  static const _offerReplyPrefix = '[[OFFER_REPLY]]|';
+
+  Future<void> _openMakeOfferDialog({String? initialTitle, int? initialAmount}) async {
+    final convId = _conversationId;
+    if (convId == null || _sending) return;
+    final defaultTitle = initialTitle ??
+        widget.referencedListing?.title ??
+        'Product from ${widget.shopName}';
+    final defaultKes = initialAmount ??
+        ((widget.referencedListing?.priceMinor ?? 0) > 0
+            ? (widget.referencedListing!.priceMinor ~/ 100)
+            : 0);
+    final amountCtrl = TextEditingController(
+      text: defaultKes > 0 ? defaultKes.toString() : '',
+    );
+    final noteCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: const Text('Make an Offer'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              defaultTitle,
+              style: Theme.of(dCtx).textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            TextField(
+              controller: amountCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Your Offer (KES)',
+                prefixText: 'KES ',
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            TextField(
+              controller: noteCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Note (optional, e.g. pickup today)',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('Send Offer'),
+          ),
+        ],
+      ),
+    );
+    final kes = int.tryParse(amountCtrl.text.trim().replaceAll(',', '')) ?? 0;
+    final note = noteCtrl.text.trim().replaceAll('|', ' ');
+    amountCtrl.dispose();
+    noteCtrl.dispose();
+    if (ok == true && kes > 0) {
+      final cleanTitle = defaultTitle.replaceAll('|', ' ');
+      await _send('$_offerPrefix$cleanTitle|$kes|$note');
+    }
+  }
+
+  Future<void> _sendOfferReply({
+    required String decision,
+    required String title,
+    required int amountKes,
+  }) async {
+    final cleanTitle = title.replaceAll('|', ' ');
+    await _send('$_offerReplyPrefix$decision|$cleanTitle|$amountKes');
+  }
+
+  Widget _buildOfferBubble({
+    required String body,
+    required bool isMine,
+    required ColorScheme scheme,
+    required ThemeData theme,
+  }) {
+    if (body.startsWith(_offerPrefix)) {
+      final parts = body.substring(_offerPrefix.length).split('|');
+      final title = parts.isNotEmpty ? parts[0] : 'Product';
+      final kes = parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0;
+      final note = parts.length > 2 ? parts[2] : '';
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: scheme.primary.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              'PRICE OFFER',
+              style: theme.textTheme.labelSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+                color: scheme.primary,
+                fontSize: 10,
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            title,
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            'KES $kes',
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w900,
+              color: scheme.primary,
+            ),
+          ),
+          if (note.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(note, style: theme.textTheme.bodySmall),
+          ],
+          if (!isMine) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                FilledButton.tonal(
+                  onPressed: _sending
+                      ? null
+                      : () => _sendOfferReply(
+                            decision: 'accepted',
+                            title: title,
+                            amountKes: kes,
+                          ),
+                  child: const Text('Accept'),
+                ),
+                OutlinedButton(
+                  onPressed: _sending
+                      ? null
+                      : () => _openMakeOfferDialog(
+                            initialTitle: title,
+                            initialAmount: kes,
+                          ),
+                  child: const Text('Counter'),
+                ),
+                TextButton(
+                  onPressed: _sending
+                      ? null
+                      : () => _sendOfferReply(
+                            decision: 'declined',
+                            title: title,
+                            amountKes: kes,
+                          ),
+                  child: const Text('Decline'),
+                ),
+              ],
+            ),
+          ],
+        ],
+      );
+    }
+
+    final parts = body.substring(_offerReplyPrefix.length).split('|');
+    final decision = parts.isNotEmpty ? parts[0] : 'accepted';
+    final title = parts.length > 1 ? parts[1] : 'Product';
+    final kes = parts.length > 2 ? int.tryParse(parts[2]) ?? 0 : 0;
+    final isAccepted = decision == 'accepted';
+    final label = isAccepted
+        ? 'OFFER ACCEPTED'
+        : (decision == 'declined' ? 'OFFER DECLINED' : 'COUNTER OFFER');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: theme.textTheme.labelSmall?.copyWith(
+            fontWeight: FontWeight.w800,
+            color: isAccepted ? Colors.green.shade700 : scheme.error,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '$title · KES $kes',
+          style: theme.textTheme.bodyMedium?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ],
+    );
+  }
+
   Future<void> _shareCart() async {
     final convId = _conversationId;
     if (convId == null || _sending) return;
@@ -197,6 +397,8 @@ class _MallShopChatScreenState extends ConsumerState<MallShopChatScreen> {
     final initialChar = headerName.trim().isNotEmpty
         ? headerName.trim()[0].toUpperCase()
         : 'S';
+    final myProfile = ref.watch(currentProfileProvider).asData?.value;
+    final myUserId = myProfile?.userId.trim() ?? '';
 
     return Scaffold(
       appBar: AppBar(
@@ -347,11 +549,29 @@ class _MallShopChatScreenState extends ConsumerState<MallShopChatScreen> {
                       itemCount: _messages.length,
                       itemBuilder: (_, index) {
                         final msg = _messages[_messages.length - 1 - index];
-                        final isBuyer = msg.senderRole != 'seller';
-                        final myProfile = ref
-                            .watch(currentProfileProvider)
-                            .asData
-                            ?.value;
+                        final senderId = msg.senderUserId.trim();
+                        final bool isMine;
+                        if (senderId.isNotEmpty && myUserId.isNotEmpty) {
+                          isMine = senderId == myUserId;
+                        } else {
+                          final isShopMember =
+                              shop?.memberRole == 'owner' ||
+                              shop?.memberRole == 'admin' ||
+                              shop?.memberRole == 'manager';
+                          isMine = isShopMember
+                              ? msg.senderRole == 'seller'
+                              : msg.senderRole != 'seller';
+                        }
+                        final olderMsg = index + 1 < _messages.length
+                            ? _messages[_messages.length - 2 - index]
+                            : null;
+                        final showDateSeparator =
+                            msg.createdAt != null &&
+                            (olderMsg?.createdAt == null ||
+                                !_sameChatDay(
+                                  msg.createdAt!,
+                                  olderMsg!.createdAt!,
+                                ));
                         final myAvatarUri = UrlAllowlist.parse(
                           myProfile?.avatarUrl ?? '',
                         );
@@ -363,100 +583,152 @@ class _MallShopChatScreenState extends ConsumerState<MallShopChatScreen> {
                         final myInit = myClean.isEmpty
                             ? 'Y'
                             : myClean[0].toUpperCase();
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: Row(
-                            mainAxisAlignment: isBuyer
-                                ? MainAxisAlignment.end
-                                : MainAxisAlignment.start,
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              if (!isBuyer) ...[
-                                MallShopProfileAvatar(
-                                  shopName: headerName,
-                                  shopAvatarUrl: shop?.logoUrl ?? '',
-                                  ownerAvatarUrl: shop?.ownerAvatarUrl ?? '',
-                                  radius: 13,
-                                ),
-                                const SizedBox(width: 8),
-                              ],
-                              Flexible(
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 10,
-                                  ),
-                                  constraints: const BoxConstraints(
-                                    maxWidth: 320,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: isBuyer
-                                        ? scheme.primaryContainer
-                                        : scheme.surfaceContainerHighest,
-                                    borderRadius: BorderRadius.circular(16),
-                                  ),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      if (msg.messageType != 'text')
-                                        Padding(
-                                    padding: const EdgeInsets.only(bottom: 4),
-                                    child: Text(
-                                      msg.messageType
-                                          .replaceAll('_', ' ')
-                                          .toUpperCase(),
-                                      style: theme.textTheme.labelSmall
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.w800,
-                                            color: scheme.primary,
-                                            fontSize: 10,
-                                          ),
+                        return Column(
+                          children: [
+                            if (showDateSeparator)
+                              _ChatDaySeparator(date: msg.createdAt!),
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Row(
+                                mainAxisAlignment: isMine
+                                    ? MainAxisAlignment.end
+                                    : MainAxisAlignment.start,
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  if (!isMine) ...[
+                                    MallShopProfileAvatar(
+                                      shopName: headerName,
+                                      shopAvatarUrl: shop?.logoUrl ?? '',
+                                      ownerAvatarUrl:
+                                          shop?.ownerAvatarUrl ?? '',
+                                      radius: 13,
+                                    ),
+                                    const SizedBox(width: 8),
+                                  ],
+                                  Flexible(
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 10,
+                                      ),
+                                      constraints: const BoxConstraints(
+                                        maxWidth: 320,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: isMine
+                                            ? scheme.primaryContainer
+                                            : scheme.surfaceContainerHighest,
+                                        borderRadius: BorderRadius.circular(16),
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          if (msg.messageType != 'text')
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                bottom: 4,
+                                              ),
+                                              child: Text(
+                                                msg.messageType
+                                                    .replaceAll('_', ' ')
+                                                    .toUpperCase(),
+                                                style: theme
+                                                    .textTheme
+                                                    .labelSmall
+                                                    ?.copyWith(
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                      color: scheme.primary,
+                                                      fontSize: 10,
+                                                    ),
+                                              ),
+                                            ),
+                                          if (msg.body.startsWith(
+                                                _offerPrefix,
+                                              ) ||
+                                              msg.body.startsWith(
+                                                _offerReplyPrefix,
+                                              ))
+                                            _buildOfferBubble(
+                                              body: msg.body,
+                                              isMine: isMine,
+                                              scheme: scheme,
+                                              theme: theme,
+                                            )
+                                          else
+                                            Text(msg.body),
+                                          if (msg.quotedTotalMinor != null &&
+                                              msg.quotedTotalMinor! > 0) ...[
+                                            const SizedBox(height: 6),
+                                            Text(
+                                              'Total Quote: ${formatMinorMoney(msg.quotedTotalMinor!, 'KES')}',
+                                              style: theme
+                                                  .textTheme
+                                                  .labelMedium
+                                                  ?.copyWith(
+                                                    fontWeight:
+                                                        FontWeight.w800,
+                                                  ),
+                                            ),
+                                          ],
+                                          if (msg.createdAt != null) ...[
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              DateFormat('h:mm a').format(
+                                                msg.createdAt!.toLocal(),
+                                              ),
+                                              style: theme.textTheme.labelSmall
+                                                  ?.copyWith(
+                                                    fontSize: 10,
+                                                    color: (isMine
+                                                            ? scheme
+                                                                  .onPrimaryContainer
+                                                            : scheme
+                                                                  .onSurfaceVariant)
+                                                        .withValues(
+                                                          alpha: 0.75,
+                                                        ),
+                                                  ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
                                     ),
                                   ),
-                                Text(msg.body),
-                                if (msg.quotedTotalMinor != null &&
-                                    msg.quotedTotalMinor! > 0) ...[
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    'Total Quote: ${formatMinorMoney(msg.quotedTotalMinor!, 'KES')}',
-                                    style: theme.textTheme.labelMedium
-                                        ?.copyWith(fontWeight: FontWeight.w800),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                              ),
-                              if (isBuyer) ...[
-                                const SizedBox(width: 8),
-                                CircleAvatar(
-                                  radius: 13,
-                                  backgroundColor: scheme.secondaryContainer,
-                                  foregroundColor: scheme.onSecondaryContainer,
-                                  child: myAvatarUri == null
-                                      ? Text(
-                                          myInit,
-                                          style: const TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        )
-                                      : SecureMediaAvatar(
-                                          url: myAvatarUri.toString(),
-                                          radius: 13,
-                                          fallback: Text(
-                                            myInit,
-                                            style: const TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w700,
+                                  if (isMine) ...[
+                                    const SizedBox(width: 8),
+                                    CircleAvatar(
+                                      radius: 13,
+                                      backgroundColor:
+                                          scheme.secondaryContainer,
+                                      foregroundColor:
+                                          scheme.onSecondaryContainer,
+                                      child: myAvatarUri == null
+                                          ? Text(
+                                              myInit,
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            )
+                                          : SecureMediaAvatar(
+                                              url: myAvatarUri.toString(),
+                                              radius: 13,
+                                              fallback: Text(
+                                                myInit,
+                                                style: const TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
                                             ),
-                                          ),
-                                        ),
-                                ),
-                              ],
-                            ],
-                          ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ],
                         );
                       },
                     ),
@@ -472,6 +744,19 @@ class _MallShopChatScreenState extends ConsumerState<MallShopChatScreen> {
                     horizontal: AppSpacing.sm,
                   ),
                   children: [
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ActionChip(
+                        avatar: Icon(
+                          Icons.local_offer_outlined,
+                          size: 16,
+                          color: scheme.primary,
+                        ),
+                        label: const Text('Make Offer'),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _sending ? null : () => _openMakeOfferDialog(),
+                      ),
+                    ),
                     for (final q in [
                       'Is this still available?',
                       'What is your last price?',
@@ -526,6 +811,51 @@ class _MallShopChatScreenState extends ConsumerState<MallShopChatScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+bool _sameChatDay(DateTime a, DateTime b) {
+  final al = a.toLocal();
+  final bl = b.toLocal();
+  return al.year == bl.year && al.month == bl.month && al.day == bl.day;
+}
+
+class _ChatDaySeparator extends StatelessWidget {
+  const _ChatDaySeparator({required this.date});
+
+  final DateTime date;
+
+  @override
+  Widget build(BuildContext context) {
+    final local = date.toLocal();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(local.year, local.month, local.day);
+    final label = day == today
+        ? 'Today'
+        : day == today.subtract(const Duration(days: 1))
+        ? 'Yesterday'
+        : DateFormat('EEE, MMM d, y').format(local);
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        children: [
+          Expanded(child: Divider(color: scheme.outlineVariant)),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Text(
+              label,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          Expanded(child: Divider(color: scheme.outlineVariant)),
+        ],
       ),
     );
   }

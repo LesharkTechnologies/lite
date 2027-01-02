@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -107,6 +109,61 @@ class _CartTabState extends ConsumerState<_CartTab> {
   List<MallCartItem> _items = const [];
   bool _loading = true;
   String? _error;
+  final Map<String, MallPromoValidation> _appliedPromos = {};
+
+  Future<void> _applyPromoForShop(String shopId, String shopName, int subtotalMinor) async {
+    final codeCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: Text('Promo Code · $shopName'),
+        content: TextField(
+          controller: codeCtrl,
+          textCapitalization: TextCapitalization.characters,
+          decoration: const InputDecoration(
+            labelText: 'Enter promo code (e.g. ISPILO10)',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('Apply'),
+          ),
+        ],
+      ),
+    );
+    final code = codeCtrl.text.trim().toUpperCase();
+    codeCtrl.dispose();
+    if (ok != true || code.isEmpty) return;
+    try {
+      final res = await ref.read(mallRepositoryProvider).validateShopPromo(
+            shopSlug: shopId,
+            code: code,
+            subtotalMinor: subtotalMinor,
+          );
+      if (!mounted) return;
+      if (res.valid) {
+        setState(() => _appliedPromos[shopId] = res);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${res.code} applied!')),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(res.message)),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not validate promo: $e')),
+        );
+      }
+    }
+  }
 
   @override
   void initState() {
@@ -219,26 +276,117 @@ class _CartTabState extends ConsumerState<_CartTab> {
                         ),
                       ),
                     const SizedBox(height: AppSpacing.xs),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton.icon(
-                        onPressed: () {
-                          final slug = entry.key.toLowerCase().replaceAll(
-                            RegExp(r'[^a-z0-9]+'),
-                            '-',
-                          );
-                          Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => MallShopChatScreen(
-                                shopSlug: slug,
-                                shopName: entry.key,
-                              ),
+                    Builder(
+                      builder: (context) {
+                        final shopId = entry.value.first.shopId;
+                        final subtotal = entry.value.fold<int>(
+                          0,
+                          (acc, i) => acc + i.lineTotal,
+                        );
+                        final promo = _appliedPromos[shopId];
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: promo != null
+                                      ? Text(
+                                          'Promo ${promo.code}: -${formatMinorMoney(promo.discountMinor, 'KES')} · Total ${formatMinorMoney(promo.finalSubtotalMinor, 'KES')}',
+                                          style: theme.textTheme.bodySmall?.copyWith(
+                                            color: Colors.green.shade700,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        )
+                                      : Text(
+                                          'Have a shop promo code?',
+                                          style: theme.textTheme.bodySmall,
+                                        ),
+                                ),
+                                TextButton.icon(
+                                  onPressed: () => _applyPromoForShop(
+                                    shopId,
+                                    entry.key,
+                                    subtotal,
+                                  ),
+                                  icon: const Icon(Icons.discount_outlined, size: 16),
+                                  label: Text(promo != null ? 'Change' : 'Apply Code'),
+                                ),
+                              ],
                             ),
-                          );
-                        },
-                        icon: const Icon(Icons.chat_bubble_outline, size: 18),
-                        label: const Text('Chat & Share Cart with Seller'),
-                      ),
+                            const SizedBox(height: AppSpacing.xs),
+                            Wrap(
+                              spacing: AppSpacing.sm,
+                              runSpacing: AppSpacing.xs,
+                              children: [
+                                FilledButton.icon(
+                                  onPressed: () async {
+                                    try {
+                                      await ref
+                                          .read(mallRepositoryProvider)
+                                          .checkoutShopCart(
+                                            shopId: shopId,
+                                            promoCode: promo?.code ?? '',
+                                          );
+                                      if (!mounted) return;
+                                      setState(
+                                        () => _appliedPromos.remove(shopId),
+                                      );
+                                      await _load();
+                                      if (mounted) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          const SnackBar(
+                                            content: Text(
+                                              'Order placed! Check Orders & Reviews for your Delivery PIN.',
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    } catch (e) {
+                                      if (mounted) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              'Could not place order: $e',
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    }
+                                  },
+                                  icon: const Icon(
+                                    Icons.shopping_bag_outlined,
+                                    size: 18,
+                                  ),
+                                  label: const Text('Place Order'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: () {
+                                    final slug = entry.key
+                                        .toLowerCase()
+                                        .replaceAll(RegExp(r'[^a-z0-9]+'), '-');
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => MallShopChatScreen(
+                                          shopSlug: slug,
+                                          shopName: entry.key,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                  icon: const Icon(
+                                    Icons.chat_bubble_outline,
+                                    size: 18,
+                                  ),
+                                  label: const Text('Chat Seller'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        );
+                      },
                     ),
                   ],
                 ),
@@ -454,6 +602,9 @@ class _LookingForTabState extends ConsumerState<_LookingForTab> {
   final _budgetCtrl = TextEditingController();
   List<MallBuyerRequest> _requests = const [];
   MallRequestSuggestions? _instantSuggestions;
+  List<MallListingSummary> _liveMatches = const [];
+  Timer? _matchDebounce;
+  bool _matching = false;
   bool _loading = true;
   bool _submitting = false;
 
@@ -465,10 +616,45 @@ class _LookingForTabState extends ConsumerState<_LookingForTab> {
 
   @override
   void dispose() {
+    _matchDebounce?.cancel();
     _titleCtrl.dispose();
     _descCtrl.dispose();
     _budgetCtrl.dispose();
     super.dispose();
+  }
+
+  void _onTitleChanged(String value) {
+    _matchDebounce?.cancel();
+    final q = value.trim();
+    if (q.length < 2) {
+      if (_liveMatches.isNotEmpty || _matching) {
+        setState(() {
+          _liveMatches = const [];
+          _matching = false;
+        });
+      }
+      return;
+    }
+    _matchDebounce = Timer(const Duration(milliseconds: 320), () async {
+      if (!mounted) return;
+      setState(() => _matching = true);
+      try {
+        final discovery = ref.read(mallDiscoveryProvider).asData?.value;
+        final pool = <MallListingSummary>[
+          if (discovery != null) ...discovery.listings,
+          if (discovery != null) ...discovery.recentlyUploaded,
+        ];
+        final matches = await ref
+            .read(mallRepositoryProvider)
+            .fuzzySearchListings(q, localPool: pool);
+        if (mounted && _titleCtrl.text.trim() == q) {
+          setState(() => _liveMatches = matches);
+        }
+      } catch (_) {
+      } finally {
+        if (mounted) setState(() => _matching = false);
+      }
+    });
   }
 
   Future<void> _load() async {
@@ -508,11 +694,22 @@ class _LookingForTabState extends ConsumerState<_LookingForTab> {
                 ? (budgetKes * 100).round()
                 : null,
           );
+      final discovery = ref.read(mallDiscoveryProvider).asData?.value;
+      final pool = <MallListingSummary>[
+        if (discovery != null) ...discovery.listings,
+        if (discovery != null) ...discovery.recentlyUploaded,
+      ];
+      final fuzzyMatches = await ref
+          .read(mallRepositoryProvider)
+          .fuzzySearchListings(title, localPool: pool);
       _titleCtrl.clear();
       _descCtrl.clear();
       _budgetCtrl.clear();
       if (mounted) {
-        setState(() => _instantSuggestions = res.suggestions);
+        setState(() {
+          _instantSuggestions = res.suggestions;
+          _liveMatches = fuzzyMatches;
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Request posted! Check suggested matches below.'),
@@ -557,6 +754,7 @@ class _LookingForTabState extends ConsumerState<_LookingForTab> {
             children: [
               TextField(
                 controller: _titleCtrl,
+                onChanged: _onTitleChanged,
                 decoration: const InputDecoration(
                   labelText: 'Gadget / Product Name *',
                   hintText: 'e.g. MikroTik L009UiGS-RM Router',
@@ -593,35 +791,58 @@ class _LookingForTabState extends ConsumerState<_LookingForTab> {
             ],
           ),
         ),
-        if (_instantSuggestions != null &&
-            _instantSuggestions!.allUnique.isNotEmpty) ...[
-          const SizedBox(height: AppSpacing.lg),
-          Text(
-            _instantSuggestions!.headline.isNotEmpty
-                ? _instantSuggestions!.headline
-                : 'Have a look at these matches',
-            style: theme.textTheme.titleMedium,
-          ),
+        if (_matching) ...[
           const SizedBox(height: AppSpacing.sm),
-          for (final item in _instantSuggestions!.allUnique)
-            Padding(
-              padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-              child: SoftSurface(
-                padding: const EdgeInsets.all(AppSpacing.sm),
-                child: ListTile(
-                  title: Text(item.title),
-                  subtitle: Text('${item.shopName} · ${item.formattedPrice}'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) =>
-                          MallProductDetailScreen(initialListing: item),
+          const LinearProgressIndicator(),
+        ],
+        const SizedBox(height: AppSpacing.lg),
+        const _SavedAlertsSection(),
+        Builder(
+          builder: (context) {
+            final combined = <MallListingSummary>[];
+            final seenIds = <String>{};
+            for (final item in [
+              if (_instantSuggestions != null) ..._instantSuggestions!.allUnique,
+              ..._liveMatches,
+            ]) {
+              if (seenIds.add(item.id)) combined.add(item);
+            }
+            if (combined.isEmpty) return const SizedBox.shrink();
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(height: AppSpacing.lg),
+                Text(
+                  (_instantSuggestions?.headline.isNotEmpty == true)
+                      ? _instantSuggestions!.headline
+                      : 'Matching products (${combined.length})',
+                  style: theme.textTheme.titleMedium,
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                for (final item in combined)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                    child: SoftSurface(
+                      padding: const EdgeInsets.all(AppSpacing.sm),
+                      child: ListTile(
+                        title: Text(item.title),
+                        subtitle: Text(
+                          '${item.shopName} · ${item.formattedPrice}',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) =>
+                                MallProductDetailScreen(initialListing: item),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              ),
-            ),
-        ],
+              ],
+            );
+          },
+        ),
         const SizedBox(height: AppSpacing.xl),
         Text('My Requests', style: theme.textTheme.titleMedium),
         const SizedBox(height: AppSpacing.sm),
@@ -705,6 +926,55 @@ class _OrdersReviewsTabState extends ConsumerState<_OrdersReviewsTab> {
       }
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _confirmDeliveryDialog(MallOrderSummary order) async {
+    final pinCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: const Text('Confirm Order Delivery'),
+        content: TextField(
+          controller: pinCtrl,
+          keyboardType: TextInputType.number,
+          maxLength: 4,
+          decoration: const InputDecoration(
+            labelText: 'Enter 4-digit Delivery PIN',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('Confirm'),
+          ),
+        ],
+      ),
+    );
+    final pin = pinCtrl.text.trim();
+    pinCtrl.dispose();
+    if (ok != true || pin.length != 4) return;
+    try {
+      await ref.read(mallRepositoryProvider).confirmOrderDelivery(
+            orderId: order.id,
+            pin: pin,
+          );
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Delivery confirmed!')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('PIN check failed: $e')),
+        );
+      }
     }
   }
 
@@ -964,12 +1234,43 @@ class _OrdersReviewsTabState extends ConsumerState<_OrdersReviewsTab> {
                     title: Text(
                       o.shopName.isNotEmpty ? o.shopName : 'Mall Order',
                     ),
-                    subtitle: Text(
-                      '${o.state.toUpperCase()} · ${o.formattedTotal}',
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('${o.state.toUpperCase()} · ${o.formattedTotal}'),
+                        if (o.promoCode.isNotEmpty)
+                          Text(
+                            'Promo ${o.promoCode} (-${formatMinorMoney(o.discountMinor, o.currency)})',
+                            style: TextStyle(
+                              color: Colors.green.shade700,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12,
+                            ),
+                          ),
+                        if (o.deliveryPin.isNotEmpty)
+                          Text(
+                            'Delivery PIN: ${o.deliveryPin}',
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.primary,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 12,
+                            ),
+                          ),
+                      ],
                     ),
-                    trailing: TextButton(
-                      onPressed: () => _showTracking(o),
-                      child: const Text('Track'),
+                    trailing: Wrap(
+                      spacing: 4,
+                      children: [
+                        if (o.state != 'delivered')
+                          FilledButton.tonal(
+                            onPressed: () => _confirmDeliveryDialog(o),
+                            child: const Text('Confirm'),
+                          ),
+                        TextButton(
+                          onPressed: () => _showTracking(o),
+                          child: const Text('Track'),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -1203,6 +1504,164 @@ class _QuotesCalculatorTabState extends ConsumerState<_QuotesCalculatorTab> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _SavedAlertsSection extends ConsumerStatefulWidget {
+  const _SavedAlertsSection();
+
+  @override
+  ConsumerState<_SavedAlertsSection> createState() =>
+      _SavedAlertsSectionState();
+}
+
+class _SavedAlertsSectionState extends ConsumerState<_SavedAlertsSection> {
+  final _queryCtrl = TextEditingController();
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _queryCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _addAlert() async {
+    final q = _queryCtrl.text.trim();
+    if (q.length < 2 || _saving) return;
+    setState(() => _saving = true);
+    try {
+      await ref.read(mallRepositoryProvider).createSavedAlert(query: q);
+      _queryCtrl.clear();
+      ref.invalidate(mallSavedAlertsProvider);
+      ref.invalidate(mallSavedAlertMatchesProvider);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not save alert: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final alertsAsync = ref.watch(mallSavedAlertsProvider);
+    final matchesAsync = ref.watch(mallSavedAlertMatchesProvider);
+
+    return SoftSurface(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.notifications_active_outlined,
+                size: 18,
+                color: scheme.primary,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                'Saved Search & Price Alerts',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _queryCtrl,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    hintText: 'Alert me for (e.g. MikroTik L009)...',
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              FilledButton(
+                onPressed: _saving ? null : _addAlert,
+                child: Text(_saving ? '...' : 'Save'),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          alertsAsync.when(
+            loading: () => const SizedBox.shrink(),
+            error: (_, _) => const SizedBox.shrink(),
+            data: (alerts) => Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final a in alerts)
+                  InputChip(
+                    label: Text(a.query),
+                    onDeleted: () async {
+                      await ref
+                          .read(mallRepositoryProvider)
+                          .deleteSavedAlert(a.id);
+                      ref.invalidate(mallSavedAlertsProvider);
+                      ref.invalidate(mallSavedAlertMatchesProvider);
+                    },
+                  ),
+              ],
+            ),
+          ),
+          matchesAsync.when(
+            loading: () => const SizedBox.shrink(),
+            error: (_, _) => const SizedBox.shrink(),
+            data: (matches) {
+              if (matches.isEmpty) return const SizedBox.shrink();
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Divider(height: AppSpacing.md),
+                  Text(
+                    'New Matching Listings (${matches.length})',
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      color: Colors.green.shade700,
+                    ),
+                  ),
+                  for (final m in matches.take(5))
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(m.title),
+                      subtitle: Text('${m.shopName} · ${m.formattedPrice}'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => MallProductDetailScreen(
+                              initialListing: MallListingSummary(
+                                id: m.listingId,
+                                shopId: '',
+                                shopName: m.shopName,
+                                shopSlug: m.shopSlug,
+                                title: m.title,
+                                condition: 'new',
+                                priceMinor: m.priceMinor,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
     );
   }
 }

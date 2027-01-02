@@ -6,6 +6,7 @@ import '../../core/system/app_runtime_status.dart';
 import '../../theme/app_tokens.dart';
 import '../../widgets/soft_surface.dart';
 import 'data/admin_repository.dart';
+import 'utils/admin_export_helper.dart';
 
 class AdminSystemSecurityTab extends ConsumerStatefulWidget {
   const AdminSystemSecurityTab({super.key});
@@ -21,11 +22,14 @@ class _AdminSystemSecurityTabState
   final _maintMsgCtrl = TextEditingController();
   final _maintEtaCtrl = TextEditingController();
   final _alertMsgCtrl = TextEditingController();
+  final _blockPhoneCtrl = TextEditingController();
+  final _blockPhoneReasonCtrl = TextEditingController();
 
   bool _maintEnabled = false;
   bool _alertEnabled = true;
   bool _hydrated = false;
   bool _saving = false;
+  bool _blockingPhone = false;
 
   @override
   void dispose() {
@@ -33,6 +37,8 @@ class _AdminSystemSecurityTabState
     _maintMsgCtrl.dispose();
     _maintEtaCtrl.dispose();
     _alertMsgCtrl.dispose();
+    _blockPhoneCtrl.dispose();
+    _blockPhoneReasonCtrl.dispose();
     super.dispose();
   }
 
@@ -86,6 +92,70 @@ class _AdminSystemSecurityTabState
       }
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _blockPhoneNumber() async {
+    final phone = _blockPhoneCtrl.text.trim();
+    if (phone.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter a phone number to block.')),
+      );
+      return;
+    }
+    setState(() => _blockingPhone = true);
+    try {
+      await ref.read(adminRepositoryProvider).blockPhone(
+            phone: phone,
+            reason: _blockPhoneReasonCtrl.text.trim(),
+          );
+      _blockPhoneCtrl.clear();
+      _blockPhoneReasonCtrl.clear();
+      ref.invalidate(adminBlockedPhonesProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Phone number blocked from logging in or registering.'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppErrorMapper.message(e, fallback: 'Could not block phone number.'),
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _blockingPhone = false);
+    }
+  }
+
+  Future<void> _unblockPhoneNumber(Map<String, dynamic> entry) async {
+    final id = (entry['id'] ?? entry['phone'] ?? '').toString();
+    final phone = (entry['phone'] ?? '').toString();
+    if (id.isEmpty) return;
+    try {
+      await ref.read(adminRepositoryProvider).unblockPhone(id);
+      ref.invalidate(adminBlockedPhonesProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Unblocked $phone')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppErrorMapper.message(e, fallback: 'Could not unblock phone number.'),
+            ),
+          ),
+        );
+      }
     }
   }
 
@@ -173,6 +243,7 @@ class _AdminSystemSecurityTabState
   Widget build(BuildContext context) {
     final statusAsync = ref.watch(adminSystemStatusProvider);
     final devicesAsync = ref.watch(adminTrackedDevicesProvider);
+    final blockedPhonesAsync = ref.watch(adminBlockedPhonesProvider);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
 
@@ -289,7 +360,200 @@ class _AdminSystemSecurityTabState
 
           const SizedBox(height: AppSpacing.lg),
 
-          // 2. Tracked Devices & Real-Time Flagging
+          // 2. Blocked Phone Numbers (Permanent Login/Register Blocklist)
+          Row(
+            children: [
+              Icon(Icons.phonelink_erase_rounded, color: scheme.error),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Text(
+                  'Blocked Phone Numbers (Never Allow Login)',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Export Blocked Phones CSV',
+                onPressed: () {
+                  final list = blockedPhonesAsync.asData?.value ?? const [];
+                  AdminExportHelper.exportCsv(
+                    context,
+                    filename: 'ispilo_blocked_phones.csv',
+                    headers: const ['Phone', 'Reason', 'Blocked Date'],
+                    rows: [
+                      for (final p in list)
+                        [
+                          (p['phone'] ?? '').toString(),
+                          (p['reason'] ?? '').toString(),
+                          (p['created_at'] ?? '').toString(),
+                        ],
+                    ],
+                  );
+                },
+                icon: const Icon(Icons.table_view_outlined),
+              ),
+              IconButton(
+                tooltip: 'Export Blocked Phones PDF',
+                onPressed: () {
+                  final list = blockedPhonesAsync.asData?.value ?? const [];
+                  AdminExportHelper.exportPdf(
+                    context,
+                    title: 'Ispilo Blocked Phone Numbers',
+                    headers: const ['Phone', 'Reason', 'Blocked Date'],
+                    rows: [
+                      for (final p in list)
+                        [
+                          (p['phone'] ?? '').toString(),
+                          (p['reason'] ?? '').toString(),
+                          (p['created_at'] ?? '').toString().split('T').first,
+                        ],
+                    ],
+                  );
+                },
+                icon: const Icon(Icons.picture_as_pdf_outlined),
+              ),
+              IconButton(
+                tooltip: 'Refresh Blocked Phones',
+                onPressed: () => ref.invalidate(adminBlockedPhonesProvider),
+                icon: const Icon(Icons.refresh_rounded),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          SoftSurface(
+            radius: 20,
+            padding: const EdgeInsets.all(AppSpacing.md),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Type a phone number manually to permanently block it from logging in, registering, or resetting passwords.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                LayoutBuilder(
+                  builder: (ctx, constraints) {
+                    final isWide = constraints.maxWidth >= 600;
+                    final phoneField = TextField(
+                      controller: _blockPhoneCtrl,
+                      keyboardType: TextInputType.phone,
+                      decoration: const InputDecoration(
+                        labelText: 'Phone Number (e.g. 0712345678 or +254712345678)',
+                        prefixIcon: Icon(Icons.phone_disabled_rounded),
+                      ),
+                    );
+                    final reasonField = TextField(
+                      controller: _blockPhoneReasonCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Reason (optional)',
+                        prefixIcon: Icon(Icons.notes_rounded),
+                      ),
+                    );
+                    if (isWide) {
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(flex: 2, child: phoneField),
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(flex: 2, child: reasonField),
+                          const SizedBox(width: AppSpacing.sm),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: scheme.error,
+                                foregroundColor: scheme.onError,
+                                minimumSize: const Size(140, 50),
+                              ),
+                              onPressed: _blockingPhone ? null : _blockPhoneNumber,
+                              icon: _blockingPhone
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(Icons.block_rounded),
+                              label: Text(_blockingPhone ? 'Blocking...' : 'Block'),
+                            ),
+                          ),
+                        ],
+                      );
+                    }
+                    return Column(
+                      children: [
+                        phoneField,
+                        const SizedBox(height: AppSpacing.sm),
+                        reasonField,
+                        const SizedBox(height: AppSpacing.sm),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: scheme.error,
+                              foregroundColor: scheme.onError,
+                            ),
+                            onPressed: _blockingPhone ? null : _blockPhoneNumber,
+                            icon: _blockingPhone
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.block_rounded),
+                            label: Text(
+                              _blockingPhone ? 'Blocking...' : 'Block Phone Number',
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          blockedPhonesAsync.when(
+            loading: () => const Padding(
+              padding: EdgeInsets.all(AppSpacing.md),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+            error: (e, _) => AppErrorView(
+              title: 'Could not load blocked phones',
+              error: e,
+              onRetry: () => ref.invalidate(adminBlockedPhonesProvider),
+            ),
+            data: (phones) {
+              if (phones.isEmpty) {
+                return SoftSurface(
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  child: const Text('No phone numbers are currently blocked.'),
+                );
+              }
+              return Column(
+                children: [
+                  for (final p in phones) ...[
+                    _BlockedPhoneTile(
+                      entry: p,
+                      onUnblock: () => _unblockPhoneNumber(p),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                  ],
+                ],
+              );
+            },
+          ),
+
+          const SizedBox(height: AppSpacing.lg),
+
+          // 3. Tracked Devices & Real-Time Flagging
           Row(
             children: [
               Icon(Icons.devices_other_rounded, color: scheme.error),
@@ -430,6 +694,82 @@ class _DeviceTile extends StatelessWidget {
                   onPressed: onToggleBlock,
                   child: const Text('Flag'),
                 ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BlockedPhoneTile extends StatelessWidget {
+  const _BlockedPhoneTile({required this.entry, required this.onUnblock});
+
+  final Map<String, dynamic> entry;
+  final VoidCallback onUnblock;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final phone = entry['phone']?.toString() ?? '';
+    final reason = entry['reason']?.toString() ?? '';
+    final created = entry['created_at']?.toString() ?? '';
+
+    return SoftSurface(
+      radius: 18,
+      padding: const EdgeInsets.all(AppSpacing.md),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: scheme.errorContainer,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(
+              Icons.phone_disabled_rounded,
+              color: scheme.onErrorContainer,
+              size: 20,
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  phone,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                if (reason.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    reason,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+                if (created.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    'Blocked: ${created.split('T').first}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          OutlinedButton(
+            onPressed: onUnblock,
+            child: const Text('Unblock'),
+          ),
         ],
       ),
     );

@@ -402,6 +402,35 @@ class AdminRepository {
       data: {'reason': reason.trim()},
     );
   }
+
+  Future<Map<String, dynamic>> getUserDetails(String userId) async {
+    final res = await _dio.get<Object?>('/admin/users/$userId');
+    return _unwrapMap(res.data);
+  }
+
+  Future<List<Map<String, dynamic>>> listBlockedPhones() async {
+    final res = await _dio.get<Object?>('/admin/security/blocked-phones');
+    return _unwrapList(res.data);
+  }
+
+  Future<Map<String, dynamic>> blockPhone({
+    required String phone,
+    String reason = '',
+  }) async {
+    final res = await _dio.post<Object?>(
+      '/admin/security/blocked-phones',
+      data: {
+        'phone': phone.trim(),
+        if (reason.trim().isNotEmpty) 'reason': reason.trim(),
+      },
+    );
+    return _unwrapMap(res.data);
+  }
+
+  Future<void> unblockPhone(String idOrPhone) async {
+    final encoded = Uri.encodeComponent(idOrPhone.trim());
+    await _dio.delete<Object?>('/admin/security/blocked-phones/$encoded');
+  }
 }
 
 final adminRepositoryProvider = Provider<AdminRepository>((ref) {
@@ -521,6 +550,16 @@ final adminSystemStatusProvider =
 final adminTrackedDevicesProvider =
     FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) {
       return ref.watch(adminRepositoryProvider).listTrackedDevices();
+    });
+
+final adminBlockedPhonesProvider =
+    FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) {
+      return ref.watch(adminRepositoryProvider).listBlockedPhones();
+    });
+
+final adminUserDetailsProvider = FutureProvider.autoDispose
+    .family<Map<String, dynamic>, String>((ref, userId) {
+      return ref.watch(adminRepositoryProvider).getUserDetails(userId);
     });
 
 Map<String, dynamic> _unwrapMap(Object? raw) {

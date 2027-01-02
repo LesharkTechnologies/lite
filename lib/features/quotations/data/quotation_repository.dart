@@ -725,6 +725,10 @@ class QuotationRepository {
     required String requestId,
     required String idempotencyKey,
     required List<QuotationDraftItem> items,
+    String customerName = '',
+    String customerPhone = '',
+    String customerEmail = '',
+    String customerLocation = '',
     String companyLogoUrl = '',
     double transportAmount = 0,
     String currency = 'KES',
@@ -741,6 +745,14 @@ class QuotationRepository {
         data: {
           'customer_id': customerId,
           'request_id': requestId,
+          if (customerName.trim().isNotEmpty)
+            'customer_name': customerName.trim(),
+          if (customerPhone.trim().isNotEmpty)
+            'customer_phone': customerPhone.trim(),
+          if (customerEmail.trim().isNotEmpty)
+            'customer_email': customerEmail.trim(),
+          if (customerLocation.trim().isNotEmpty)
+            'customer_location': customerLocation.trim(),
           if (companyLogoUrl.trim().isNotEmpty)
             'company_logo_url': companyLogoUrl.trim(),
           'currency': currency,
@@ -770,6 +782,10 @@ class QuotationRepository {
     required String customerId,
     required String requestId,
     required List<QuotationDraftItem> items,
+    String customerName = '',
+    String customerPhone = '',
+    String customerEmail = '',
+    String customerLocation = '',
     String companyLogoUrl = '',
     double transportAmount = 0,
     String currency = 'KES',
@@ -786,6 +802,14 @@ class QuotationRepository {
         data: {
           'customer_id': customerId,
           'request_id': requestId,
+          if (customerName.trim().isNotEmpty)
+            'customer_name': customerName.trim(),
+          if (customerPhone.trim().isNotEmpty)
+            'customer_phone': customerPhone.trim(),
+          if (customerEmail.trim().isNotEmpty)
+            'customer_email': customerEmail.trim(),
+          if (customerLocation.trim().isNotEmpty)
+            'customer_location': customerLocation.trim(),
           if (companyLogoUrl.trim().isNotEmpty)
             'company_logo_url': companyLogoUrl.trim(),
           'currency': currency,

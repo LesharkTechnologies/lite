@@ -8,9 +8,12 @@ import '../../theme/app_tokens.dart';
 import '../../widgets/app_back_button.dart';
 import '../../widgets/soft_surface.dart';
 import '../briefings/data/briefing_repository.dart';
+import '../mall/providers.dart';
+import '../media/widgets/secure_media_image.dart';
 import '../support_issues/data/support_chat_repository.dart';
 import 'admin_system_security_tab.dart';
 import 'data/admin_repository.dart';
+import 'utils/admin_export_helper.dart';
 
 class AdminConsoleScreen extends ConsumerStatefulWidget {
   const AdminConsoleScreen({super.key});
@@ -20,6 +23,15 @@ class AdminConsoleScreen extends ConsumerStatefulWidget {
 }
 
 class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
+  final _userSearchCtrl = TextEditingController();
+  String _userSearch = '';
+
+  @override
+  void dispose() {
+    _userSearchCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _sendSmsDialog() async {
     final toCtrl = TextEditingController();
     final msgCtrl = TextEditingController();
@@ -141,7 +153,7 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
           final ok = await showDialog<bool>(
             context: context,
             builder: (dCtx) => AlertDialog(
-              title: Text('Change Role · $label'),
+              title: Text('Change Role Ã‚Â· $label'),
               content: TextField(
                 controller: roleCtrl,
                 decoration: const InputDecoration(
@@ -399,6 +411,26 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
     ref.invalidate(adminBriefingsProvider);
   }
 
+  Future<void> _showUserDetailsSheet(
+    BuildContext context,
+    WidgetRef ref,
+    Map<String, dynamic> user,
+  ) async {
+    final userId = (user['id'] ?? user['user_id'] ?? '').toString();
+    if (userId.isEmpty) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      constraints: const BoxConstraints(maxWidth: 760),
+      builder: (ctx) => _AdminUserDetailsSheet(
+        userId: userId,
+        initialUser: user,
+      ),
+    );
+  }
+
   String _errorText(Object error) {
     final raw = error is DioException ? error.response?.data : null;
     if (raw is Map && raw['message'] != null) {
@@ -635,7 +667,7 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
 
                     final smsBal = smsBalanceAsync.asData?.value;
                     final smsLabel = smsBal == null
-                        ? '…'
+                        ? 'Ã¢â‚¬Â¦'
                         : (smsBal['balance'] ??
                                   smsBal['credits'] ??
                                   smsBal['amount'] ??
@@ -681,7 +713,7 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
                                   value:
                                       '${(disputesAsync.asData?.value.length ?? 0) + (flagsAsync.asData?.value.length ?? 0)}',
                                   subtitle:
-                                      '${reviewsAsync.asData?.value.length ?? 0} reviews · ${monitoringAsync.asData?.value.length ?? 0} watched',
+                                      '${reviewsAsync.asData?.value.length ?? 0} reviews Ã‚Â· ${monitoringAsync.asData?.value.length ?? 0} watched',
                                   onTap: () => jumpTab(3),
                                 ),
                                 _AdminBlockCard(
@@ -716,7 +748,7 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
                                   value:
                                       '${(stackHiddenAsync.asData?.value.length ?? 0) + (stackReportsAsync.asData?.value.length ?? 0)}',
                                   subtitle:
-                                      '${stackHiddenAsync.asData?.value.length ?? 0} hidden · ${stackReportsAsync.asData?.value.length ?? 0} reports',
+                                      '${stackHiddenAsync.asData?.value.length ?? 0} hidden Ã‚Â· ${stackReportsAsync.asData?.value.length ?? 0} reports',
                                   onTap: () =>
                                       context.push('/stack/admin/moderation'),
                                 ),
@@ -735,7 +767,7 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
                                   value:
                                       '${briefingsAsync.asData?.value.where((b) => b['status'] == 'pending').length ?? 0}',
                                   subtitle:
-                                      '${briefingsAsync.asData?.value.length ?? 0} total · post or approve',
+                                      '${briefingsAsync.asData?.value.length ?? 0} total Ã‚Â· post or approve',
                                   onTap: () => _openBriefingsManager(context, ref),
                                 ),
                                 _AdminBlockCard(
@@ -743,7 +775,7 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
                                   title: 'SMS & Settlements',
                                   value: smsLabel,
                                   subtitle:
-                                      '${settlementsAsync.asData?.value.length ?? 0} outbox · ${taxAsync.asData?.value.length ?? 0} tax rates',
+                                      '${settlementsAsync.asData?.value.length ?? 0} outbox Ã‚Â· ${taxAsync.asData?.value.length ?? 0} tax rates',
                                   onTap: () => jumpTab(5),
                                 ),
                               ],
@@ -785,7 +817,7 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
                               '${l['event'] ?? l['action'] ?? 'Event'}',
                             ),
                             subtitle: Text(
-                              '${l['actor_id'] ?? ''} · ${l['created_at'] ?? ''}',
+                              '${l['actor_id'] ?? ''} Ã‚Â· ${l['created_at'] ?? ''}',
                             ),
                           ),
                         ),
@@ -945,51 +977,229 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
                     ),
                   ],
                 ),
+                const SizedBox(height: AppSpacing.sm),
+                Wrap(
+                  spacing: AppSpacing.sm,
+                  runSpacing: AppSpacing.xs,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        final list = usersAsync.asData?.value ?? const [];
+                        final filtered = _userSearch.isEmpty
+                            ? list
+                            : list.where((u) {
+                                final name = (u['name'] ?? '').toString().toLowerCase();
+                                final uname = (u['username'] ?? '').toString().toLowerCase();
+                                final phone = (u['phone'] ?? '').toString().toLowerCase();
+                                final role = (u['role'] ?? '').toString().toLowerCase();
+                                return name.contains(_userSearch) ||
+                                    uname.contains(_userSearch) ||
+                                    phone.contains(_userSearch) ||
+                                    role.contains(_userSearch);
+                              }).toList();
+                        AdminExportHelper.exportCsv(
+                          context,
+                          filename: 'ispilo_users.csv',
+                          headers: const [
+                            'ID',
+                            'Name',
+                            'Username',
+                            'Phone',
+                            'Role',
+                            'Status',
+                            'Verified',
+                          ],
+                          rows: [
+                            for (final u in filtered)
+                              [
+                                (u['id'] ?? '').toString(),
+                                (u['name'] ?? '').toString(),
+                                (u['username'] ?? '').toString(),
+                                (u['phone'] ?? '').toString(),
+                                (u['role'] ?? '').toString(),
+                                (u['status'] ?? '').toString(),
+                                u['is_verified'] == true ? 'Yes' : 'No',
+                              ],
+                          ],
+                        );
+                      },
+                      icon: const Icon(Icons.table_view_outlined, size: 18),
+                      label: const Text('Export Users CSV'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        final list = usersAsync.asData?.value ?? const [];
+                        AdminExportHelper.exportPdf(
+                          context,
+                          title: 'Ispilo Users Report',
+                          headers: const [
+                            'Name',
+                            'Username',
+                            'Phone',
+                            'Role',
+                            'Status',
+                            'Verified',
+                          ],
+                          rows: [
+                            for (final u in list)
+                              [
+                                (u['name'] ?? '').toString(),
+                                (u['username'] ?? '').toString(),
+                                (u['phone'] ?? '').toString(),
+                                (u['role'] ?? '').toString(),
+                                (u['status'] ?? '').toString(),
+                                u['is_verified'] == true ? 'Yes' : 'No',
+                              ],
+                          ],
+                        );
+                      },
+                      icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                      label: const Text('Export Users PDF'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        try {
+                          final orders = await ref
+                              .read(mallRepositoryProvider)
+                              .adminListOrders();
+                          if (!context.mounted) return;
+                          await AdminExportHelper.exportCsv(
+                            context,
+                            filename: 'ispilo_mall_orders.csv',
+                            headers: const [
+                              'Order ID',
+                              'Shop',
+                              'Status',
+                              'Total',
+                              'Promo Code',
+                              'Delivery PIN',
+                              'Created At',
+                            ],
+                            rows: [
+                              for (final o in orders)
+                                [
+                                  o.id,
+                                  o.shopName,
+                                  o.state,
+                                  o.formattedTotal,
+                                  o.promoCode,
+                                  o.deliveryPin,
+                                  o.createdAt?.toIso8601String() ?? '',
+                                ],
+                            ],
+                          );
+                        } catch (e) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Could not export orders: $e'),
+                              ),
+                            );
+                          }
+                        }
+                      },
+                      icon: const Icon(Icons.shopping_bag_outlined, size: 18),
+                      label: const Text('Export Mall Orders CSV'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        try {
+                          final orders = await ref
+                              .read(mallRepositoryProvider)
+                              .adminListOrders();
+                          if (!context.mounted) return;
+                          await AdminExportHelper.exportPdf(
+                            context,
+                            title: 'Ispilo Mall Orders Report',
+                            headers: const [
+                              'Order ID',
+                              'Shop',
+                              'Status',
+                              'Total',
+                              'Promo',
+                              'PIN',
+                            ],
+                            rows: [
+                              for (final o in orders)
+                                [
+                                  o.id.substring(0, o.id.length.clamp(0, 8)),
+                                  o.shopName,
+                                  o.state,
+                                  o.formattedTotal,
+                                  o.promoCode,
+                                  o.deliveryPin,
+                                ],
+                            ],
+                          );
+                        } catch (e) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Could not export orders PDF: $e'),
+                              ),
+                            );
+                          }
+                        }
+                      },
+                      icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                      label: const Text('Export Mall Orders PDF'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                TextField(
+                  controller: _userSearchCtrl,
+                  onChanged: (v) => setState(() => _userSearch = v.trim().toLowerCase()),
+                  decoration: InputDecoration(
+                    hintText: 'Search users by name, username, or phone...',
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    suffixIcon: _userSearch.isNotEmpty
+                        ? IconButton(
+                            onPressed: () {
+                              _userSearchCtrl.clear();
+                              setState(() => _userSearch = '');
+                            },
+                            icon: const Icon(Icons.close_rounded),
+                          )
+                        : null,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.sm),
                 usersAsync.when(
                   loading: () =>
                       const Center(child: CircularProgressIndicator()),
                   error: (e, _) => Text('Error: $e'),
-                  data: (users) => Column(
-                    children: [
-                      for (final u in users)
-                        Card(
-                          child: ListTile(
-                            title: Text(
-                              '${u['name'] ?? u['username'] ?? u['phone'] ?? 'User'}',
-                            ),
-                            subtitle: Text(
-                              '${u['role'] ?? ''} · ${u['status'] ?? 'active'}',
-                            ),
-                            trailing: PopupMenuButton<String>(
-                              onSelected: (action) =>
-                                  _userAction(context, ref, u, action),
-                              itemBuilder: (_) => const [
-                                PopupMenuItem(
-                                  value: 'active',
-                                  child: Text('Activate'),
-                                ),
-                                PopupMenuItem(
-                                  value: 'suspended',
-                                  child: Text('Suspend'),
-                                ),
-                                PopupMenuItem(
-                                  value: 'role',
-                                  child: Text('Change role'),
-                                ),
-                                PopupMenuItem(
-                                  value: 'flag',
-                                  child: Text('Flag account'),
-                                ),
-                                PopupMenuItem(
-                                  value: 'delete',
-                                  child: Text('Delete User'),
-                                ),
-                              ],
-                            ),
+                  data: (users) {
+                    final filtered = _userSearch.isEmpty
+                        ? users
+                        : users.where((u) {
+                            final name = (u['name'] ?? '').toString().toLowerCase();
+                            final uname = (u['username'] ?? '').toString().toLowerCase();
+                            final phone = (u['phone'] ?? '').toString().toLowerCase();
+                            final role = (u['role'] ?? '').toString().toLowerCase();
+                            return name.contains(_userSearch) ||
+                                uname.contains(_userSearch) ||
+                                phone.contains(_userSearch) ||
+                                role.contains(_userSearch);
+                          }).toList();
+                    if (filtered.isEmpty) {
+                      return const Padding(
+                        padding: EdgeInsets.symmetric(vertical: AppSpacing.lg),
+                        child: Center(child: Text('No matching users found.')),
+                      );
+                    }
+                    return Column(
+                      children: [
+                        for (final u in filtered)
+                          _AdminUserCard(
+                            user: u,
+                            onTap: () => _showUserDetailsSheet(context, ref, u),
+                            onAction: (action) =>
+                                _userAction(context, ref, u, action),
                           ),
-                        ),
-                    ],
-                  ),
+                      ],
+                    );
+                  },
                 ),
               ],
             ),
@@ -1034,11 +1244,11 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
                         ),
                         subtitle: Text(
                           [
-                            '${v['document_type'] ?? ''} · ${v['status'] ?? ''}',
+                            '${v['document_type'] ?? ''} Ã‚Â· ${v['status'] ?? ''}',
                             if (shownIdNum.isNotEmpty) 'ID: $shownIdNum',
                             if (shownPhone.isNotEmpty) 'Phone: $shownPhone',
                             if (isApproved) 'Masked & verified',
-                          ].join(' · '),
+                          ].join(' Ã‚Â· '),
                         ),
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
@@ -1091,7 +1301,7 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
                         Card(
                           child: ListTile(
                             title: Text(
-                              '${d['reason'] ?? 'Dispute'} · ${d['status'] ?? ''}',
+                              '${d['reason'] ?? 'Dispute'} Ã‚Â· ${d['status'] ?? ''}',
                             ),
                             subtitle: Text('${d['description'] ?? ''}'),
                             trailing: FilledButton.tonal(
@@ -1128,7 +1338,7 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
                         Card(
                           child: ListTile(
                             title: Text(
-                              '${f['category'] ?? 'Flag'} · ${f['status'] ?? ''}',
+                              '${f['category'] ?? 'Flag'} Ã‚Â· ${f['status'] ?? ''}',
                             ),
                             subtitle: Text('${f['description'] ?? ''}'),
                             trailing: FilledButton.tonal(
@@ -1263,7 +1473,7 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
                         Card(
                           child: ListTile(
                             title: Text(
-                              '${p['placement'] ?? 'Promo'} · ${p['status'] ?? ''}',
+                              '${p['placement'] ?? 'Promo'} Ã‚Â· ${p['status'] ?? ''}',
                             ),
                             subtitle: Text(
                               '${p['currency'] ?? 'KES'} ${p['amount'] ?? 0}',
@@ -1339,7 +1549,7 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
                         Card(
                           child: ListTile(
                             title: Text(
-                              '${s['isp_name'] ?? 'ISP'} · ${s['download_mbps'] ?? 0} Mbps',
+                              '${s['isp_name'] ?? 'ISP'} Ã‚Â· ${s['download_mbps'] ?? 0} Mbps',
                             ),
                             subtitle: Text('Status: ${s['status'] ?? ''}'),
                             trailing: FilledButton.tonal(
@@ -1384,7 +1594,7 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen> {
                       subtitle: Text(
                         bal.entries
                             .map((e) => '${e.key}: ${e.value}')
-                            .join(' · '),
+                            .join(' Ã‚Â· '),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -1736,7 +1946,7 @@ class _AdminSupportTab extends ConsumerWidget {
                   child: TactileActionTile(
                     icon: Icons.forum_outlined,
                     title: t.userPhone.isNotEmpty
-                        ? '${t.userName} · ${t.userPhone}'
+                        ? '${t.userName} Ã‚Â· ${t.userPhone}'
                         : t.userName,
                     subtitle: t.lastMessage.isEmpty
                         ? 'No messages yet'
@@ -1794,7 +2004,7 @@ class _AdminSupportTab extends ConsumerWidget {
                             ListTile(
                               contentPadding: EdgeInsets.zero,
                               title: Text(
-                                '${r.intent.toUpperCase()} · ${r.triggerKeywords.join(', ')}',
+                                '${r.intent.toUpperCase()} Ã‚Â· ${r.triggerKeywords.join(', ')}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -1922,7 +2132,7 @@ class _AdminDirectChatsTabState extends ConsumerState<_AdminDirectChatsTab> {
                     FilledButton.icon(
                       onPressed: _opening ? null : _openByPhone,
                       icon: const Icon(Icons.chat_outlined, size: 18),
-                      label: Text(_opening ? 'Opening…' : 'Open chat'),
+                      label: Text(_opening ? 'OpeningÃ¢â‚¬Â¦' : 'Open chat'),
                     ),
                   ],
                 ),
@@ -1949,7 +2159,7 @@ class _AdminDirectChatsTabState extends ConsumerState<_AdminDirectChatsTab> {
                       child: TactileActionTile(
                         icon: Icons.person_outline_rounded,
                         title: item.peerPhone.isNotEmpty
-                            ? '${item.peerName} · ${item.peerPhone}'
+                            ? '${item.peerName} Ã‚Â· ${item.peerPhone}'
                             : item.peerName,
                         subtitle: item.lastMessage.isEmpty
                             ? 'Role: ${item.peerRole}'
@@ -2327,7 +2537,7 @@ class _AdminBriefingsSheetState extends ConsumerState<_AdminBriefingsSheet> {
                               ),
                             ),
                             Text(
-                              'Status: ${b['status']} · By: ${b['submitter_name'] ?? 'Admin'} (${b['submitter_phone'] ?? '—'})',
+                              'Status: ${b['status']} Ã‚Â· By: ${b['submitter_name'] ?? 'Admin'} (${b['submitter_phone'] ?? 'Ã¢â‚¬â€'})',
                               style: theme.textTheme.labelSmall,
                             ),
                             const SizedBox(height: 4),
@@ -2373,6 +2583,723 @@ class _AdminBriefingsSheetState extends ConsumerState<_AdminBriefingsSheet> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _AdminUserCard extends StatelessWidget {
+  const _AdminUserCard({
+    required this.user,
+    required this.onTap,
+    required this.onAction,
+  });
+
+  final Map<String, dynamic> user;
+  final VoidCallback onTap;
+  final ValueChanged<String> onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final name = (user['name'] ?? '').toString().trim();
+    final username = (user['username'] ?? '').toString().trim();
+    final phone = (user['phone'] ?? '').toString().trim();
+    final role = (user['role'] ?? 'customer').toString();
+    final status = (user['status'] ?? 'active').toString();
+    final isVerified = user['is_verified'] == true;
+    final title = name.isNotEmpty
+        ? name
+        : (username.isNotEmpty ? '@$username' : (phone.isNotEmpty ? phone : 'User'));
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: AppSpacing.xs),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.sm,
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          title,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        if (username.isNotEmpty && name.isNotEmpty)
+                          Text(
+                            '@$username',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        if (isVerified)
+                          Icon(
+                            Icons.verified_rounded,
+                            size: 16,
+                            color: scheme.primary,
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (phone.isNotEmpty)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.phone_outlined,
+                                size: 14,
+                                color: scheme.primary,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                phone,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  color: scheme.onSurface,
+                                ),
+                              ),
+                            ],
+                          ),
+                        Text(
+                          '$role Ã‚Â· $status',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: status == 'suspended'
+                                ? scheme.error
+                                : scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: 'View uploaded details',
+                onPressed: onTap,
+                icon: const Icon(Icons.visibility_outlined, size: 20),
+              ),
+              PopupMenuButton<String>(
+                onSelected: onAction,
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'active', child: Text('Activate')),
+                  PopupMenuItem(value: 'suspended', child: Text('Suspend')),
+                  PopupMenuItem(value: 'role', child: Text('Change role')),
+                  PopupMenuItem(value: 'flag', child: Text('Flag account')),
+                  PopupMenuItem(value: 'delete', child: Text('Delete User')),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AdminUserDetailsSheet extends ConsumerStatefulWidget {
+  const _AdminUserDetailsSheet({
+    required this.userId,
+    required this.initialUser,
+  });
+
+  final String userId;
+  final Map<String, dynamic> initialUser;
+
+  @override
+  ConsumerState<_AdminUserDetailsSheet> createState() =>
+      _AdminUserDetailsSheetState();
+}
+
+class _AdminUserDetailsSheetState
+    extends ConsumerState<_AdminUserDetailsSheet> {
+  bool _togglingBlock = false;
+
+  Future<void> _togglePhoneBlock(String phone, bool currentlyBlocked) async {
+    if (phone.isEmpty || _togglingBlock) return;
+    setState(() => _togglingBlock = true);
+    try {
+      final repo = ref.read(adminRepositoryProvider);
+      if (currentlyBlocked) {
+        await repo.unblockPhone(phone);
+      } else {
+        await repo.blockPhone(
+          phone: phone,
+          reason: 'Blocked from Admin User Details',
+        );
+      }
+      ref.invalidate(adminUserDetailsProvider(widget.userId));
+      ref.invalidate(adminBlockedPhonesProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              currentlyBlocked
+                  ? 'Unblocked $phone'
+                  : 'Blocked $phone from logging in',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Action failed: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _togglingBlock = false);
+    }
+  }
+
+  void _previewPhoto(BuildContext context, String url, String title) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        insetPadding: const EdgeInsets.all(16),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640, maxHeight: 680),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: Theme.of(ctx).textTheme.titleMedium,
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
+              ),
+              Flexible(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: InteractiveViewer(
+                    child: SecureMediaImage(
+                      url: url,
+                      fit: BoxFit.contain,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final detailsAsync = ref.watch(adminUserDetailsProvider(widget.userId));
+
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.85,
+      minChildSize: 0.5,
+      maxChildSize: 0.96,
+      builder: (ctx, scrollCtrl) {
+        return detailsAsync.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (e, _) => Center(
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.lg),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Could not load user details: $e'),
+                  const SizedBox(height: AppSpacing.sm),
+                  FilledButton.tonal(
+                    onPressed: () =>
+                        ref.invalidate(adminUserDetailsProvider(widget.userId)),
+                    child: const Text('Retry'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          data: (data) {
+            final user = data['user'] is Map
+                ? Map<String, dynamic>.from(data['user'] as Map)
+                : widget.initialUser;
+            final isPhoneBlocked = data['is_phone_blocked'] == true;
+            final blockReason = (data['phone_block_reason'] ?? '').toString();
+            final verifications = (data['identity_verifications'] is List)
+                ? (data['identity_verifications'] as List)
+                    .whereType<Map>()
+                    .map((e) => Map<String, dynamic>.from(e))
+                    .toList()
+                : <Map<String, dynamic>>[];
+            final biz = data['business_profile'] is Map
+                ? Map<String, dynamic>.from(data['business_profile'] as Map)
+                : null;
+            final tech = data['technician_profile'] is Map
+                ? Map<String, dynamic>.from(data['technician_profile'] as Map)
+                : null;
+            final devices = (data['devices'] is List)
+                ? (data['devices'] as List)
+                    .whereType<Map>()
+                    .map((e) => Map<String, dynamic>.from(e))
+                    .toList()
+                : <Map<String, dynamic>>[];
+
+            final name = (user['name'] ?? '').toString().trim();
+            final username = (user['username'] ?? '').toString().trim();
+            final phone = (user['phone'] ?? '').toString().trim();
+            final avatarUrl = (user['avatar_url'] ?? '').toString().trim();
+
+            return ListView(
+              controller: scrollCtrl,
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.md,
+                0,
+                AppSpacing.md,
+                AppSpacing.xl,
+              ),
+              children: [
+                // Header
+                SoftSurface(
+                  radius: 18,
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  child: Wrap(
+                    spacing: AppSpacing.md,
+                    runSpacing: AppSpacing.sm,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(28),
+                        child: SizedBox(
+                          width: 56,
+                          height: 56,
+                          child: avatarUrl.isNotEmpty
+                              ? SecureMediaImage(
+                                  url: avatarUrl,
+                                  fit: BoxFit.cover,
+                                )
+                              : CircleAvatar(
+                                  child: Text(
+                                    (name.isNotEmpty ? name[0] : 'U')
+                                        .toUpperCase(),
+                                  ),
+                                ),
+                        ),
+                      ),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(minWidth: 180),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              name.isNotEmpty ? name : 'Unnamed User',
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            if (username.isNotEmpty)
+                              Text(
+                                '@$username',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            const SizedBox(height: 4),
+                            SelectableText(
+                              phone.isNotEmpty ? phone : 'No phone number',
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: isPhoneBlocked
+                                    ? scheme.error
+                                    : scheme.primary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (phone.isNotEmpty)
+                        isPhoneBlocked
+                            ? OutlinedButton.icon(
+                                onPressed: _togglingBlock
+                                    ? null
+                                    : () => _togglePhoneBlock(phone, true),
+                                icon: const Icon(Icons.check_circle_outline),
+                                label: const Text('Unblock Phone'),
+                              )
+                            : FilledButton.icon(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: scheme.error,
+                                  foregroundColor: scheme.onError,
+                                ),
+                                onPressed: _togglingBlock
+                                    ? null
+                                    : () => _togglePhoneBlock(phone, false),
+                                icon: const Icon(Icons.block_rounded),
+                                label: const Text('Block Phone'),
+                              ),
+                    ],
+                  ),
+                ),
+
+                if (isPhoneBlocked) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  Container(
+                    padding: const EdgeInsets.all(AppSpacing.sm),
+                    decoration: BoxDecoration(
+                      color: scheme.errorContainer,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      'Phone blocked from login${blockReason.isNotEmpty ? ': $blockReason' : ''}',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onErrorContainer,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+
+                const SizedBox(height: AppSpacing.md),
+                _DetailSectionCard(
+                  title: 'Account & Profile Details',
+                  rows: {
+                    'User ID': (user['id'] ?? '').toString(),
+                    'Role': (user['role'] ?? '').toString(),
+                    'Status': (user['status'] ?? '').toString(),
+                    'Verified Phone': user['is_verified'] == true ? 'Yes' : 'No',
+                    'Identity Status': (user['identity_status'] ?? 'unverified').toString(),
+                    if ((user['verified_name'] ?? '').toString().isNotEmpty)
+                      'Verified Name': user['verified_name'].toString(),
+                    if ((user['email'] ?? '').toString().isNotEmpty)
+                      'Email': user['email'].toString(),
+                    if ((user['county'] ?? '').toString().isNotEmpty)
+                      'County': user['county'].toString(),
+                    if ((user['town'] ?? '').toString().isNotEmpty)
+                      'Town': user['town'].toString(),
+                    'Rating': '${user['rating'] ?? 0} (${user['total_ratings'] ?? 0} reviews)',
+                    'Credit Balance': '${user['credit_balance'] ?? 0}',
+                    if ((user['referral_code'] ?? '').toString().isNotEmpty)
+                      'Referral Code': user['referral_code'].toString(),
+                    if ((user['joined'] ?? '').toString().isNotEmpty)
+                      'Joined': user['joined'].toString().split('T').first,
+                  },
+                ),
+
+                const SizedBox(height: AppSpacing.md),
+                Text(
+                  'Uploaded Identity Documents (${verifications.length})',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                if (verifications.isEmpty)
+                  SoftSurface(
+                    padding: const EdgeInsets.all(AppSpacing.md),
+                    child: const Text('No identity documents uploaded yet.'),
+                  )
+                else
+                  for (final v in verifications) ...[
+                    SoftSurface(
+                      radius: 16,
+                      padding: const EdgeInsets.all(AppSpacing.md),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: [
+                              Text(
+                                '${v['document_type'] ?? 'document'} Ã‚Â· ${v['status'] ?? ''}',
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              if ((v['verification_badge'] ?? '').toString().isNotEmpty)
+                                Chip(
+                                  label: Text(v['verification_badge'].toString()),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          if ((v['id_number'] ?? '').toString().isNotEmpty)
+                            Text('ID Number: ${v['id_number']}'),
+                          if ((v['verified_name'] ?? '').toString().isNotEmpty)
+                            Text('Verified Name: ${v['verified_name']}'),
+                          if ((v['phone'] ?? '').toString().isNotEmpty)
+                            Text('Submitted Phone: ${v['phone']}'),
+                          if ((v['rejection_reason'] ?? '').toString().isNotEmpty)
+                            Text(
+                              'Rejection Reason: ${v['rejection_reason']}',
+                              style: TextStyle(color: scheme.error),
+                            ),
+                          if ((v['notes'] ?? '').toString().isNotEmpty)
+                            Text('Notes: ${v['notes']}'),
+                          const SizedBox(height: AppSpacing.sm),
+                          Wrap(
+                            spacing: AppSpacing.sm,
+                            runSpacing: AppSpacing.sm,
+                            children: [
+                              if ((v['id_photo_url'] ?? '').toString().isNotEmpty)
+                                InkWell(
+                                  onTap: () => _previewPhoto(
+                                    context,
+                                    v['id_photo_url'].toString(),
+                                    'ID Front Photo',
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(10),
+                                        child: SizedBox(
+                                          width: 140,
+                                          height: 96,
+                                          child: SecureMediaImage(
+                                            url: v['id_photo_url'].toString(),
+                                            fit: BoxFit.cover,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        'Front (tap to zoom)',
+                                        style: theme.textTheme.labelSmall,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              if ((v['id_photo_back_url'] ?? '').toString().isNotEmpty)
+                                InkWell(
+                                  onTap: () => _previewPhoto(
+                                    context,
+                                    v['id_photo_back_url'].toString(),
+                                    'ID Back Photo',
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(10),
+                                        child: SizedBox(
+                                          width: 140,
+                                          height: 96,
+                                          child: SecureMediaImage(
+                                            url: v['id_photo_back_url'].toString(),
+                                            fit: BoxFit.cover,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        'Back (tap to zoom)',
+                                        style: theme.textTheme.labelSmall,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                  ],
+
+                if (biz != null) ...[
+                  const SizedBox(height: AppSpacing.md),
+                  _DetailSectionCard(
+                    title: 'Business Profile',
+                    rows: {
+                      'Legal Name': (biz['legal_name'] ?? '').toString(),
+                      if ((biz['registration_number'] ?? '').toString().isNotEmpty)
+                        'Registration No.': biz['registration_number'].toString(),
+                      if ((biz['tax_number'] ?? '').toString().isNotEmpty)
+                        'Tax No.': biz['tax_number'].toString(),
+                      if ((biz['address'] ?? '').toString().isNotEmpty)
+                        'Address': biz['address'].toString(),
+                      if ((biz['phone'] ?? '').toString().isNotEmpty)
+                        'Business Phone': biz['phone'].toString(),
+                      if ((biz['email'] ?? '').toString().isNotEmpty)
+                        'Business Email': biz['email'].toString(),
+                      'Status': (biz['status'] ?? '').toString(),
+                    },
+                  ),
+                ],
+
+                if (tech != null) ...[
+                  const SizedBox(height: AppSpacing.md),
+                  _DetailSectionCard(
+                    title: 'Technician Profile',
+                    rows: {
+                      if ((tech['name'] ?? '').toString().isNotEmpty)
+                        'Display Name': tech['name'].toString(),
+                      if ((tech['isp_name'] ?? '').toString().isNotEmpty)
+                        'ISP': tech['isp_name'].toString(),
+                      'Available': tech['is_available'] == true ? 'Yes' : 'No',
+                      'Experience': '${tech['experience_years'] ?? 0} years',
+                      'Rate': 'KES ${tech['price_per_hour'] ?? 0}',
+                      'Jobs Done': '${tech['jobs_done'] ?? 0}',
+                      'Location': [
+                        tech['county'],
+                        tech['sub_county'],
+                        tech['village'],
+                      ]
+                          .where((e) => (e ?? '').toString().trim().isNotEmpty)
+                          .join(', '),
+                      if ((tech['bio'] ?? '').toString().isNotEmpty)
+                        'Bio': tech['bio'].toString(),
+                    },
+                  ),
+                ],
+
+                if (devices.isNotEmpty) ...[
+                  const SizedBox(height: AppSpacing.md),
+                  Text(
+                    'Linked Devices (${devices.length})',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  for (final d in devices)
+                    Card(
+                      child: ListTile(
+                        leading: Icon(
+                          d['is_blocked'] == true
+                              ? Icons.block_rounded
+                              : Icons.smartphone_rounded,
+                          color: d['is_blocked'] == true ? scheme.error : null,
+                        ),
+                        title: Text(
+                          (d['device_label'] ?? '').toString().isNotEmpty
+                              ? d['device_label'].toString()
+                              : (d['platform'] ?? 'Device').toString(),
+                        ),
+                        subtitle: Text(
+                          '${d['platform'] ?? ''} Ã‚Â· ${(d['fingerprint_hash'] ?? '').toString()}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                ],
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+class _DetailSectionCard extends StatelessWidget {
+  const _DetailSectionCard({
+    required this.title,
+    required this.rows,
+  });
+
+  final String title;
+  final Map<String, String> rows;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return SoftSurface(
+      radius: 16,
+      padding: const EdgeInsets.all(AppSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          for (final entry in rows.entries)
+            if (entry.value.trim().isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: LayoutBuilder(
+                  builder: (ctx, c) {
+                    if (c.maxWidth < 360) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            entry.key,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                          SelectableText(
+                            entry.value,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      );
+                    }
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          width: 130,
+                          child: Text(
+                            entry.key,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: SelectableText(
+                            entry.value,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+        ],
       ),
     );
   }

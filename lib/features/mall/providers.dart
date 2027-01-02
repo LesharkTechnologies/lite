@@ -25,6 +25,13 @@ final _mallCache = _MallResilientCache();
 /// Override in tests or staging toggles to exercise the Mall shell.
 final mallEnabledProvider = Provider<bool>((ref) => MallConfig.enabled);
 
+final mallGadgetRequestsProvider = FutureProvider.autoDispose
+    .family<List<MallBuyerRequest>, String>((ref, query) async {
+      return ref
+          .watch(mallRepositoryProvider)
+          .fetchPublicGadgetRequests(query: query);
+    });
+
 final mallRepositoryProvider = Provider<MallRepository>((ref) {
   final tokens = ref.watch(secureTokenStoreProvider);
   final sessions = ref.watch(authSessionCoordinatorProvider);
@@ -210,4 +217,65 @@ final mallFeedAdsProvider = FutureProvider.autoDispose
       } catch (_) {
         return _mallCache.feedAds[slot] ?? const [];
       }
+    });
+
+class MallRecentlyViewedNotifier extends Notifier<List<MallListingSummary>> {
+  @override
+  List<MallListingSummary> build() => const [];
+
+  void record(MallListingSummary item) {
+    final next = [
+      item,
+      for (final existing in state)
+        if (existing.id != item.id) existing,
+    ];
+    state = next.take(12).toList();
+  }
+}
+
+final mallRecentlyViewedProvider =
+    NotifierProvider<MallRecentlyViewedNotifier, List<MallListingSummary>>(
+      MallRecentlyViewedNotifier.new,
+    );
+
+final mallListingBulkTiersProvider = FutureProvider.autoDispose
+    .family<List<MallBulkTier>, String>((ref, listingId) {
+      return ref.watch(mallRepositoryProvider).fetchBulkTiers(listingId);
+    });
+
+final mallListingQuestionsProvider = FutureProvider.autoDispose
+    .family<List<MallListingQuestion>, String>((ref, listingId) {
+      return ref.watch(mallRepositoryProvider).fetchListingQuestions(listingId);
+    });
+
+final mallListingProofProvider = FutureProvider.autoDispose
+    .family<MallListingProof, String>((ref, listingId) {
+      return ref.watch(mallRepositoryProvider).fetchListingProof(listingId);
+    });
+
+final mallShopDeliveryZonesProvider = FutureProvider.autoDispose
+    .family<List<MallDeliveryZone>, String>((ref, shopSlugOrId) {
+      return ref
+          .watch(mallRepositoryProvider)
+          .fetchShopDeliveryZones(shopSlugOrId);
+    });
+
+final mallShopPromosProvider = FutureProvider.autoDispose
+    .family<List<MallShopPromo>, String>((ref, shopId) {
+      return ref.watch(mallRepositoryProvider).fetchMyShopPromos(shopId);
+    });
+
+final mallShopQuestionsProvider = FutureProvider.autoDispose
+    .family<List<MallShopQuestionItem>, String>((ref, shopId) {
+      return ref.watch(mallRepositoryProvider).fetchShopQuestions(shopId);
+    });
+
+final mallSavedAlertsProvider =
+    FutureProvider.autoDispose<List<MallSavedAlert>>((ref) {
+      return ref.watch(mallRepositoryProvider).fetchSavedAlerts();
+    });
+
+final mallSavedAlertMatchesProvider =
+    FutureProvider.autoDispose<List<MallSavedAlertMatch>>((ref) {
+      return ref.watch(mallRepositoryProvider).fetchSavedAlertMatches();
     });

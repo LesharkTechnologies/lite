@@ -565,7 +565,7 @@ class _CleanPdfPaySheetState extends ConsumerState<_CleanPdfPaySheet> {
           ),
           const SizedBox(height: AppSpacing.xs),
           Text(
-            'Choose Free (with watermark) or unlock No watermark via Palpluss M-Pesa. Paid quotations can be re-downloaded anytime.',
+            'Choose Free (with watermark) or unlock No watermark via M-Pesa. Paid quotations can be re-downloaded anytime.',
             style: theme.textTheme.bodySmall?.copyWith(
               color: scheme.onSurfaceVariant,
             ),

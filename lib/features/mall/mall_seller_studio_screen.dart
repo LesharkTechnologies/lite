@@ -1,4 +1,6 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -93,8 +95,8 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
   void initState() {
     super.initState();
     _tabCtrl = TabController(
-      length: 2,
-      initialIndex: widget.initialTab.clamp(0, 1),
+      length: 3,
+      initialIndex: widget.initialTab.clamp(0, 2),
       vsync: this,
     );
   }
@@ -261,8 +263,8 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
           _lastPaymentMessage = promptMsg.isNotEmpty
               ? promptMsg
               : (refCode.isNotEmpty
-                    ? 'Payment prompt sent (${_paymentProvider.toUpperCase()}). Ref: ${refCode.substring(0, refCode.length > 8 ? 8 : refCode.length)}. Didn’t get the popup?'
-                    : 'Payment initiated. Complete M-Pesa prompt or tap Retry if it didn’t arrive.');
+                    ? 'Payment prompt sent (${_paymentProvider.toUpperCase()}). Ref: ${refCode.substring(0, refCode.length > 8 ? 8 : refCode.length)}. Didnâ€™t get the popup?'
+                    : 'Payment initiated. Complete M-Pesa prompt or tap Retry if it didnâ€™t arrive.');
         });
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(_lastPaymentMessage!)));
@@ -335,7 +337,7 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Choose a product or shop and enter a 4–100 character headline.',
+            'Choose a product or shop and enter a 4â€“100 character headline.',
           ),
         ),
       );
@@ -491,8 +493,8 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
     setState(() {
       _submitting = true;
       _uploadStatus = (_pickedImages.isNotEmpty || _pickedVideo != null)
-          ? 'Uploading media…'
-          : 'Publishing product…';
+          ? 'Uploading mediaâ€¦'
+          : 'Publishing productâ€¦';
     });
     try {
       final mediaRepo = ref.read(mediaRepositoryProvider);
@@ -503,7 +505,7 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
         if (mounted) {
           setState(
             () => _uploadStatus =
-                'Uploading photo ${i + 1}/${_pickedImages.length}…',
+                'Uploading photo ${i + 1}/${_pickedImages.length}â€¦',
           );
         }
         final url = await mediaRepo.upload(
@@ -517,7 +519,7 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
 
       if (_pickedVideo != null) {
         if (mounted) {
-          setState(() => _uploadStatus = 'Uploading product video…');
+          setState(() => _uploadStatus = 'Uploading product videoâ€¦');
         }
         final videoUrl = await mediaRepo.upload(
           _pickedVideo!,
@@ -533,7 +535,7 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
       }
 
       if (mounted) {
-        setState(() => _uploadStatus = 'Publishing product…');
+        setState(() => _uploadStatus = 'Publishing productâ€¦');
       }
 
       await ref
@@ -599,12 +601,17 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
         title: const Text('Mall Seller Studio'),
         bottom: TabBar(
           controller: _tabCtrl,
+          isScrollable: true,
           tabs: const [
             Tab(
               icon: Icon(Icons.storefront_outlined),
               text: 'My Shop & Renewal',
             ),
             Tab(icon: Icon(Icons.add_business_outlined), text: 'Register Shop'),
+            Tab(
+              icon: Icon(Icons.trending_up_rounded),
+              text: 'Demand Insights',
+            ),
           ],
         ),
       ),
@@ -615,6 +622,7 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
           children: [
             _buildMyShopTab(context, myShops, plans),
             _buildRegistrationTab(context, discovery, plans),
+            _buildDemandInsightsTab(context),
           ],
         ),
       ),
@@ -759,7 +767,7 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
                                 ),
                                 if (activeShop.shopNumber.isNotEmpty)
                                   Text(
-                                    'Shop #${activeShop.shopNumber} · ${activeShop.shopType.toUpperCase()}',
+                                    'Shop #${activeShop.shopNumber} Â· ${activeShop.shopType.toUpperCase()}',
                                     style: textTheme.bodySmall,
                                   ),
                               ],
@@ -785,7 +793,7 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
                             icon: const Icon(Icons.edit_outlined, size: 16),
                             label: const Text('Edit Shop'),
                           ),
-                          if (activeShop.slug.isNotEmpty)
+                          if (activeShop.slug.isNotEmpty) ...[
                             TextButton.icon(
                               onPressed: () {
                                 Navigator.of(context).push(
@@ -803,6 +811,24 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
                               ),
                               label: const Text('View Shop'),
                             ),
+                            TextButton.icon(
+                              onPressed: () async {
+                                final url =
+                                    'https://ispilo.co.ke/mall/shop/${Uri.encodeComponent(activeShop.slug)}';
+                                await Clipboard.setData(
+                                  ClipboardData(text: url),
+                                );
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text('Store link copied: $url'),
+                                  ),
+                                );
+                              },
+                              icon: const Icon(Icons.share_outlined, size: 16),
+                              label: const Text('Share Link'),
+                            ),
+                          ],
                           IconButton(
                             tooltip: 'Refresh license status',
                             icon: const Icon(Icons.refresh),
@@ -816,6 +842,61 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
                         ],
                       ),
                       const SizedBox(height: AppSpacing.sm),
+                      if (activeShop.slug.isNotEmpty) ...[
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.surfaceContainerHighest,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.link_rounded,
+                                size: 16,
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: SelectableText(
+                                  'https://ispilo.co.ke/mall/shop/${Uri.encodeComponent(activeShop.slug)}',
+                                  style: textTheme.labelSmall?.copyWith(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.primary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                tooltip: 'Copy store link',
+                                icon: const Icon(Icons.copy_rounded, size: 16),
+                                onPressed: () async {
+                                  final url =
+                                      'https://ispilo.co.ke/mall/shop/${Uri.encodeComponent(activeShop.slug)}';
+                                  await Clipboard.setData(
+                                    ClipboardData(text: url),
+                                  );
+                                  if (!context.mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Store link copied: $url'),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: AppSpacing.xs),
+                      ],
                       planStatusAsync.when(
                         loading: () => const LinearProgressIndicator(),
                         error: (_, _) => Text(
@@ -879,7 +960,7 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
                               DropdownMenuItem(
                                 value: p.id,
                                 child: Text(
-                                  '${p.displayName} — ${p.formattedPrice}',
+                                  '${p.displayName} â€” ${p.formattedPrice}',
                                 ),
                               ),
                           ],
@@ -895,7 +976,7 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
                           items: const [
                             DropdownMenuItem(
                               value: 'mpesa',
-                              child: Text('M-Pesa STK Push (Palpluss)'),
+                              child: Text('M-Pesa STK Push'),
                             ),
                             DropdownMenuItem(
                               value: 'card',
@@ -1309,7 +1390,7 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Choose what to promote, where it appears, and an admin-priced plan. A Palpluss M-Pesa prompt will be sent to the number you enter.',
+                        'Choose what to promote, where it appears, and an admin-priced plan. An M-Pesa prompt will be sent to the number you enter.',
                         style: textTheme.bodySmall,
                       ),
                       const SizedBox(height: AppSpacing.sm),
@@ -1470,7 +1551,7 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
                                     DropdownMenuItem(
                                       value: plan.id,
                                       child: Text(
-                                        '${plan.displayName} · ${plan.formattedPrice} · ${plan.durationLabel}',
+                                        '${plan.displayName} Â· ${plan.formattedPrice} Â· ${plan.durationLabel}',
                                         maxLines: 2,
                                         overflow: TextOverflow.ellipsis,
                                       ),
@@ -1489,7 +1570,7 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
                           labelText: 'M-Pesa phone for payment prompt',
                           hintText: 'e.g. 0712345678 or 254712345678',
                           helperText:
-                              'Palpluss sends the STK prompt to this number.',
+                              'M-Pesa sends the payment prompt to this number.',
                           prefixIcon: Icon(Icons.phone_android_rounded),
                           border: OutlineInputBorder(),
                         ),
@@ -1508,10 +1589,10 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
                           icon: const Icon(Icons.campaign_outlined),
                           label: Text(
                             _sponsoring
-                                ? 'Sending Palpluss prompt…'
+                                ? 'Sending M-Pesa prompt…'
                                 : selectedSponsorPlan != null
-                                ? 'Pay ${selectedSponsorPlan.formattedPrice} via Palpluss'
-                                : 'Send Palpluss payment prompt',
+                                ? 'Pay ${selectedSponsorPlan.formattedPrice} via M-Pesa'
+                                : 'Send M-Pesa payment prompt',
                           ),
                         ),
                       ),
@@ -1563,7 +1644,7 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
                                   .isNotEmpty) ...[
                                 const SizedBox(height: 4),
                                 SelectableText(
-                                  'Palpluss payment phone: ${_lastSponsorResult!.payerPhone}',
+                                  'M-Pesa payment phone: ${_lastSponsorResult!.payerPhone}',
                                   style: textTheme.labelSmall,
                                 ),
                               ],
@@ -1612,6 +1693,96 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
                       ],
                     ],
                   ),
+                ),
+                const SizedBox(height: AppSpacing.lg),
+                SoftSurface(
+                  padding: const EdgeInsets.all(AppSpacing.lg),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Quick-Edit Stock & Prices',
+                        style: textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Update product prices or stock counts inline without re-uploading.',
+                        style: textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      shopListingsAsync.when(
+                        loading: () => const LinearProgressIndicator(),
+                        error: (_, _) => const Text('Could not load products.'),
+                        data: (listings) {
+                          if (listings.isEmpty) {
+                            return const Text('No products published yet.');
+                          }
+                          return Column(
+                            children: [
+                              for (final item in listings)
+                                Card(
+                                  margin: const EdgeInsets.only(bottom: 8),
+                                  child: ListTile(
+                                    title: Text(
+                                      item.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    subtitle: Text(
+                                      '${item.formattedPrice} Â· Stock: ${item.quantity}',
+                                    ),
+                                    trailing: Wrap(
+                                      spacing: 4,
+                                      children: [
+                                        IconButton(
+                                          tooltip: 'Wholesale Bulk Tiers',
+                                          onPressed: () => _editBulkTiers(
+                                            activeShop.id,
+                                            item,
+                                          ),
+                                          icon: const Icon(
+                                            Icons.layers_outlined,
+                                            size: 20,
+                                          ),
+                                        ),
+                                        IconButton(
+                                          tooltip: 'Serial / Proof Photo',
+                                          onPressed: () => _editListingProof(
+                                            activeShop.id,
+                                            item,
+                                          ),
+                                          icon: const Icon(
+                                            Icons.verified_user_outlined,
+                                            size: 20,
+                                          ),
+                                        ),
+                                        FilledButton.tonal(
+                                          onPressed: () => _quickEditListing(
+                                            activeShop.id,
+                                            activeShop.slug,
+                                            item,
+                                          ),
+                                          child: const Text('Edit'),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.lg),
+                _SellerPromosAndDeliverySection(
+                  shopId: activeShop.id,
+                  shopSlug: activeShop.slug,
                 ),
               ],
             );
@@ -1745,7 +1916,7 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
                       icon: const Icon(Icons.my_location, size: 18),
                       label: Text(
                         _locatingShop
-                            ? 'Pinning GPS…'
+                            ? 'Pinning GPSâ€¦'
                             : (_shopLat != null && _shopLng != null
                                   ? 'Pinned (${_shopLat!.toStringAsFixed(4)}, ${_shopLng!.toStringAsFixed(4)})'
                                   : 'Pin Shop GPS Location on Map'),
@@ -1781,7 +1952,7 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
                         value: loc.id,
                         child: Text(
                           loc.townName.isNotEmpty
-                              ? '${loc.countyName} · ${loc.townName}'
+                              ? '${loc.countyName} Â· ${loc.townName}'
                               : loc.countyName,
                         ),
                       ),
@@ -1839,7 +2010,7 @@ class _MallSellerStudioScreenState extends ConsumerState<MallSellerStudioScreen>
                                 ],
                               ),
                               const Chip(
-                                label: Text('6 img · 1 vid / product'),
+                                label: Text('6 img Â· 1 vid / product'),
                               ),
                             ],
                           ),
@@ -1859,7 +2030,7 @@ class _LicenceStatusBanner extends StatelessWidget {
   final MallShopPlanStatus status;
 
   String _fmtDate(DateTime? dt) {
-    if (dt == null) return '—';
+    if (dt == null) return 'â€”';
     final l = dt.toLocal();
     final m = l.month.toString().padLeft(2, '0');
     final d = l.day.toString().padLeft(2, '0');
@@ -1876,21 +2047,21 @@ class _LicenceStatusBanner extends StatelessWidget {
             'FLAGGED',
             status.flagReason.isNotEmpty
                 ? 'Products hidden: ${status.flagReason}'
-                : 'Shop is flagged — products are hidden.',
+                : 'Shop is flagged â€” products are hidden.',
             scheme.errorContainer,
             scheme.onErrorContainer,
           )
         : status.planValid
         ? (
             status.isTrial ? '14-DAY FREE TRIAL ACTIVE' : 'LICENSE ACTIVE',
-            '${status.daysUntilExpiry} day(s) left — all products are displaying publicly on ISPilo Mall shelves.',
+            '${status.daysUntilExpiry} day(s) left â€” all products are displaying publicly on ISPilo Mall shelves.',
             scheme.primaryContainer,
             scheme.onPrimaryContainer,
           )
         : status.inGracePeriod
         ? (
             'GRACE PERIOD',
-            '${status.daysUntilExpiry} grace day(s) left — renew for KES 500/month to keep all products displayed.',
+            '${status.daysUntilExpiry} grace day(s) left â€” renew for KES 500/month to keep all products displayed.',
             scheme.tertiaryContainer,
             scheme.onTertiaryContainer,
           )
@@ -1946,6 +2117,920 @@ class _LicenceStatusBanner extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+extension _DemandInsightsTabExt on _MallSellerStudioScreenState {
+  Future<void> _editBulkTiers(String shopId, MallListingSummary item) async {
+    final qtyCtrl = TextEditingController(text: '5');
+    final priceCtrl = TextEditingController(
+      text: ((item.priceMinor * 0.9) ~/ 100).toString(),
+    );
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: Text('Wholesale Tier Â· ${item.title}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: qtyCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Minimum Quantity (e.g. 5)',
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            TextField(
+              controller: priceCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Unit Price at Tier (KES)',
+                prefixText: 'KES ',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('Save Tier'),
+          ),
+        ],
+      ),
+    );
+    final minQty = int.tryParse(qtyCtrl.text.trim()) ?? 0;
+    final unitKes = int.tryParse(priceCtrl.text.trim().replaceAll(',', '')) ?? 0;
+    qtyCtrl.dispose();
+    priceCtrl.dispose();
+    if (ok != true || minQty < 2 || unitKes <= 0) return;
+    try {
+      await ref.read(mallRepositoryProvider).replaceBulkTiers(
+            shopId: shopId,
+            listingId: item.id,
+            tiers: [(minQty: minQty, unitPriceMinor: unitKes * 100)],
+          );
+      ref.invalidate(mallListingBulkTiersProvider(item.id));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Wholesale tier saved.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to save bulk tier: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _editListingProof(String shopId, MallListingSummary item) async {
+    final serialCtrl = TextEditingController();
+    final urlCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: Text('Serial / Proof Â· ${item.title}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: serialCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Serial Number or IMEI (masked/verified)',
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            TextField(
+              controller: urlCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Box / Warranty Photo URL (optional)',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('Save Proof'),
+          ),
+        ],
+      ),
+    );
+    final serial = serialCtrl.text.trim();
+    final url = urlCtrl.text.trim();
+    serialCtrl.dispose();
+    urlCtrl.dispose();
+    if (ok != true) return;
+    try {
+      await ref.read(mallRepositoryProvider).updateListingProof(
+            shopId: shopId,
+            listingId: item.id,
+            serialOrImei: serial,
+            proofPhotoUrl: url,
+          );
+      ref.invalidate(mallListingProofProvider(item.id));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Listing proof updated.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to update proof: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _quickEditListing(
+    String shopId,
+    String shopSlug,
+    MallListingSummary item,
+  ) async {
+    final priceCtrl = TextEditingController(
+      text: (item.priceMinor ~/ 100).toString(),
+    );
+    final stockCtrl = TextEditingController(
+      text: item.quantity.toString(),
+    );
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: Text('Quick Edit Â· ${item.title}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: priceCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Price (KES)',
+                prefixText: 'KES ',
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            TextField(
+              controller: stockCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Pieces in stock',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    final newKes = int.tryParse(priceCtrl.text.trim().replaceAll(',', ''));
+    final newQty = int.tryParse(stockCtrl.text.trim());
+    priceCtrl.dispose();
+    stockCtrl.dispose();
+    if (ok != true) return;
+    try {
+      final repo = ref.read(mallRepositoryProvider);
+      if (newKes != null && newKes > 0 && newKes * 100 != item.priceMinor) {
+        await repo.updateListingPrice(
+          shopId: shopId,
+          listingId: item.id,
+          priceMinor: newKes * 100,
+        );
+      }
+      if (newQty != null && newQty >= 0 && newQty != item.quantity) {
+        await repo.updateListingStock(
+          shopId: shopId,
+          listingId: item.id,
+          piecesLeft: newQty,
+        );
+      }
+      ref.invalidate(
+        mallShopProductsByShelfProvider((
+          shopSlug: shopSlug,
+          shelfId: null,
+        )),
+      );
+      ref.invalidate(mallDiscoveryProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Updated product price & stock.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Update failed: $e')),
+        );
+      }
+    }
+  }
+
+  Widget _buildDemandInsightsTab(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final requestsAsync = ref.watch(mallGadgetRequestsProvider(''));
+    final hour = DateTime.now().hour;
+    final greeting = hour < 12
+        ? 'Good morning'
+        : (hour < 17 ? 'Good afternoon' : 'Good evening');
+
+    return RefreshIndicator(
+      onRefresh: () async {
+        ref.invalidate(mallGadgetRequestsProvider(''));
+      },
+      child: ListView(
+        padding: const EdgeInsets.all(AppSpacing.lg),
+        children: [
+          SoftSurface(
+            padding: const EdgeInsets.all(AppSpacing.md),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  backgroundColor: scheme.primaryContainer,
+                  foregroundColor: scheme.onPrimaryContainer,
+                  child: const Icon(Icons.insights_rounded),
+                ),
+                const SizedBox(width: AppSpacing.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Live Buyer Demand',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'See what gadgets and networking gear buyers are actively looking for right now. Tap "I have it" to message the buyer directly.',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.md),
+          requestsAsync.when(
+            loading: () => const Center(
+              child: Padding(
+                padding: EdgeInsets.all(AppSpacing.lg),
+                child: CircularProgressIndicator(),
+              ),
+            ),
+            error: (e, _) => SoftSurface(
+              padding: const EdgeInsets.all(AppSpacing.md),
+              child: Text('Could not load buyer demand: $e'),
+            ),
+            data: (items) {
+              if (items.isEmpty) {
+                return const SoftSurface(
+                  padding: EdgeInsets.all(AppSpacing.lg),
+                  child: Text(
+                    'No open buyer gadget requests right now. Check back soon!',
+                  ),
+                );
+              }
+              return Column(
+                children: [
+                  for (final req in items)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                      child: SoftSurface(
+                        padding: const EdgeInsets.all(AppSpacing.md),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              Icons.person_search_outlined,
+                              color: scheme.primary,
+                            ),
+                            const SizedBox(width: AppSpacing.sm),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    req.title,
+                                    style: theme.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    [
+                                      req.postedTimelineLabel,
+                                      if (req.buyerName.isNotEmpty)
+                                        'By ${req.buyerName}',
+                                      if (req.locationName.isNotEmpty)
+                                        req.locationName,
+                                      if (req.formattedMaxBudget != null)
+                                        'Budget: ${req.formattedMaxBudget}',
+                                    ].join(' Â· '),
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: AppSpacing.sm),
+                            FilledButton.tonal(
+                              onPressed: req.userId.isEmpty
+                                  ? null
+                                  : () {
+                                      final msg =
+                                          '$greeting! Gadget: ${req.title}. I have it in stock.';
+                                      context.push(
+                                        '/social/chat/${Uri.encodeComponent(req.userId)}'
+                                        '?name=${Uri.encodeQueryComponent(req.buyerName)}'
+                                        '&prefill=${Uri.encodeQueryComponent(msg)}',
+                                      );
+                                    },
+                              child: const Text('I have it'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SellerPromosAndDeliverySection extends ConsumerStatefulWidget {
+  const _SellerPromosAndDeliverySection({
+    required this.shopId,
+    required this.shopSlug,
+  });
+
+  final String shopId;
+  final String shopSlug;
+
+  @override
+  ConsumerState<_SellerPromosAndDeliverySection> createState() =>
+      _SellerPromosAndDeliverySectionState();
+}
+
+class _SellerPromosAndDeliverySectionState
+    extends ConsumerState<_SellerPromosAndDeliverySection> {
+  Future<void> _addPromoDialog() async {
+    final codeCtrl = TextEditingController();
+    final valCtrl = TextEditingController(text: '10');
+    String type = 'percent';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (dCtx, setModalState) => AlertDialog(
+          title: const Text('Create Shop Promo Code'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: codeCtrl,
+                textCapitalization: TextCapitalization.characters,
+                decoration: const InputDecoration(
+                  labelText: 'Code (e.g. ISPILO10)',
+                ),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              DropdownButtonFormField<String>(
+                initialValue: type,
+                decoration: const InputDecoration(labelText: 'Discount Type'),
+                items: const [
+                  DropdownMenuItem(value: 'percent', child: Text('Percentage (%)')),
+                  DropdownMenuItem(value: 'fixed_minor', child: Text('Fixed KES')),
+                ],
+                onChanged: (v) => setModalState(() => type = v ?? 'percent'),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              TextField(
+                controller: valCtrl,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(
+                  labelText: type == 'percent' ? 'Percent Off (1-90)' : 'Amount Off (KES)',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dCtx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dCtx, true),
+              child: const Text('Create'),
+            ),
+          ],
+        ),
+      ),
+    );
+    final code = codeCtrl.text.trim().toUpperCase();
+    final rawVal = int.tryParse(valCtrl.text.trim()) ?? 0;
+    codeCtrl.dispose();
+    valCtrl.dispose();
+    if (ok != true || code.length < 3 || rawVal <= 0) return;
+    try {
+      await ref.read(mallRepositoryProvider).createShopPromo(
+            shopId: widget.shopId,
+            code: code,
+            discountType: type,
+            discountValue: type == 'percent' ? rawVal : rawVal * 100,
+          );
+      ref.invalidate(mallShopPromosProvider(widget.shopId));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not create promo: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _addDeliveryZoneDialog() async {
+    final zoneCtrl = TextEditingController();
+    final countyCtrl = TextEditingController();
+    final feeCtrl = TextEditingController(text: '200');
+    final etaCtrl = TextEditingController(text: 'Same day');
+    bool isPickup = false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (dCtx, setModalState) => AlertDialog(
+          title: const Text('Add Delivery Zone / Pickup Point'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: zoneCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Zone or Pickup Point Name',
+                ),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              TextField(
+                controller: countyCtrl,
+                decoration: const InputDecoration(labelText: 'County / Town'),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              TextField(
+                controller: feeCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Delivery Fee (KES, 0 for free)',
+                ),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              TextField(
+                controller: etaCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'ETA (e.g. Same day, 1-2 days)',
+                ),
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: isPickup,
+                onChanged: (v) => setModalState(() => isPickup = v ?? false),
+                title: const Text('This is a Pickup Station'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dCtx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dCtx, true),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    final zone = zoneCtrl.text.trim();
+    final county = countyCtrl.text.trim();
+    final feeKes = int.tryParse(feeCtrl.text.trim()) ?? 0;
+    final eta = etaCtrl.text.trim();
+    zoneCtrl.dispose();
+    countyCtrl.dispose();
+    feeCtrl.dispose();
+    etaCtrl.dispose();
+    if (ok != true || zone.isEmpty) return;
+    try {
+      await ref.read(mallRepositoryProvider).createShopDeliveryZone(
+            shopId: widget.shopId,
+            zoneName: zone,
+            county: county,
+            feeMinor: feeKes * 100,
+            etaText: eta,
+            isPickup: isPickup,
+          );
+      ref.invalidate(mallShopDeliveryZonesProvider(widget.shopSlug));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not save zone: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _answerQuestionDialog(MallShopQuestionItem q) async {
+    final ansCtrl = TextEditingController(text: q.answer);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: Text('Answer Â· ${q.listingTitle}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Q: ${q.question}',
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            TextField(
+              controller: ansCtrl,
+              maxLines: 3,
+              decoration: const InputDecoration(
+                labelText: 'Your Answer',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('Post Answer'),
+          ),
+        ],
+      ),
+    );
+    final ans = ansCtrl.text.trim();
+    ansCtrl.dispose();
+    if (ok != true || ans.length < 2) return;
+    try {
+      await ref.read(mallRepositoryProvider).answerListingQuestion(
+            shopId: widget.shopId,
+            questionId: q.id,
+            answer: ans,
+          );
+      ref.invalidate(mallShopQuestionsProvider(widget.shopId));
+      ref.invalidate(mallListingQuestionsProvider(q.listingId));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not post answer: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _bulkCsvDialog() async {
+    final csvCtrl = TextEditingController(
+      text:
+          'title,condition,price_kes,quantity,brand,warranty,description\n'
+          'MikroTik hAP ac2,new,8500,10,MikroTik,1 Year,Dual-band gigabit router\n'
+          'Ubiquiti LiteBeam 5AC,new,9200,6,Ubiquiti,1 Year,23dBi airMAX CPE',
+    );
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: const Text('Bulk CSV Product Upload'),
+        content: SizedBox(
+          width: 480,
+          child: TextField(
+            controller: csvCtrl,
+            maxLines: 8,
+            decoration: const InputDecoration(
+              labelText: 'Paste CSV rows',
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('Import Products'),
+          ),
+        ],
+      ),
+    );
+    final csv = csvCtrl.text.trim();
+    csvCtrl.dispose();
+    if (ok != true || csv.isEmpty) return;
+    try {
+      final res = await ref.read(mallRepositoryProvider).bulkImportListingsCsv(
+            shopId: widget.shopId,
+            csv: csv,
+          );
+      ref.invalidate(
+        mallShopProductsByShelfProvider((
+          shopSlug: widget.shopSlug,
+          shelfId: null,
+        )),
+      );
+      ref.invalidate(mallDiscoveryProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Imported ${res.createdCount} products${res.errors.isNotEmpty ? ' (${res.errors.length} skipped)' : ''}.',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('CSV import failed: $e')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final promosAsync = ref.watch(mallShopPromosProvider(widget.shopId));
+    final zonesAsync = ref.watch(mallShopDeliveryZonesProvider(widget.shopSlug));
+    final questionsAsync = ref.watch(mallShopQuestionsProvider(widget.shopId));
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SoftSurface(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Shop Promo Codes',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  FilledButton.tonalIcon(
+                    onPressed: _addPromoDialog,
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: const Text('New Code'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              promosAsync.when(
+                loading: () => const LinearProgressIndicator(),
+                error: (_, _) => const Text('Could not load promo codes.'),
+                data: (promos) {
+                  if (promos.isEmpty) {
+                    return Text(
+                      'No promo codes yet. Create a discount code to boost orders.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    );
+                  }
+                  return Column(
+                    children: [
+                      for (final p in promos)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            '${p.code} Â· ${p.discountLabel}',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: Text('Used ${p.usesCount} times'),
+                          trailing: IconButton(
+                            icon: const Icon(Icons.delete_outline),
+                            onPressed: () async {
+                              await ref
+                                  .read(mallRepositoryProvider)
+                                  .deleteShopPromo(
+                                    shopId: widget.shopId,
+                                    promoId: p.id,
+                                  );
+                              ref.invalidate(mallShopPromosProvider(widget.shopId));
+                            },
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        SoftSurface(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Delivery Zones & Pickup Points',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  FilledButton.tonalIcon(
+                    onPressed: _addDeliveryZoneDialog,
+                    icon: const Icon(Icons.add_location_alt_outlined, size: 18),
+                    label: const Text('Add Zone'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              zonesAsync.when(
+                loading: () => const LinearProgressIndicator(),
+                error: (_, _) => const Text('Could not load delivery zones.'),
+                data: (zones) {
+                  if (zones.isEmpty) {
+                    return Text(
+                      'No delivery zones configured yet.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    );
+                  }
+                  return Column(
+                    children: [
+                      for (final z in zones)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            '${z.zoneName} (${z.formattedFee})',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: Text(
+                            [
+                              if (z.isPickup) 'Pickup Station',
+                              if (z.county.isNotEmpty) z.county,
+                              if (z.etaText.isNotEmpty) z.etaText,
+                            ].join(' Â· '),
+                          ),
+                          trailing: IconButton(
+                            icon: const Icon(Icons.delete_outline),
+                            onPressed: () async {
+                              await ref
+                                  .read(mallRepositoryProvider)
+                                  .deleteShopDeliveryZone(
+                                    shopId: widget.shopId,
+                                    zoneId: z.id,
+                                  );
+                              ref.invalidate(
+                                mallShopDeliveryZonesProvider(widget.shopSlug),
+                              );
+                            },
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        SoftSurface(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Buyer Questions (Q&A)',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () =>
+                        ref.invalidate(mallShopQuestionsProvider(widget.shopId)),
+                    icon: const Icon(Icons.refresh_rounded, size: 18),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              questionsAsync.when(
+                loading: () => const LinearProgressIndicator(),
+                error: (_, _) => const Text('Could not load buyer questions.'),
+                data: (questions) {
+                  if (questions.isEmpty) {
+                    return Text(
+                      'No buyer questions yet.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    );
+                  }
+                  return Column(
+                    children: [
+                      for (final q in questions.take(12))
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            '${q.listingTitle}: ${q.question}',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: Text(
+                            q.answer.isNotEmpty
+                                ? 'A: ${q.answer}'
+                                : 'Unanswered Â· Asked by ${q.askerName}',
+                          ),
+                          trailing: FilledButton.tonal(
+                            onPressed: () => _answerQuestionDialog(q),
+                            child: Text(q.answer.isNotEmpty ? 'Edit' : 'Answer'),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        SoftSurface(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Bulk CSV Product Upload',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Import multiple products at once from CSV rows.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              FilledButton.tonalIcon(
+                onPressed: _bulkCsvDialog,
+                icon: const Icon(Icons.upload_file_rounded, size: 18),
+                label: const Text('Import CSV'),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

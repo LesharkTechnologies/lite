@@ -1,10 +1,12 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_providers.dart';
 import '../../core/cache/media_local_store.dart';
+import '../../core/security/secure_screen.dart';
 import '../../core/security/url_allowlist.dart';
 import 'widgets/secure_media_image.dart';
 
@@ -21,6 +23,7 @@ enum MediaKind {
   review('review'),
   promotion('promotion'),
   chat('chat'),
+  chatRoomImage('chat_room_image'),
   stackAttachment('stack_attachment'),
   socialImage('social_image'),
   socialVideo('social_video'),
@@ -81,6 +84,7 @@ class MediaRepository {
     void Function(MediaTransferProgress progress)? onTransferProgress,
     CancelToken? cancelToken,
   }) async {
+    await SecureScreenChannel.setEnabled(false);
     final length = await file.length();
     final fingerprint = '${file.path}|${file.name}|$length';
     final pending = _pendingFinalizations[fingerprint];
@@ -116,6 +120,7 @@ class MediaRepository {
       );
     }
     final contentType = _validatedContentType(file, kind);
+    final uploadFileName = _normalizedFileName(file.name, contentType);
     onProgress?.call(0.05);
     onTransferProgress?.call(
       MediaTransferProgress(transferredBytes: 0, totalBytes: length),
@@ -127,7 +132,7 @@ class MediaRepository {
         cancelToken: cancelToken,
         data: {
           'kind': kind.apiValue,
-          'file_name': file.name,
+          'file_name': uploadFileName,
           'file_size': length,
           'content_type': contentType,
         },
@@ -188,15 +193,26 @@ class MediaRepository {
               (key, value) => MapEntry(key.toString(), value.toString()),
             )
           : <String, String>{'Content-Type': contentType};
+      final useBytesPayload = kIsWeb || length <= 25 * 1024 * 1024;
+      final Object? payloadBytes = useBytesPayload
+          ? await file.readAsBytes()
+          : null;
+      final effectiveLength = payloadBytes is List<int>
+          ? payloadBytes.length
+          : length;
+      final uploadHeaders = <String, dynamic>{
+        ...headers,
+        if (!kIsWeb) Headers.contentLengthHeader: effectiveLength,
+      };
       // Retry/resume direct upload on transient network interruptions (up to 3 attempts).
       for (var attempt = 0; attempt < 3; attempt++) {
         try {
           await _direct.putUri<Object?>(
             uploadUri,
-            data: file.openRead(),
+            data: payloadBytes ?? file.openRead(),
             cancelToken: cancelToken,
             onSendProgress: (sent, total) {
-              final denom = total > 0 ? total : length;
+              final denom = total > 0 ? total : effectiveLength;
               if (denom > 0) {
                 onProgress?.call((0.1 + 0.8 * (sent / denom)).clamp(0.1, 0.9));
                 onTransferProgress?.call(
@@ -208,7 +224,7 @@ class MediaRepository {
               }
             },
             options: Options(
-              headers: headers,
+              headers: uploadHeaders,
               contentType: contentType,
               responseType: ResponseType.plain,
               followRedirects: false,
@@ -347,14 +363,18 @@ class MediaRepository {
       String value when value.endsWith('.pdf') => 'application/pdf',
       _ => null,
     };
-    if (inferred == null) {
-      if (!hardened &&
-          supplied != null &&
-          (supplied.startsWith('image/') ||
-              supplied.startsWith('video/') ||
-              supplied.startsWith('audio/'))) {
-        return supplied;
-      }
+    final normalizedSupplied = supplied == 'image/jpg'
+        ? 'image/jpeg'
+        : supplied;
+    final resolved = inferred ?? normalizedSupplied;
+    if (resolved == null || resolved.isEmpty) {
+      throw const MediaUploadFailure('This file format is not supported.');
+    }
+    if (!hardened &&
+        inferred == null &&
+        !(resolved.startsWith('image/') ||
+            resolved.startsWith('video/') ||
+            resolved.startsWith('audio/'))) {
       throw const MediaUploadFailure('This file format is not supported.');
     }
     if (hardened) {
@@ -363,16 +383,16 @@ class MediaRepository {
         MediaKind.stackAttachment ||
         MediaKind.mallImage ||
         MediaKind.mallLogo =>
-          inferred.startsWith('image/') &&
+          resolved.startsWith('image/') &&
               const {
                 'image/jpeg',
                 'image/png',
                 'image/webp',
-              }.contains(inferred),
+              }.contains(resolved),
         MediaKind.socialVideo || MediaKind.mallVideo => const {
           'video/mp4',
           'video/quicktime',
-        }.contains(inferred),
+        }.contains(resolved),
         MediaKind.chat => const {
           'image/jpeg',
           'image/png',
@@ -386,7 +406,7 @@ class MediaRepository {
           'audio/wav',
           'video/webm',
           'application/pdf',
-        }.contains(inferred),
+        }.contains(resolved),
         _ => true,
       };
       if (!allowed) {
@@ -394,16 +414,47 @@ class MediaRepository {
           'Use JPEG, PNG, WebP, MP4, MOV, audio, or PDF for chat attachments.',
         );
       }
-      final normalizedSupplied = supplied == 'image/jpg'
-          ? 'image/jpeg'
-          : supplied;
-      if (normalizedSupplied != null && normalizedSupplied != inferred) {
+      if (inferred != null &&
+          normalizedSupplied != null &&
+          normalizedSupplied != inferred) {
         throw const MediaUploadFailure(
           'The file extension and media type do not match.',
         );
       }
     }
-    return supplied ?? inferred;
+    return resolved;
+  }
+
+  String _normalizedFileName(String rawName, String contentType) {
+    final clean = rawName.trim();
+    final lower = clean.toLowerCase();
+    final ext = switch (contentType) {
+      'image/jpeg' => '.jpg',
+      'image/png' => '.png',
+      'image/webp' => '.webp',
+      'image/heic' => '.heic',
+      'image/heif' => '.heif',
+      'video/mp4' => '.mp4',
+      'video/quicktime' => '.mov',
+      'video/webm' => '.webm',
+      'audio/mp4' => '.m4a',
+      'audio/aac' => '.aac',
+      'audio/mpeg' => '.mp3',
+      'audio/ogg' => '.ogg',
+      'audio/wav' => '.wav',
+      'application/pdf' => '.pdf',
+      _ => '',
+    };
+    if (ext.isEmpty) return clean.isEmpty ? 'upload.bin' : clean;
+    if (lower.endsWith(ext) ||
+        (ext == '.jpg' &&
+            (lower.endsWith('.jpeg') || lower.endsWith('.jpg')))) {
+      return clean;
+    }
+    final base = clean.isEmpty
+        ? 'upload'
+        : clean.replaceAll(RegExp(r'\.[^./\\]+$'), '');
+    return '$base$ext';
   }
 
   Map<String, dynamic>? _payload(Object? raw) {

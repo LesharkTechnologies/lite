@@ -33,7 +33,10 @@ class _PrivacyShieldState extends State<PrivacyShield>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final shouldHide = widget.enabled && state != AppLifecycleState.resumed;
+    final shouldHide =
+        widget.enabled &&
+        (state == AppLifecycleState.paused ||
+            state == AppLifecycleState.hidden);
     if (shouldHide != _hidden && mounted) {
       setState(() => _hidden = shouldHide);
     }
@@ -50,11 +53,15 @@ class _PrivacyShieldState extends State<PrivacyShield>
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final hasTextFocus = FocusManager.instance.primaryFocus?.hasFocus ?? false;
+    final showShield =
+        widget.enabled && _hidden && !keyboardOpen && !hasTextFocus;
     return Stack(
       fit: StackFit.expand,
       children: [
         widget.child,
-        if (widget.enabled && _hidden)
+        if (showShield)
           ColoredBox(
             color: scheme.surface,
             child: Center(

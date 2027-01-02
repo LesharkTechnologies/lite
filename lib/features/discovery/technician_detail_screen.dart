@@ -12,6 +12,7 @@ import '../../widgets/media_viewer_sheet.dart';
 import '../../widgets/skeletons.dart';
 import '../../widgets/soft_surface.dart';
 import '../../widgets/system_state_view.dart';
+import '../auth/widgets/guest_browse_overlay.dart';
 import '../profile/providers.dart';
 import '../media/widgets/secure_media_image.dart';
 import '../showcase/widgets/showcase_feed_view.dart';
@@ -288,14 +289,14 @@ class _TechnicianDetailScreenState
 // ─────────────────────────────────────────────────────────────────────────────
 // CARD 1: Identity & Basic Info Card
 // ─────────────────────────────────────────────────────────────────────────────
-class _TechnicianIdentityCard extends StatelessWidget {
+class _TechnicianIdentityCard extends ConsumerWidget {
   const _TechnicianIdentityCard({required this.tech, required this.shareUrl});
 
   final TechnicianDirectoryCard tech;
   final String shareUrl;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final status = AppStatusColors.of(context);
@@ -577,6 +578,27 @@ class _TechnicianIdentityCard extends StatelessWidget {
                 icon: const Icon(Icons.handyman_outlined, size: 18),
                 label: const Text('Request service'),
               ),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final targetUserId = tech.userId.isNotEmpty
+                      ? tech.userId
+                      : tech.id;
+                  if (!await requireSignedIn(
+                    context,
+                    ref,
+                    next: '/technicians/${Uri.encodeComponent(tech.id)}',
+                    reason: 'Sign in to request this technician\'s phone number.',
+                  )) {
+                    return;
+                  }
+                  if (!context.mounted) return;
+                  context.push(
+                    '/social/chat/${Uri.encodeComponent(targetUserId)}?name=${Uri.encodeQueryComponent(tech.name)}&request_contact=1',
+                  );
+                },
+                icon: const Icon(Icons.phone_in_talk_outlined, size: 18),
+                label: const Text('Request number'),
+              ),
             ],
           ),
           const SizedBox(height: AppSpacing.md),
@@ -600,7 +622,7 @@ class _TechnicianIdentityCard extends StatelessWidget {
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(
                   child: Text(
-                    'Personal phone and email stay masked until a booking request is accepted.',
+                    'Phone: ••• •••• •• · Personal phone and email stay masked until requested or a booking is accepted.',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                       fontSize: 11,

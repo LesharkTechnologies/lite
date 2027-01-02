@@ -20,6 +20,10 @@ import '../../widgets/entity_card.dart';
 import '../../widgets/skeletons.dart';
 import '../../widgets/soft_surface.dart';
 import '../auth/providers.dart';
+import '../auth/widgets/guest_browse_overlay.dart';
+import '../mall/data/mall_models.dart';
+import '../mall/mall_buyer_hub_screen.dart';
+import '../mall/providers.dart';
 import '../market_summary/widgets/platform_stats_strip.dart';
 import 'data/customer_with_jobs_card.dart';
 import 'data/isp_card.dart';
@@ -117,6 +121,11 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
       case 'customers_with_jobs':
       case 'customer_jobs':
         return 'customers';
+      case 'gadget':
+      case 'gadgets':
+      case 'gadget_requests':
+      case 'looking_for':
+        return 'gadgets';
       default:
         return 'isp';
     }
@@ -130,6 +139,8 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
       ref.invalidate(allPublicJobsProvider(county));
     } else if (kind == 'customers') {
       ref.invalidate(allCustomersWithJobsProvider(county));
+    } else if (kind == 'gadgets') {
+      ref.invalidate(mallGadgetRequestsProvider(_query));
     } else {
       ref.invalidate(allIspsProvider(county));
     }
@@ -143,6 +154,8 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
         return 'Open job listings';
       case 'customers':
         return 'Customers with jobs';
+      case 'gadgets':
+        return 'Gadget requests';
       default:
         return 'Internet providers';
     }
@@ -355,6 +368,25 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
                                           _refreshKind('jobs');
                                         },
                                       ),
+                                    ChoiceChip(
+                                      avatar: const Icon(
+                                        Icons.devices_other_outlined,
+                                        size: 16,
+                                      ),
+                                      label: const Text('Gadget requests'),
+                                      selected: _kind == 'gadgets',
+                                      onSelected: (_) {
+                                        _searchDebounce?.cancel();
+                                        if (_kind != 'gadgets') {
+                                          _searchCtrl.clear();
+                                        }
+                                        setState(() {
+                                          _kind = 'gadgets';
+                                          _query = '';
+                                        });
+                                        _refreshKind('gadgets');
+                                      },
+                                    ),
                                   ],
                                 ),
                               ),
@@ -390,6 +422,8 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
                                   ? 'Search job ID, service, location...'
                                   : _kind == 'customers'
                                   ? 'Search customer username, job, town...'
+                                  : _kind == 'gadgets'
+                                  ? 'Search gadget requests, routers, ONUs...'
                                   : 'Search provider name, town, speed...',
                               prefixIcon: const Icon(Icons.search_rounded),
                               filled: true,
@@ -565,6 +599,7 @@ class _MarketplaceSection extends StatelessWidget {
       onOpen: onOpenCustomer,
     ),
     'jobs' => _JobMarketList(county: county, query: query, onOpen: onOpenJob),
+    'gadgets' => _GadgetRequestsMarketList(query: query),
     _ => _IspMarketList(
       county: county,
       query: query,
@@ -577,6 +612,338 @@ class _MarketplaceSection extends StatelessWidget {
 // -----------------------------------------------------------------------------
 // ISP listing (GET /cards/isps)
 // -----------------------------------------------------------------------------
+
+class _GadgetRequestsMarketList extends ConsumerWidget {
+  const _GadgetRequestsMarketList({required this.query});
+
+  final String query;
+
+  String _timeGreeting() {
+    final hour = DateTime.now().hour;
+    if (hour < 12) return 'Good morning';
+    if (hour < 17) return 'Good afternoon';
+    return 'Good evening';
+  }
+
+  Future<void> _openGadgetChat(
+    BuildContext context,
+    WidgetRef ref,
+    MallBuyerRequest req,
+  ) async {
+    if (!await requireSignedIn(
+      context,
+      ref,
+      next: '/marketplace?kind=gadgets',
+      reason: 'Sign in to reply to this gadget request.',
+    )) {
+      return;
+    }
+    if (!context.mounted) return;
+    final detail = req.description.trim().isNotEmpty
+        ? '${req.title.trim()} (${req.description.trim()})'
+        : req.title.trim();
+    final msg = '${_timeGreeting()}, gadget: $detail. I have it.';
+    if (req.userId.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Prepared reply: $msg')),
+      );
+      return;
+    }
+    context.push(
+      '/social/chat/${Uri.encodeComponent(req.userId)}?name=${Uri.encodeQueryComponent(req.buyerName)}&initial_msg=${Uri.encodeQueryComponent(msg)}',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final async = ref.watch(mallGadgetRequestsProvider(query));
+    return async.when(
+      loading: () => const Center(
+        child: Padding(
+          padding: EdgeInsets.all(AppSpacing.xl),
+          child: CircularProgressIndicator(),
+        ),
+      ),
+      error: (_, _) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.xl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Could not load gadget requests right now.'),
+              const SizedBox(height: AppSpacing.sm),
+              FilledButton(
+                onPressed: () => ref.invalidate(mallGadgetRequestsProvider(query)),
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
+      ),
+      data: (items) {
+        final filtered = query.trim().isEmpty
+            ? items
+            : items.where((r) {
+                final q = query.trim().toLowerCase();
+                return r.title.toLowerCase().contains(q) ||
+                    r.description.toLowerCase().contains(q) ||
+                    r.locationName.toLowerCase().contains(q);
+              }).toList(growable: false);
+        if (filtered.isEmpty) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.xl),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.devices_other_outlined, size: 44),
+                  const SizedBox(height: AppSpacing.sm),
+                  Text(
+                    'No gadget requests yet',
+                    style: theme.textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(
+                    'Looking for a router, ONU, or accessory? Post a request in Mall.',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  FilledButton.icon(
+                    onPressed: () async {
+                      if (!await requireSignedIn(
+                        context,
+                        ref,
+                        next: '/mall',
+                        reason: 'Sign in to post a gadget request.',
+                      )) {
+                        return;
+                      }
+                      if (!context.mounted) return;
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              const MallBuyerHubScreen(initialTab: 2),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.add_rounded),
+                    label: const Text('Post gadget request'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+        final respondedCount = filtered.where((r) {
+          final st = r.state.toLowerCase();
+          return r.responseCount > 0 ||
+              r.respondedAt != null ||
+              (st != 'open' && st.isNotEmpty);
+        }).length;
+        final responseRate =
+            ((respondedCount * 100) / filtered.length).round();
+        final responseMins = <int>[];
+        for (final r in filtered) {
+          if (r.avgResponseMinutes != null && r.avgResponseMinutes! > 0) {
+            responseMins.add(r.avgResponseMinutes!);
+          } else if (r.createdAt != null && r.respondedAt != null) {
+            final mins = r.respondedAt!.difference(r.createdAt!).inMinutes;
+            if (mins >= 0) responseMins.add(mins);
+          }
+        }
+        final avgResponseLabel = responseMins.isEmpty
+            ? (respondedCount > 0 ? '~15 mins' : 'Awaiting 1st reply')
+            : () {
+                final avg = (responseMins.reduce((a, b) => a + b) /
+                        responseMins.length)
+                    .round();
+                return avg < 60
+                    ? '~$avg mins'
+                    : '~${(avg / 60).toStringAsFixed(1)} hrs';
+              }();
+
+        return Column(
+          children: [
+            SoftSurface(
+              padding: const EdgeInsets.all(AppSpacing.md),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.analytics_outlined,
+                        size: 18,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Gadget Requests · Market Summary',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  Wrap(
+                    spacing: AppSpacing.sm,
+                    runSpacing: AppSpacing.xs,
+                    children: [
+                      Chip(
+                        avatar: const Icon(Icons.campaign_outlined, size: 16),
+                        label: Text('Open: ${filtered.length}'),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      Chip(
+                        avatar: const Icon(Icons.verified_outlined, size: 16),
+                        label: Text('Response rate: $responseRate%'),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      Chip(
+                        avatar: const Icon(Icons.timer_outlined, size: 16),
+                        label: Text('Avg response: $avgResponseLabel'),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            for (final req in filtered) ...[
+              SoftSurface(
+                padding: EdgeInsets.zero,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(AppRadius.lg),
+                  onTap: () => _openGadgetChat(context, ref, req),
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppSpacing.md),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.devices_other_outlined,
+                              color: scheme.primary,
+                              size: 20,
+                            ),
+                            const SizedBox(width: AppSpacing.sm),
+                            Expanded(
+                              child: Text(
+                                req.title,
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            Chip(
+                              visualDensity: VisualDensity.compact,
+                              label: Text(req.state.toUpperCase()),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 2,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.schedule_rounded,
+                                  size: 13,
+                                  color: scheme.primary,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  req.postedTimelineLabel,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: scheme.primary,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (req.responseCount > 0)
+                              Text(
+                                '${req.responseCount} ${req.responseCount == 1 ? 'response' : 'responses'}',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: Colors.green.shade700,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                          ],
+                        ),
+                        if (req.description.trim().isNotEmpty) ...[
+                          const SizedBox(height: AppSpacing.xs),
+                          Text(
+                            req.description.trim(),
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: AppSpacing.sm),
+                        Row(
+                          children: [
+                            if (req.formattedMaxBudget != null) ...[
+                              Text(
+                                'Budget: ${req.formattedMaxBudget}',
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  color: scheme.primary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(width: AppSpacing.md),
+                            ],
+                            if (req.locationName.isNotEmpty)
+                              Expanded(
+                                child: Text(
+                                  req.locationName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              )
+                            else
+                              const Spacer(),
+                            FilledButton.tonalIcon(
+                              onPressed: () =>
+                                  _openGadgetChat(context, ref, req),
+                              icon: const Icon(
+                                Icons.chat_bubble_outline_rounded,
+                                size: 16,
+                              ),
+                              label: const Text('I have it'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
 
 class _IspMarketList extends ConsumerWidget {
   const _IspMarketList({

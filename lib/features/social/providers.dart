@@ -235,9 +235,12 @@ class SocialChatSession {
     this.peerAvatar = '',
     this.peerOnline = false,
     this.peerLastSeenAt,
+    this.peerVerified = false,
+    this.peerIdentityStatus = 'unverified',
     this.pinnedMessage,
     this.isPinned = false,
     this.isMuted = false,
+    this.disappearingTtlSeconds = 0,
   });
 
   final String conversationId;
@@ -250,9 +253,12 @@ class SocialChatSession {
   final String peerAvatar;
   final bool peerOnline;
   final DateTime? peerLastSeenAt;
+  final bool peerVerified;
+  final String peerIdentityStatus;
   final SocialPinnedMessage? pinnedMessage;
   final bool isPinned;
   final bool isMuted;
+  final int disappearingTtlSeconds;
 
   SocialChatSession copyWith({
     String? status,
@@ -263,10 +269,13 @@ class SocialChatSession {
     String? peerAvatar,
     bool? peerOnline,
     DateTime? peerLastSeenAt,
+    bool? peerVerified,
+    String? peerIdentityStatus,
     SocialPinnedMessage? pinnedMessage,
     bool clearPinnedMessage = false,
     bool? isPinned,
     bool? isMuted,
+    int? disappearingTtlSeconds,
   }) => SocialChatSession(
     conversationId: conversationId,
     status: status ?? this.status,
@@ -278,11 +287,15 @@ class SocialChatSession {
     peerAvatar: peerAvatar ?? this.peerAvatar,
     peerOnline: peerOnline ?? this.peerOnline,
     peerLastSeenAt: peerLastSeenAt ?? this.peerLastSeenAt,
+    peerVerified: peerVerified ?? this.peerVerified,
+    peerIdentityStatus: peerIdentityStatus ?? this.peerIdentityStatus,
     pinnedMessage: clearPinnedMessage
         ? null
         : (pinnedMessage ?? this.pinnedMessage),
     isPinned: isPinned ?? this.isPinned,
     isMuted: isMuted ?? this.isMuted,
+    disappearingTtlSeconds:
+        disappearingTtlSeconds ?? this.disappearingTtlSeconds,
   );
 }
 
@@ -311,9 +324,14 @@ class SocialChatController extends AsyncNotifier<SocialChatSession> {
       peerLastSeenAt: DateTime.tryParse(
         '${data['peer_last_seen_at'] ?? ''}',
       )?.toLocal(),
+      peerVerified: data['peer_verified'] == true,
+      peerIdentityStatus:
+          (data['peer_identity_status'] ?? 'unverified').toString(),
       pinnedMessage: (pinned != null && pinned.id.isNotEmpty) ? pinned : null,
       isPinned: data['is_pinned'] == true,
       isMuted: data['is_muted'] == true,
+      disappearingTtlSeconds:
+          (data['disappearing_ttl_seconds'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -327,12 +345,14 @@ class SocialChatController extends AsyncNotifier<SocialChatSession> {
     return _parseSession(data, messages);
   }
 
-  Future<void> refreshMessages() async {
+  Future<void> refreshMessages({bool markRead = true}) async {
     final current = state.asData?.value;
     if (current == null) return;
     final repo = ref.read(socialRepositoryProvider);
     final messages = await repo.socialMessages(current.conversationId);
-    await repo.markSocialConversationRead(current.conversationId);
+    if (markRead) {
+      await repo.markSocialConversationRead(current.conversationId);
+    }
     state = AsyncData(current.copyWith(messages: messages));
   }
 
@@ -348,6 +368,20 @@ class SocialChatController extends AsyncNotifier<SocialChatSession> {
     final current = state.asData?.value;
     if (current != null) {
       state = AsyncData(current.copyWith(status: status));
+    }
+  }
+
+  void setMuted(bool muted) {
+    final current = state.asData?.value;
+    if (current != null) {
+      state = AsyncData(current.copyWith(isMuted: muted));
+    }
+  }
+
+  void setDisappearingTtl(int seconds) {
+    final current = state.asData?.value;
+    if (current != null) {
+      state = AsyncData(current.copyWith(disappearingTtlSeconds: seconds));
     }
   }
 }
