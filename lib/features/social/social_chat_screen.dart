@@ -913,7 +913,7 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
       final convId = '${opened['id'] ?? ''}';
       if (convId.isEmpty) return;
       final payload =
-          '${_contactReqPrefix}$masked|Customer ($masked) requested your contact information.';
+          '$_contactReqPrefix$masked|Customer ($masked) requested your contact information.';
       await repo.sendSocialMessage(convId, payload);
       if (mounted) {
         await ref
@@ -3072,7 +3072,7 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
                                                         bottom: 4,
                                                       ),
                                                   child: Text(
-                                                    '${pending.sharedCard!['title'] ?? 'Shared item'}',
+                                                    pending.sharedCard!['title'] ?? 'Shared item',
                                                     style: const TextStyle(
                                                       fontWeight:
                                                           FontWeight.w700,
@@ -4608,8 +4608,7 @@ class _SocialVoiceNotePlayerState
 class _SocialVoiceWaveform extends StatelessWidget {
   const _SocialVoiceWaveform({
     required this.progress,
-    this.height = 20,
-  });
+  }) : height = 20;
 
   final double progress;
   final double height;

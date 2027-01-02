@@ -743,6 +743,12 @@ final routerProvider = Provider<GoRouter>((ref) {
         ),
       ),
       GoRoute(
+        path: '/public/quotations/:code',
+        builder: (context, state) => PublicQuotationPdfScreen(
+          publicCode: state.pathParameters['code'] ?? '',
+        ),
+      ),
+      GoRoute(
         path: '/quotations',
         builder: (context, state) => QuotationsScreen(
           requestId: state.uri.queryParameters['request_id'],

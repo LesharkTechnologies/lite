@@ -797,11 +797,12 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> {
     try {
       await ref.read(socialRepositoryProvider).togglePostLike(widget.post.id);
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _liked = !_liked;
           _likes += _liked ? 1 : -1;
         });
+      }
     }
     if (mounted) setState(() => _busy = false);
   }
@@ -957,17 +958,19 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> {
                       }
                       if (!context.mounted) return;
                     }
-                    if (action == 'chat')
+                    if (action == 'chat') {
                       context.push(
                         '/social/chat/${post.authorId}?name=${Uri.encodeQueryComponent(post.displayHandle)}',
                       );
-                    if (action == 'profile' || action == 'request')
+                    }
+                    if (action == 'profile' || action == 'request') {
                       context.push(
                         post.authorRole == 'technician' &&
                                 post.authorProfileId.isNotEmpty
                             ? '/technicians/${post.authorProfileId}'
                             : '/isps/${post.authorId}',
                       );
+                    }
                     if (action == 'edit') {
                       if (!context.mounted) return;
                       await _showEditPostDialog(context, post);
@@ -1027,12 +1030,13 @@ class _SocialPostCardState extends ConsumerState<SocialPostCard> {
                             .read(socialRepositoryProvider)
                             .togglePostSave(post.id);
                       } catch (_) {
-                        if (context.mounted)
+                        if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
                               content: Text('Could not save this post.'),
                             ),
                           );
+                        }
                       }
                     }
                     if (action == 'hide') {
@@ -1466,11 +1470,12 @@ class _SocialCommentsSheetState extends ConsumerState<_SocialCommentsSheet> {
   }
 
   Future<void> _loadComments() async {
-    if (mounted)
+    if (mounted) {
       setState(() {
         _loading = true;
         _loadError = null;
       });
+    }
     try {
       final comments = await ref
           .read(socialRepositoryProvider)
@@ -3039,10 +3044,11 @@ class _SocialCreatePostScreenState
         ),
       );
     }
-    if (mounted)
+    if (mounted) {
       setState(() {
         _files.addAll(accepted.take(4 - _files.length));
       });
+    }
   }
 
   Future<void> _video() async {
@@ -3167,7 +3173,7 @@ class _SocialCreatePostScreenState
             .showSnackBar(SnackBar(content: Text(e.message)));
       }
     } on DioException {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text(
@@ -3175,6 +3181,7 @@ class _SocialCreatePostScreenState
             ),
           ),
         );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }

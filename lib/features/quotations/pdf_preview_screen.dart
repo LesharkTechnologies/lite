@@ -419,6 +419,18 @@ class _CleanPdfPaySheetState extends ConsumerState<_CleanPdfPaySheet> {
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    if (!widget.initialStatus.unlocked &&
+        widget.initialStatus.status.toLowerCase() == 'pending') {
+      _prompted = true;
+      _message =
+          'Waiting for payment confirmation... checking automatically.';
+      _startPolling();
+    }
+  }
+
+  @override
   void dispose() {
     _pollTimer?.cancel();
     _phoneCtrl.dispose();
@@ -572,11 +584,32 @@ class _CleanPdfPaySheetState extends ConsumerState<_CleanPdfPaySheet> {
           ),
           if (credits > 0) ...[
             const SizedBox(height: AppSpacing.md),
-            FilledButton.icon(
-              onPressed: _sending ? null : _useCredit,
-              icon: const Icon(Icons.confirmation_number_outlined, size: 18),
-              label: Text(
-                'No watermark · Use 1 Credit ($credits left)',
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: scheme.primaryContainer.withValues(alpha: 0.45),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: scheme.primary.withValues(alpha: 0.3)),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.monetization_on_outlined,
+                      size: 18, color: scheme.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Q-Coins Balance: $credits',
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  FilledButton.tonalIcon(
+                    onPressed: _sending ? null : _useCredit,
+                    icon: const Icon(Icons.check_circle_outline, size: 16),
+                    label: const Text('Use 1'),
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: AppSpacing.sm),

@@ -329,10 +329,17 @@ class ChatRoomsRepository {
     return const {};
   }
 
-  Future<List<ChatRoom>> listMyRooms({String query = ''}) async {
+  Future<List<ChatRoom>> listMyRooms({
+    String query = '',
+    bool archived = false,
+  }) async {
+    final qp = <String, dynamic>{
+      if (query.trim().isNotEmpty) 'q': query.trim(),
+      if (archived) 'archived': '1',
+    };
     final res = await _dio.get(
       '/rooms',
-      queryParameters: query.trim().isEmpty ? null : {'q': query.trim()},
+      queryParameters: qp.isEmpty ? null : qp,
     );
     return _unwrapList(res.data)
         .whereType<Map>()

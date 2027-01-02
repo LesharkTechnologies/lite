@@ -345,6 +345,7 @@ class CachedUserAvatar extends StatelessWidget {
     required this.userId,
     required this.displayName,
     required this.avatarUrl,
+    this.role = '',
     this.radius = 20,
     this.enablePopup = true,
   });
@@ -352,6 +353,7 @@ class CachedUserAvatar extends StatelessWidget {
   final String userId;
   final String displayName;
   final String avatarUrl;
+  final String role;
   final double radius;
   final bool enablePopup;
 
@@ -397,6 +399,7 @@ class CachedUserAvatar extends StatelessWidget {
         userId: userId,
         displayName: displayName,
         avatarUrl: cleanUrl,
+        role: role,
       ),
       child: avatar,
     );
@@ -410,7 +413,9 @@ Future<void> showUserAvatarPopup({
   required String userId,
   required String displayName,
   required String avatarUrl,
+  String role = '',
 }) {
+  final isCustomer = role.trim().toLowerCase() == 'customer';
   final cs = Theme.of(context).colorScheme;
   final cleanUrl = avatarUrl.trim();
   final cleanInitial = displayName.replaceFirst('@', '').trim();
@@ -481,18 +486,19 @@ Future<void> showUserAvatarPopup({
                     icon: const Icon(Icons.chat_outlined),
                     label: const Text('Message'),
                   ),
-                  TextButton.icon(
-                    onPressed: userId.isEmpty
-                        ? null
-                        : () {
-                            Navigator.pop(ctx);
-                            context.push(
-                              '/social/user/${Uri.encodeComponent(userId)}?name=${Uri.encodeQueryComponent(displayName)}&avatar=${Uri.encodeQueryComponent(cleanUrl)}',
-                            );
-                          },
-                    icon: const Icon(Icons.person_outline_rounded),
-                    label: const Text('Profile'),
-                  ),
+                  if (!isCustomer)
+                    TextButton.icon(
+                      onPressed: userId.isEmpty
+                          ? null
+                          : () {
+                              Navigator.pop(ctx);
+                              context.push(
+                                '/social/user/${Uri.encodeComponent(userId)}?name=${Uri.encodeQueryComponent(displayName)}&avatar=${Uri.encodeQueryComponent(cleanUrl)}',
+                              );
+                            },
+                      icon: const Icon(Icons.person_outline_rounded),
+                      label: const Text('Profile'),
+                    ),
                 ],
               ),
             ),

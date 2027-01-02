@@ -220,7 +220,7 @@ class StackRepository {
           if (query.isNotEmpty) 'q': query,
           if (status.isNotEmpty) 'solved': status,
           if (tag.isNotEmpty) 'tag': tag,
-          if (cursor != null) 'cursor': cursor,
+          'cursor': ?cursor,
         },
       );
       final root = response.data as Map?;
@@ -578,8 +578,9 @@ final stackListingProvider = FutureProvider.autoDispose
     .family<StackPage, StackListKey>((ref, key) async {
       ref.watch(connectivityStateProvider.select((s) => s.recoveryTick));
       final repo = ref.watch(stackRepositoryProvider);
-      if (key.filter == 'Discover' && key.query.isEmpty && key.tag.isEmpty)
+      if (key.filter == 'Discover' && key.query.isEmpty && key.tag.isEmpty) {
         return StackPage(await repo.discover(), null);
+      }
       if (key.filter == 'Saved') return StackPage(await repo.bookmarks(), null);
       return repo.page(
         query: key.query,
@@ -663,9 +664,10 @@ class _StackQuestionDetailScreenState
       ref.invalidate(stackQuestionsProvider);
       return true;
     } on DioException catch (error) {
-      if (context.mounted)
+      if (context.mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(_stackError(error))));
+      }
       return false;
     }
   }
@@ -1315,11 +1317,12 @@ class _AnswerCard extends StatelessWidget {
                   ),
                 TextButton(
                   onPressed: () async {
-                    if (await _confirmDelete(context) == true)
+                    if (await _confirmDelete(context) == true) {
                       await onAction(
                         () =>
                             repository.remove('${answer['id']}', answer: true),
                       );
+                    }
                   },
                   child: const Text('Delete answer'),
                 ),
@@ -1513,8 +1516,9 @@ class _IspiloStackScreenState extends ConsumerState<IspiloStackScreen> {
                 : '',
             cursor: cursor,
           );
-      if (!mounted || query != _query || filter != _filter || tag != _tag)
+      if (!mounted || query != _query || filter != _filter || tag != _tag) {
         return;
+      }
       setState(() {
         final ids = _additional.map((q) => q.id).toSet();
         _additional.addAll(page.items.where((q) => ids.add(q.id)));
@@ -1522,9 +1526,10 @@ class _IspiloStackScreenState extends ConsumerState<IspiloStackScreen> {
         _hasAdvanced = true;
       });
     } on DioException catch (e) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(_stackError(e))));
+      }
     } finally {
       if (mounted) setState(() => _loadingMore = false);
     }
@@ -1626,11 +1631,12 @@ class _IspiloStackScreenState extends ConsumerState<IspiloStackScreen> {
                           _debounce = Timer(
                             const Duration(milliseconds: 400),
                             () {
-                              if (mounted)
+                              if (mounted) {
                                 setState(() {
                                   _query = _input.trim();
                                   _resetListing();
                                 });
+                              }
                             },
                           );
                         },
@@ -1951,14 +1957,16 @@ class _StackQuestionCard extends StatelessWidget {
                       title: question.title,
                       subtitle: handle,
                     ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(14),
-                      child: SizedBox(
-                        width: double.infinity,
-                        height: 170,
-                        child: SecureMediaImage(
-                          url: question.imageUrls.first,
-                          fit: BoxFit.cover,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 420),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(14),
+                        child: AspectRatio(
+                          aspectRatio: 16 / 10,
+                          child: SecureMediaImage(
+                            url: question.imageUrls.first,
+                            fit: BoxFit.cover,
+                          ),
                         ),
                       ),
                     ),
@@ -2111,8 +2119,9 @@ class _StackQuestionCard extends StatelessWidget {
 
 String _stackError(DioException error) {
   final data = error.response?.data;
-  if (data is Map && data['message'] is String)
+  if (data is Map && data['message'] is String) {
     return data['message'] as String;
+  }
   return error.response?.statusCode == 403
       ? 'This action requires an ISP or technician account.'
       : 'Could not save. Check your connection and retry.';
@@ -2470,10 +2479,11 @@ class _StackSettingsScreenState extends ConsumerState<StackSettingsScreen> {
           .newAnswerNotifications();
       if (mounted) setState(() => enabled = value);
     } on DioException {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Could not load Stack preferences.')),
         );
+      }
     }
   }
 
@@ -2483,12 +2493,13 @@ class _StackSettingsScreenState extends ConsumerState<StackSettingsScreen> {
       await ref.read(stackRepositoryProvider).setNewAnswerNotifications(value);
       if (mounted) setState(() => enabled = value);
     } on DioException {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Could not update notification preference.'),
           ),
         );
+      }
     } finally {
       if (mounted) setState(() => saving = false);
     }
@@ -2598,8 +2609,9 @@ class _StackComposerScreenState extends ConsumerState<StackComposerScreen> {
       if (!mounted ||
           raw == null ||
           title.text.isNotEmpty ||
-          body.text.isNotEmpty)
+          body.text.isNotEmpty) {
         return;
+      }
       final data = jsonDecode(raw);
       if (data is Map) {
         title.text = '${data['title'] ?? ''}';
@@ -2821,17 +2833,20 @@ class _StackComposerScreenState extends ConsumerState<StackComposerScreen> {
       }
       if (!mounted) return;
       ref.invalidate(stackQuestionsProvider(''));
-      if (widget.questionID != null)
+      if (widget.questionID != null) {
         ref.invalidate(stackQuestionProvider(widget.questionID!));
+      }
       context.go('/stack/$id');
     } on DioException catch (e) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(_stackError(e))));
+      }
     } on StateError catch (e) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(e.message)));
+      }
     } finally {
       if (mounted) setState(() => saving = false);
     }
@@ -2929,10 +2944,11 @@ class _StackComposerScreenState extends ConsumerState<StackComposerScreen> {
                               return;
                             }
                             setState(() {
-                              if (selected)
+                              if (selected) {
                                 _tagIDs.add(tag.id);
-                              else
+                              } else {
                                 _tagIDs.remove(tag.id);
+                              }
                             });
                             _scheduleDraft();
                           },

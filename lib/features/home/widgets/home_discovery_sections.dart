@@ -580,13 +580,19 @@ class HomeCommunityMixSection extends ConsumerWidget {
                                   ),
                                   if (item.imageUrls.isNotEmpty) ...[
                                     const SizedBox(height: AppSpacing.sm),
-                                    ClipRRect(
-                                      borderRadius: BorderRadius.circular(12),
-                                      child: AspectRatio(
-                                        aspectRatio: 16 / 9,
-                                        child: SecureMediaImage(
-                                          url: item.imageUrls.first,
-                                          fit: BoxFit.cover,
+                                    ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        maxWidth: 420,
+                                        maxHeight: 220,
+                                      ),
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(12),
+                                        child: AspectRatio(
+                                          aspectRatio: 16 / 10,
+                                          child: SecureMediaImage(
+                                            url: item.imageUrls.first,
+                                            fit: BoxFit.cover,
+                                          ),
                                         ),
                                       ),
                                     ),

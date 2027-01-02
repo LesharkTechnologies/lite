@@ -101,6 +101,7 @@ bool isGuestBrowsePath(String rawLocation) {
       loc.startsWith('/technicians/') ||
       loc.startsWith('/tech/') ||
       loc.startsWith('/quotation/') ||
+      loc.startsWith('/public/quotations/') ||
       loc == '/rooms/discover' ||
       loc.startsWith('/rooms/join/') ||
       (loc.startsWith('/jobs/') && !loc.endsWith('/chat'))) {

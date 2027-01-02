@@ -230,10 +230,13 @@ class _ChatRoomConversationScreenState
         _loading = false;
         _error = null;
       });
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
+      final is403 = e.toString().contains('403');
       setState(() {
-        _error = 'You must be an active member to view this room.';
+        _error = is403
+            ? 'You must be an active member to view this room.'
+            : 'Could not load room: $e';
         _loading = false;
       });
     }

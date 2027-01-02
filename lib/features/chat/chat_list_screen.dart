@@ -24,7 +24,12 @@ import 'data/chat_realtime.dart';
 import 'data/job_chat_repository.dart';
 import 'providers.dart';
 
-enum _InboxFilter { all, users, groups, unread, jobs, shops }
+final _chatListChannelsProvider =
+    FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) {
+      return ref.read(socialRepositoryProvider).listBroadcastChannels();
+    });
+
+enum _InboxFilter { all, users, groups, channels, unread, jobs, shops }
 
 enum _InboxSort { recent, unreadFirst, nameAsc }
 
@@ -554,18 +559,36 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                   tooltip: 'Backup & sync across devices',
                   onPressed: () async {
                     final repo = ref.read(socialRepositoryProvider);
+                    final roomsRepo = ref.read(chatRoomsRepositoryProvider);
                     try {
                       await repo.triggerChatSync();
                       final backup = await repo.backupSocialChats();
+                      final rooms = await roomsRepo.listMyRooms();
+                      final roomBackups = <Map<String, dynamic>>[];
+                      var groupMsgs = 0;
+                      for (final r in rooms.where((r) => r.isMember)) {
+                        try {
+                          final rb = await roomsRepo.backupRoom(r.id);
+                          roomBackups.add(rb);
+                          groupMsgs += (rb['count'] as num?)?.toInt() ?? 0;
+                        } catch (_) {}
+                      }
+                      final combined = <String, dynamic>{
+                        'social': backup,
+                        'groups': roomBackups,
+                        'group_count': roomBackups.length,
+                        'group_message_count': groupMsgs,
+                      };
                       await Clipboard.setData(
-                        ClipboardData(text: jsonEncode(backup)),
+                        ClipboardData(text: jsonEncode(combined)),
                       );
                       ref.invalidate(chatConversationsProvider);
+                      ref.invalidate(myChatRoomsProvider(''));
                       if (context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text(
-                              'Synced across devices & copied backup (${backup['message_count'] ?? 0} messages).',
+                              'Synced & copied backup (${backup['message_count'] ?? 0} direct + $groupMsgs group messages).',
                             ),
                           ),
                         );
@@ -583,78 +606,13 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                 IconButton(
                   tooltip: 'Archived chats',
                   onPressed: () async {
-                    final repo = ref.read(socialRepositoryProvider);
-                    List<Map<String, dynamic>> archived = const [];
-                    try {
-                      archived = await repo.archivedSocialConversations();
-                    } catch (_) {}
-                    if (!context.mounted) return;
-                    await showModalBottomSheet<void>(
-                      context: context,
-                      showDragHandle: true,
-                      useSafeArea: true,
-                      builder: (ctx) => SafeArea(
-                        child: StatefulBuilder(
-                          builder: (ctx, setSheet) => Padding(
-                            padding: const EdgeInsets.all(AppSpacing.md),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Archived Chats (${archived.length})',
-                                  style: Theme.of(ctx).textTheme.titleMedium
-                                      ?.copyWith(fontWeight: FontWeight.w800),
-                                ),
-                                const SizedBox(height: AppSpacing.sm),
-                                if (archived.isEmpty)
-                                  const Padding(
-                                    padding: EdgeInsets.symmetric(vertical: 20),
-                                    child: Center(
-                                      child: Text('No archived chats.'),
-                                    ),
-                                  )
-                                else
-                                  for (final a in archived)
-                                    ListTile(
-                                      contentPadding: EdgeInsets.zero,
-                                      leading: const CircleAvatar(
-                                        child: Icon(Icons.archive_outlined),
-                                      ),
-                                      title: Text(
-                                        (a['peer_name'] ?? 'ISPilo user')
-                                            .toString(),
-                                      ),
-                                      trailing: TextButton(
-                                        onPressed: () async {
-                                          final cid =
-                                              (a['conversation_id'] ?? '')
-                                                  .toString();
-                                          if (cid.isEmpty) return;
-                                          await repo.setSocialArchived(
-                                            cid,
-                                            false,
-                                          );
-                                          archived = archived
-                                              .where(
-                                                (e) =>
-                                                    e['conversation_id'] != cid,
-                                              )
-                                              .toList();
-                                          setSheet(() {});
-                                          ref.invalidate(
-                                            chatConversationsProvider,
-                                          );
-                                        },
-                                        child: const Text('Unarchive'),
-                                      ),
-                                    ),
-                              ],
-                            ),
-                          ),
-                        ),
+                    await Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const _ArchivedChatsScreen(),
                       ),
                     );
+                    if (!mounted) return;
+                    _refreshConversations();
                   },
                   icon: const Icon(Icons.archive_outlined),
                 ),
@@ -741,6 +699,13 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                         selected: _filter == _InboxFilter.groups,
                         onSelected: (_) =>
                             setState(() => _filter = _InboxFilter.groups),
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      FilterChip(
+                        label: const Text('Channels'),
+                        selected: _filter == _InboxFilter.channels,
+                        onSelected: (_) =>
+                            setState(() => _filter = _InboxFilter.channels),
                       ),
                       const SizedBox(width: AppSpacing.xs),
                       FilterChip(
@@ -852,7 +817,151 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                 ),
               ),
               Expanded(
-                child: _filter == _InboxFilter.groups
+                child: _filter == _InboxFilter.channels
+                    ? Consumer(
+                        builder: (context, ref, _) {
+                          final chAsync = ref.watch(_chatListChannelsProvider);
+                          return chAsync.when(
+                            loading: () => const _ChatListSkeleton(),
+                            error: (_, _) => SystemStateView(
+                              variant: SystemStateVariant.offline,
+                              statusLabel: 'Channels unavailable',
+                              title: 'Could not load broadcast channels',
+                              body: 'Tap retry to refresh channels.',
+                              primaryLabel: 'Try again',
+                              onPrimary: () =>
+                                  ref.invalidate(_chatListChannelsProvider),
+                            ),
+                            data: (channels) {
+                              final q = _query.toLowerCase();
+                              final list = q.isEmpty
+                                  ? channels
+                                  : channels
+                                        .where(
+                                          (c) =>
+                                              (c['name'] ?? '')
+                                                  .toString()
+                                                  .toLowerCase()
+                                                  .contains(q) ||
+                                              (c['description'] ?? '')
+                                                  .toString()
+                                                  .toLowerCase()
+                                                  .contains(q),
+                                        )
+                                        .toList(growable: false);
+                              return RefreshIndicator(
+                                onRefresh: () async {
+                                  final _ = await ref.refresh(
+                                    _chatListChannelsProvider.future,
+                                  );
+                                },
+                                child: list.isEmpty
+                                    ? ListView(
+                                        physics:
+                                            const AlwaysScrollableScrollPhysics(),
+                                        children: [
+                                          const SizedBox(height: 80),
+                                          Center(
+                                            child: Column(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                const Text('No channels yet.'),
+                                                const SizedBox(height: 12),
+                                                FilledButton.tonalIcon(
+                                                  onPressed: () =>
+                                                      Navigator.of(
+                                                        context,
+                                                      ).push(
+                                                        MaterialPageRoute<void>(
+                                                          builder: (_) =>
+                                                              const BroadcastChannelsScreen(),
+                                                        ),
+                                                      ),
+                                                  icon: const Icon(
+                                                    Icons.campaign_outlined,
+                                                  ),
+                                                  label: const Text(
+                                                    'Browse / Create Channel',
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      )
+                                    : ListView.separated(
+                                        physics:
+                                            const AlwaysScrollableScrollPhysics(),
+                                        padding: const EdgeInsets.fromLTRB(
+                                          AppSpacing.md,
+                                          AppSpacing.xs,
+                                          AppSpacing.md,
+                                          AppSpacing.xxl,
+                                        ),
+                                        itemCount: list.length,
+                                        separatorBuilder: (_, _) =>
+                                            const SizedBox(
+                                              height: AppSpacing.sm,
+                                            ),
+                                        itemBuilder: (_, index) {
+                                          final ch = list[index];
+                                          final name =
+                                              (ch['name'] ?? 'Channel')
+                                                  .toString();
+                                          final cat =
+                                              (ch['category'] ?? 'general')
+                                                  .toString();
+                                          final followers =
+                                              (ch['follower_count'] as num?)
+                                                  ?.toInt() ??
+                                              0;
+                                          final following =
+                                              ch['is_following'] == true;
+                                          return RaisedPanel(
+                                            padding: EdgeInsets.zero,
+                                            child: ListTile(
+                                              leading: const CircleAvatar(
+                                                child: Icon(
+                                                  Icons.campaign_outlined,
+                                                ),
+                                              ),
+                                              title: Text(
+                                                name,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                              subtitle: Text(
+                                                '$cat • $followers followers',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                              trailing: following
+                                                  ? const Chip(
+                                                      label: Text('Following'),
+                                                      visualDensity:
+                                                          VisualDensity.compact,
+                                                    )
+                                                  : const Icon(
+                                                      Icons
+                                                          .chevron_right_rounded,
+                                                    ),
+                                              onTap: () =>
+                                                  Navigator.of(context).push(
+                                                    MaterialPageRoute<void>(
+                                                      builder: (_) =>
+                                                          const BroadcastChannelsScreen(),
+                                                    ),
+                                                  ),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                              );
+                            },
+                          );
+                        },
+                      )
+                    : _filter == _InboxFilter.groups
                     ? myRoomsAsync.when(
                         loading: () => const _ChatListSkeleton(),
                         error: (e, _) => SystemStateView(
@@ -957,6 +1066,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                             .where((c) => c.conversationType == 'social')
                             .toList(),
                       _InboxFilter.groups => const <ChatConversation>[],
+                      _InboxFilter.channels => const <ChatConversation>[],
                       _InboxFilter.unread =>
                         items.where((c) => c.unreadCount > 0).toList(),
                       _InboxFilter.jobs =>
@@ -1112,6 +1222,178 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ArchivedChatsScreen extends ConsumerStatefulWidget {
+  const _ArchivedChatsScreen();
+
+  @override
+  ConsumerState<_ArchivedChatsScreen> createState() =>
+      _ArchivedChatsScreenState();
+}
+
+class _ArchivedChatsScreenState extends ConsumerState<_ArchivedChatsScreen> {
+  List<Map<String, dynamic>> _direct = const [];
+  List<ChatRoom> _rooms = const [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      final direct = await ref
+          .read(socialRepositoryProvider)
+          .archivedSocialConversations();
+      final rooms = await ref
+          .read(chatRoomsRepositoryProvider)
+          .listMyRooms(archived: true);
+      if (!mounted) return;
+      setState(() {
+        _direct = direct;
+        _rooms = rooms;
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final empty = _direct.isEmpty && _rooms.isEmpty;
+    return Scaffold(
+      appBar: AppBar(
+        leading: const AppBackButton(),
+        title: Text('Archived (${_direct.length + _rooms.length})'),
+      ),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760),
+          child: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : RefreshIndicator(
+                  onRefresh: _load,
+                  child: empty
+                      ? ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          children: const [
+                            SizedBox(height: 120),
+                            Center(child: Text('No archived chats or groups.')),
+                          ],
+                        )
+                      : ListView(
+                          padding: const EdgeInsets.all(AppSpacing.md),
+                          children: [
+                            if (_rooms.isNotEmpty) ...[
+                              Text(
+                                'Archived Groups (${_rooms.length})',
+                                style: Theme.of(context).textTheme.labelLarge
+                                    ?.copyWith(fontWeight: FontWeight.w700),
+                              ),
+                              const SizedBox(height: AppSpacing.xs),
+                              for (final room in _rooms) ...[
+                                RaisedPanel(
+                                  padding: EdgeInsets.zero,
+                                  child: ListTile(
+                                    leading: CircleAvatar(
+                                      backgroundColor: cs.primaryContainer,
+                                      child: Icon(
+                                        Icons.groups_rounded,
+                                        color: cs.onPrimaryContainer,
+                                      ),
+                                    ),
+                                    title: Text(room.name),
+                                    subtitle: Text(
+                                      room.lastMessagePreview.isNotEmpty
+                                          ? room.lastMessagePreview
+                                          : '${room.category} • ${room.memberCount} members',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    trailing: TextButton(
+                                      onPressed: () async {
+                                        await ref
+                                            .read(chatRoomsRepositoryProvider)
+                                            .setArchived(room.id, false);
+                                        ref.invalidate(myChatRoomsProvider(''));
+                                        _load();
+                                      },
+                                      child: const Text('Unarchive'),
+                                    ),
+                                    onTap: () =>
+                                        context.push('/rooms/${room.id}'),
+                                  ),
+                                ),
+                                const SizedBox(height: AppSpacing.sm),
+                              ],
+                            ],
+                            if (_direct.isNotEmpty) ...[
+                              Text(
+                                'Archived Chats (${_direct.length})',
+                                style: Theme.of(context).textTheme.labelLarge
+                                    ?.copyWith(fontWeight: FontWeight.w700),
+                              ),
+                              const SizedBox(height: AppSpacing.xs),
+                              for (final a in _direct) ...[
+                                Builder(
+                                  builder: (_) {
+                                    final cid = (a['conversation_id'] ?? '')
+                                        .toString();
+                                    final peerId = (a['peer_id'] ?? '')
+                                        .toString();
+                                    final peerName =
+                                        (a['peer_name'] ?? 'ISPilo user')
+                                            .toString();
+                                    final peerAvatar = (a['peer_avatar'] ?? '')
+                                        .toString();
+                                    return RaisedPanel(
+                                      padding: EdgeInsets.zero,
+                                      child: ListTile(
+                                        leading: const CircleAvatar(
+                                          child: Icon(Icons.archive_outlined),
+                                        ),
+                                        title: Text(peerName),
+                                        subtitle: const Text(
+                                          'Tap to open archived conversation',
+                                        ),
+                                        trailing: TextButton(
+                                          onPressed: () async {
+                                            if (cid.isEmpty) return;
+                                            await ref
+                                                .read(socialRepositoryProvider)
+                                                .setSocialArchived(cid, false);
+                                            ref.invalidate(
+                                              chatConversationsProvider,
+                                            );
+                                            _load();
+                                          },
+                                          child: const Text('Unarchive'),
+                                        ),
+                                        onTap: peerId.isEmpty
+                                            ? null
+                                            : () => context.push(
+                                                '/social/chat/${Uri.encodeComponent(peerId)}?name=${Uri.encodeQueryComponent(peerName)}&avatar=${Uri.encodeQueryComponent(peerAvatar)}',
+                                              ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                                const SizedBox(height: AppSpacing.sm),
+                              ],
+                            ],
+                          ],
+                        ),
+                ),
         ),
       ),
     );

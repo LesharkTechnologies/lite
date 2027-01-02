@@ -1377,9 +1377,11 @@ class MallBuyerRequest {
       maxBudgetMinor: (json['maximum_budget_minor'] as num?)?.toInt(),
       state: (json['state'] ?? 'open').toString(),
       userId:
-          (json['user_id'] ??
+          (json['buyer_user_id'] ??
+                  json['user_id'] ??
                   json['buyer_id'] ??
                   json['requester_id'] ??
+                  json['identity_user_id'] ??
                   '')
               .toString()
               .trim(),

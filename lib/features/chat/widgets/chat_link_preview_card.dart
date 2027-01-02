@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/app_providers.dart';
+import '../../../app/deep_link_listener.dart';
 import '../../../core/utils/external_url_opener.dart';
 import '../../media/widgets/secure_media_image.dart';
 
@@ -163,7 +164,14 @@ class ChatLinkPreviewCard extends ConsumerWidget {
     required bool isGroup,
   }) {
     final uri = Uri.tryParse(url);
+    final internalRoute = uri != null ? deepLinkUriToLocalRoute(uri) : null;
     final host = uri?.host.isNotEmpty == true ? uri!.host : url;
+    final isProfileLink =
+        internalRoute != null && internalRoute.startsWith('/u/');
+    final isQuotationLink =
+        internalRoute != null &&
+        (internalRoute.startsWith('/quotation/') ||
+            internalRoute.startsWith('/public/quotations/'));
     return InkWell(
       borderRadius: BorderRadius.circular(10),
       onTap: () {
@@ -173,6 +181,10 @@ class ChatLinkPreviewCard extends ConsumerWidget {
             context.push('/rooms/join/${Uri.encodeComponent(token)}');
             return;
           }
+        }
+        if (internalRoute != null && internalRoute.isNotEmpty) {
+          context.push(internalRoute);
+          return;
         }
         openExternalShareUrl(url);
       },
@@ -187,7 +199,13 @@ class ChatLinkPreviewCard extends ConsumerWidget {
         child: Row(
           children: [
             Icon(
-              isGroup ? Icons.groups_outlined : Icons.link_rounded,
+              isGroup
+                  ? Icons.groups_outlined
+                  : isProfileLink
+                  ? Icons.person_outline_rounded
+                  : isQuotationLink
+                  ? Icons.request_quote_outlined
+                  : Icons.link_rounded,
               size: 18,
               color: cs.primary,
             ),
@@ -197,7 +215,13 @@ class ChatLinkPreviewCard extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    isGroup ? 'ISPilo Group Invite' : host,
+                    isGroup
+                        ? 'ISPilo Group Invite'
+                        : isProfileLink
+                        ? 'ISPilo Profile'
+                        : isQuotationLink
+                        ? 'ISPilo Quotation'
+                        : host,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.labelMedium?.copyWith(

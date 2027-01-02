@@ -202,6 +202,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
       if (!mounted) return;
 
+      ref.invalidate(hasSessionProvider);
+      ref.invalidate(sessionRoleProvider);
       final hasSession = await ref.read(hasSessionProvider.future);
 
       if (!mounted) return;
@@ -213,9 +215,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         return;
       }
 
-      ref.invalidate(hasSessionProvider);
-      ref.invalidate(sessionRoleProvider);
-      await ref.read(hasSessionProvider.future);
       await ref.read(sessionRoleProvider.future);
 
       if (!mounted) return;

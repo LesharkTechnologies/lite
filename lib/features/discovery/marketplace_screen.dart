@@ -24,6 +24,7 @@ import '../auth/widgets/guest_browse_overlay.dart';
 import '../mall/data/mall_models.dart';
 import '../mall/mall_buyer_hub_screen.dart';
 import '../mall/providers.dart';
+import '../profile/providers.dart';
 import '../market_summary/widgets/platform_stats_strip.dart';
 import 'data/customer_with_jobs_card.dart';
 import 'data/isp_card.dart';
@@ -613,10 +614,49 @@ class _MarketplaceSection extends StatelessWidget {
 // ISP listing (GET /cards/isps)
 // -----------------------------------------------------------------------------
 
-class _GadgetRequestsMarketList extends ConsumerWidget {
+class _GadgetRequestsMarketList extends ConsumerStatefulWidget {
   const _GadgetRequestsMarketList({required this.query});
 
   final String query;
+
+  @override
+  ConsumerState<_GadgetRequestsMarketList> createState() =>
+      _GadgetRequestsMarketListState();
+}
+
+class _GadgetRequestsMarketListState
+    extends ConsumerState<_GadgetRequestsMarketList> {
+  Set<String> _sentIds = <String>{};
+
+  String _prefsKey() {
+    final uid = ref.read(currentProfileProvider).asData?.value.userId ?? 'anon';
+    return 'gadget_ihaveit_sent_$uid';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final saved =
+          ref
+              .read(appPreferencesProvider)
+              .sharedPreferences
+              .getStringList(_prefsKey()) ??
+          const <String>[];
+      setState(() => _sentIds = saved.toSet());
+    });
+  }
+
+  Future<void> _markSent(String reqId) async {
+    if (reqId.isEmpty) return;
+    final next = {..._sentIds, reqId};
+    setState(() => _sentIds = next);
+    await ref
+        .read(appPreferencesProvider)
+        .sharedPreferences
+        .setStringList(_prefsKey(), next.toList(growable: false));
+  }
 
   String _timeGreeting() {
     final hour = DateTime.now().hour;
@@ -630,6 +670,7 @@ class _GadgetRequestsMarketList extends ConsumerWidget {
     WidgetRef ref,
     MallBuyerRequest req,
   ) async {
+    if (_sentIds.contains(req.id)) return;
     if (!await requireSignedIn(
       context,
       ref,
@@ -649,13 +690,16 @@ class _GadgetRequestsMarketList extends ConsumerWidget {
       );
       return;
     }
+    await _markSent(req.id);
+    if (!context.mounted) return;
     context.push(
       '/social/chat/${Uri.encodeComponent(req.userId)}?name=${Uri.encodeQueryComponent(req.buyerName)}&initial_msg=${Uri.encodeQueryComponent(msg)}',
     );
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
+    final query = widget.query;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final async = ref.watch(mallGadgetRequestsProvider(query));
@@ -921,13 +965,20 @@ class _GadgetRequestsMarketList extends ConsumerWidget {
                             else
                               const Spacer(),
                             FilledButton.tonalIcon(
-                              onPressed: () =>
-                                  _openGadgetChat(context, ref, req),
-                              icon: const Icon(
-                                Icons.chat_bubble_outline_rounded,
+                              onPressed: _sentIds.contains(req.id)
+                                  ? null
+                                  : () => _openGadgetChat(context, ref, req),
+                              icon: Icon(
+                                _sentIds.contains(req.id)
+                                    ? Icons.check_circle_outline_rounded
+                                    : Icons.chat_bubble_outline_rounded,
                                 size: 16,
                               ),
-                              label: const Text('I have it'),
+                              label: Text(
+                                _sentIds.contains(req.id)
+                                    ? 'Sent'
+                                    : 'I have it',
+                              ),
                             ),
                           ],
                         ),
