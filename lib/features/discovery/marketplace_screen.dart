@@ -670,6 +670,16 @@ class _GadgetRequestsMarketListState
     WidgetRef ref,
     MallBuyerRequest req,
   ) async {
+    final myUserId =
+        ref.read(currentProfileProvider).asData?.value.userId ?? '';
+    if (myUserId.isNotEmpty && req.userId == myUserId) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('You cannot reply "I have it" to your own request.'),
+        ),
+      );
+      return;
+    }
     if (_sentIds.contains(req.id)) return;
     if (!await requireSignedIn(
       context,
@@ -680,10 +690,57 @@ class _GadgetRequestsMarketListState
       return;
     }
     if (!context.mounted) return;
+    final priceCtrl = TextEditingController();
+    final priceText = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: const Text('Your Price'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              req.title.trim(),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(ctx).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: priceCtrl,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Price (KES)',
+                hintText: 'e.g. 2500',
+                prefixText: 'KES ',
+                border: OutlineInputBorder(),
+              ),
+              onSubmitted: (_) => Navigator.pop(ctx, priceCtrl.text.trim()),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, priceCtrl.text.trim()),
+            child: const Text('Send'),
+          ),
+        ],
+      ),
+    );
+    if (priceText == null || !context.mounted) return;
     final detail = req.description.trim().isNotEmpty
         ? '${req.title.trim()} (${req.description.trim()})'
         : req.title.trim();
-    final msg = '${_timeGreeting()}, gadget: $detail. I have it.';
+    final cleanPrice = priceText.replaceAll(',', '').trim();
+    final msg = cleanPrice.isNotEmpty
+        ? '${_timeGreeting()}, gadget: $detail. I have it costing @ $cleanPrice.'
+        : '${_timeGreeting()}, gadget: $detail. I have it.';
     if (req.userId.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Prepared reply: $msg')),
@@ -964,21 +1021,74 @@ class _GadgetRequestsMarketListState
                               )
                             else
                               const Spacer(),
-                            FilledButton.tonalIcon(
-                              onPressed: _sentIds.contains(req.id)
-                                  ? null
-                                  : () => _openGadgetChat(context, ref, req),
-                              icon: Icon(
-                                _sentIds.contains(req.id)
-                                    ? Icons.check_circle_outline_rounded
-                                    : Icons.chat_bubble_outline_rounded,
-                                size: 16,
-                              ),
-                              label: Text(
-                                _sentIds.contains(req.id)
-                                    ? 'Sent'
-                                    : 'I have it',
-                              ),
+                            Builder(
+                              builder: (_) {
+                                final myUserId =
+                                    ref
+                                        .watch(currentProfileProvider)
+                                        .asData
+                                        ?.value
+                                        .userId ??
+                                    '';
+                                final isMine =
+                                    myUserId.isNotEmpty &&
+                                    req.userId == myUserId;
+                                final sentByMe = _sentIds.contains(req.id);
+                                final replyCount =
+                                    req.responseCount + (sentByMe && req.responseCount == 0 ? 1 : 0);
+                                return Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: scheme.surfaceContainerHighest,
+                                        borderRadius: BorderRadius.circular(
+                                          999,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        '$replyCount ${replyCount == 1 ? 'DM' : 'DMs'}',
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                              color: scheme.onSurfaceVariant,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    if (isMine)
+                                      const Chip(
+                                        label: Text('Your request'),
+                                        visualDensity: VisualDensity.compact,
+                                      )
+                                    else
+                                      FilledButton.tonalIcon(
+                                        onPressed: sentByMe
+                                            ? null
+                                            : () => _openGadgetChat(
+                                                context,
+                                                ref,
+                                                req,
+                                              ),
+                                        icon: Icon(
+                                          sentByMe
+                                              ? Icons
+                                                    .check_circle_outline_rounded
+                                              : Icons
+                                                    .chat_bubble_outline_rounded,
+                                          size: 16,
+                                        ),
+                                        label: Text(
+                                          sentByMe ? 'Sent' : 'I have it',
+                                        ),
+                                      ),
+                                  ],
+                                );
+                              },
                             ),
                           ],
                         ),

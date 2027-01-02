@@ -92,6 +92,8 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
   bool _showScrollToBottom = false;
   int _unreadBelow = 0;
   bool _muted = false;
+  bool _tenthMessagePromptShown = false;
+  bool _peerBlocked = false;
   final Set<String> _knownMessageIds = <String>{};
   bool _initialMessagesLoaded = false;
   Map<String, dynamic>? _replyingTo;
@@ -940,6 +942,98 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
     } catch (_) {}
   }
 
+  Future<void> _showTenthMessageAcceptedPopup(String peerName) async {
+    final display = peerName.trim().isEmpty ? 'this user' : peerName.trim();
+    await showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final scheme = Theme.of(ctx).colorScheme;
+          return AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+            ),
+            titlePadding: const EdgeInsets.fromLTRB(20, 18, 20, 6),
+            contentPadding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+            title: Row(
+              children: [
+                Icon(
+                  Icons.verified_outlined,
+                  size: 20,
+                  color: scheme.primary,
+                ),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    '1:1 chat accepted',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+            content: Text(
+              _peerBlocked
+                  ? '$display is currently blocked. Tap Unblock to continue chatting.'
+                  : 'You have reached 10 messages with $display. You can keep chatting, or block/unblock anytime.',
+              style: Theme.of(ctx).textTheme.bodyMedium,
+            ),
+            actions: [
+              TextButton.icon(
+                onPressed: () async {
+                  final repo = ref.read(socialRepositoryProvider);
+                  try {
+                    if (_peerBlocked) {
+                      await repo.unblockUser(widget.recipientId);
+                      if (mounted) setState(() => _peerBlocked = false);
+                      setDialogState(() {});
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('$display unblocked.')),
+                        );
+                      }
+                    } else {
+                      await repo.blockUser(widget.recipientId);
+                      if (mounted) setState(() => _peerBlocked = true);
+                      setDialogState(() {});
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('$display blocked.')),
+                        );
+                      }
+                    }
+                  } catch (_) {
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Could not update block status.'),
+                        ),
+                      );
+                    }
+                  }
+                },
+                icon: Icon(
+                  _peerBlocked ? Icons.lock_open_rounded : Icons.block_rounded,
+                  size: 18,
+                  color: _peerBlocked ? scheme.primary : scheme.error,
+                ),
+                label: Text(
+                  _peerBlocked ? 'Unblock' : 'Block',
+                  style: TextStyle(
+                    color: _peerBlocked ? scheme.primary : scheme.error,
+                  ),
+                ),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogCtx).pop(),
+                child: const Text('OK'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _respondConversationRequest(
     String conversationId, {
     required bool accept,
@@ -1461,7 +1555,7 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
           uploadedUrls.add(url);
         }
       }
-      await ref
+      final sendRes = await ref
           .read(socialRepositoryProvider)
           .sendSocialMessage(
             conversationId,
@@ -1482,9 +1576,31 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
           _uploadCancelToken = null;
         });
       }
-      await ref
-          .read(socialChatProvider(widget.recipientId).notifier)
-          .refreshMessages();
+      final chatCtrl = ref.read(socialChatProvider(widget.recipientId).notifier);
+      final newStatus = sendRes['status']?.toString();
+      final autoAccepted = sendRes['auto_accepted'] == true;
+      final messageCount = int.tryParse('${sendRes['message_count'] ?? ''}');
+      if (newStatus == 'accepted' || autoAccepted) {
+        chatCtrl.setStatus('accepted');
+      }
+      await chatCtrl.refreshMessages();
+      if (mounted && autoAccepted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('1:1 chat automatically accepted.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      final isSelf = _myUserId.isNotEmpty && widget.recipientId.trim() == _myUserId;
+      if (mounted &&
+          !isSelf &&
+          !_tenthMessagePromptShown &&
+          messageCount != null &&
+          messageCount == 10) {
+        _tenthMessagePromptShown = true;
+        unawaited(_showTenthMessageAcceptedPopup(widget.recipientName));
+      }
     } catch (error) {
       if (_isUploadCancelled(error)) {
         if (mounted) {
@@ -2948,7 +3064,7 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
                             Expanded(
                               child: Text(
                                 session.isRecipient
-                                    ? '$headerHandle wants to message you. Accept this request before replying.'
+                                    ? '$headerHandle wants to message you. Replying more than twice will auto-accept this chat.'
                                     : 'Message request sent. You can keep sending while waiting for $headerHandle to accept.',
                                 style: TextStyle(
                                   fontSize: 12,
@@ -4029,25 +4145,7 @@ class _SocialChatScreenState extends ConsumerState<SocialChatScreen> {
                     ),
                   ),
                 SafeArea(
-                  child: (session.status == 'pending' && session.isRecipient)
-                      ? Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.md,
-                            vertical: 12,
-                          ),
-                          color: scheme.surfaceContainerLow,
-                          child: Text(
-                            'Accept this message request to reply.',
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                          ),
-                        )
-                      : Padding(
+                  child: Padding(
                     padding: const EdgeInsets.fromLTRB(
                       AppSpacing.sm,
                       4,

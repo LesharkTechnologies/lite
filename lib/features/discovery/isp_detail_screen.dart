@@ -977,15 +977,12 @@ class _ProviderPlansCard extends StatelessWidget {
                         ),
                       )
                     else
-                      for (final (index, package) in homePlans.indexed) ...[
-                        if (index > 0) const SizedBox(height: AppSpacing.sm),
-                        _PackageCard(
-                          package: package,
-                          ispShareUrl: ispShareUrl,
-                          selected: selectedPackageId == package.id,
-                          onTap: () => onSelectPackage(package.id),
-                        ),
-                      ],
+                      _ExpandablePackageList(
+                        packages: homePlans,
+                        ispShareUrl: ispShareUrl,
+                        selectedPackageId: selectedPackageId,
+                        onSelectPackage: onSelectPackage,
+                      ),
                   ],
                   if (packageFilter == 0 &&
                       homePlans.isNotEmpty &&
@@ -1009,15 +1006,12 @@ class _ProviderPlansCard extends StatelessWidget {
                         ),
                       )
                     else
-                      for (final (index, package) in businessPlans.indexed) ...[
-                        if (index > 0) const SizedBox(height: AppSpacing.sm),
-                        _PackageCard(
-                          package: package,
-                          ispShareUrl: ispShareUrl,
-                          selected: selectedPackageId == package.id,
-                          onTap: () => onSelectPackage(package.id),
-                        ),
-                      ],
+                      _ExpandablePackageList(
+                        packages: businessPlans,
+                        ispShareUrl: ispShareUrl,
+                        selectedPackageId: selectedPackageId,
+                        onSelectPackage: onSelectPackage,
+                      ),
                   ],
                 ],
               );
@@ -1025,6 +1019,73 @@ class _ProviderPlansCard extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _ExpandablePackageList extends StatefulWidget {
+  const _ExpandablePackageList({
+    required this.packages,
+    required this.ispShareUrl,
+    required this.selectedPackageId,
+    required this.onSelectPackage,
+  });
+
+  final List<IspPackage> packages;
+  final String ispShareUrl;
+  final String? selectedPackageId;
+  final ValueChanged<String> onSelectPackage;
+
+  @override
+  State<_ExpandablePackageList> createState() => _ExpandablePackageListState();
+}
+
+class _ExpandablePackageListState extends State<_ExpandablePackageList> {
+  static const int _initialCount = 2;
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = widget.packages.length;
+    final hasMore = total > _initialCount;
+    final visible = _expanded || !hasMore
+        ? widget.packages
+        : widget.packages.take(_initialCount).toList(growable: false);
+    final hiddenCount = total - _initialCount;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (index, package) in visible.indexed) ...[
+          if (index > 0) const SizedBox(height: AppSpacing.sm),
+          _PackageCard(
+            package: package,
+            ispShareUrl: widget.ispShareUrl,
+            selected: widget.selectedPackageId == package.id,
+            onTap: () => widget.onSelectPackage(package.id),
+          ),
+        ],
+        if (hasMore) ...[
+          const SizedBox(height: AppSpacing.xs),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => setState(() => _expanded = !_expanded),
+              icon: Icon(
+                _expanded
+                    ? Icons.expand_less_rounded
+                    : Icons.expand_more_rounded,
+                size: 18,
+              ),
+              label: Text(
+                _expanded
+                    ? 'Show less'
+                    : 'Read more ($hiddenCount more ${hiddenCount == 1 ? 'package' : 'packages'})',
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

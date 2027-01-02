@@ -79,11 +79,15 @@ import '../features/stack/stack_history_screen.dart';
 import '../features/stack/stack_hidden_screen.dart';
 import '../core/security/secure_screen.dart';
 import '../core/utils/session_route_memory.dart';
+import 'app_providers.dart';
 import 'deep_link_listener.dart';
 import 'guest_browse_policy.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
   final refresh = ValueNotifier<int>(0);
+  ref.listen<int>(sessionRevisionProvider, (_, _) {
+    refresh.value++;
+  });
   ref.listen(hasSessionProvider, (prev, next) {
     if (prev?.asData?.value == true && next.asData?.value == false) {
       SessionRouteMemory.clear();
@@ -112,7 +116,15 @@ final routerProvider = Provider<GoRouter>((ref) {
             .rememberAfterSignIn(queryNext);
       }
 
-      final hasSession = await ref.read(hasSessionProvider.future);
+      // Read directly from the serialized session coordinator so redirects
+      // never race with or get cancelled by FutureProvider invalidations.
+      final tokens = (await ref
+              .read(authSessionCoordinatorProvider)
+              .snapshot())
+          .tokens;
+      final hasSession = tokens?.hasAccessToken ?? false;
+      final rawRole = tokens?.role?.trim().toLowerCase();
+      final role = (rawRole == null || rawRole.isEmpty) ? null : rawRole;
       if (!hasSession &&
           loc == '/' &&
           !ref.read(guestBrowseApprovedProvider)) {
@@ -130,18 +142,16 @@ final routerProvider = Provider<GoRouter>((ref) {
       }
       if (hasSession && isAuthPath) {
         final remembered = safePostAuthDestination(
-          ref.read(authContinuationProvider.notifier).take(),
+          ref.read(authContinuationProvider.notifier).takeOrNull(),
         );
         final next = queryNext ?? remembered;
         if (next != null) return next;
-        final role = await ref.read(sessionRoleProvider.future);
         if (role == 'admin') return '/admin';
         if (role == 'technician') return '/technician';
         if (role == 'isp') return '/isp';
         return '/';
       }
       if (hasSession) {
-        final role = await ref.read(sessionRoleProvider.future);
         if (loc.startsWith('/admin') && role != 'admin') return '/';
         if (loc == '/') {
           if (role == 'admin') return '/admin';

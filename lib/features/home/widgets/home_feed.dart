@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../theme/app_status_colors.dart';
@@ -324,6 +326,207 @@ class _HomeHorizontalSectionState<T> extends State<HomeHorizontalSection<T>> {
               },
             ),
           ),
+      ],
+    );
+  }
+}
+
+class IspCarouselIndexNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void setIndex(int index) => state = index;
+}
+
+final ispCarouselIndexProvider =
+    NotifierProvider<IspCarouselIndexNotifier, int>(
+      IspCarouselIndexNotifier.new,
+    );
+
+/// Auto-scrolling (7s) horizontal ISP carousel driven by Riverpod.
+/// Center card renders at full size (1.0x) while peeking left/right cards
+/// scale to ~3/4 size (0.76x) for a clean status-like focus effect.
+class HomeIspZoomCarousel extends ConsumerStatefulWidget {
+  const HomeIspZoomCarousel({
+    super.key,
+    required this.title,
+    required this.items,
+    required this.onTapItem,
+    this.subtitle,
+    this.onSeeAll,
+    this.seeAllLabel = 'See all',
+    this.height = 178,
+  });
+
+  final String title;
+  final String? subtitle;
+  final List<IspCard> items;
+  final ValueChanged<IspCard> onTapItem;
+  final VoidCallback? onSeeAll;
+  final String seeAllLabel;
+  final double height;
+
+  @override
+  ConsumerState<HomeIspZoomCarousel> createState() =>
+      _HomeIspZoomCarouselState();
+}
+
+class _HomeIspZoomCarouselState extends ConsumerState<HomeIspZoomCarousel> {
+  late final PageController _pageCtrl;
+  Timer? _autoTimer;
+  bool _userDragging = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _pageCtrl = PageController(viewportFraction: 0.72, initialPage: 0);
+    _startAutoScroll();
+  }
+
+  void _startAutoScroll() {
+    _autoTimer?.cancel();
+    if (widget.items.length < 2) return;
+    _autoTimer = Timer.periodic(const Duration(seconds: 7), (_) {
+      if (!mounted || _userDragging || !_pageCtrl.hasClients) return;
+      final total = widget.items.length;
+      final cur = ref.read(ispCarouselIndexProvider);
+      final next = (cur + 1) % total;
+      _pageCtrl.animateToPage(
+        next,
+        duration: const Duration(milliseconds: 520),
+        curve: Curves.easeOutCubic,
+      );
+      ref.read(ispCarouselIndexProvider.notifier).setIndex(next);
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant HomeIspZoomCarousel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.items.length != widget.items.length) {
+      _startAutoScroll();
+    }
+  }
+
+  @override
+  void dispose() {
+    _autoTimer?.cancel();
+    _pageCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final activeIdx = ref.watch(ispCarouselIndexProvider);
+    final count = widget.items.length;
+    if (count == 0) return const SizedBox.shrink();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    widget.title,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  if (widget.subtitle != null &&
+                      widget.subtitle!.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      widget.subtitle!,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (widget.onSeeAll != null)
+              TextButton(
+                onPressed: widget.onSeeAll,
+                child: Text(widget.seeAllLabel),
+              ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        SizedBox(
+          height: widget.height,
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (n) {
+              if (n is ScrollStartNotification) {
+                _userDragging = true;
+              } else if (n is ScrollEndNotification) {
+                _userDragging = false;
+              }
+              return false;
+            },
+            child: PageView.builder(
+              controller: _pageCtrl,
+              itemCount: count,
+              onPageChanged: (idx) =>
+                  ref.read(ispCarouselIndexProvider.notifier).setIndex(idx),
+              itemBuilder: (context, index) {
+                final card = widget.items[index];
+                return AnimatedBuilder(
+                  animation: _pageCtrl,
+                  builder: (context, child) {
+                    double page = activeIdx.toDouble();
+                    if (_pageCtrl.position.haveDimensions &&
+                        _pageCtrl.page != null) {
+                      page = _pageCtrl.page!;
+                    }
+                    final dist = (page - index).abs().clamp(0.0, 1.0);
+                    final scale = 1.0 - (dist * 0.24); // center=1.0, side~0.76
+                    final opacity = 1.0 - (dist * 0.24);
+                    return Center(
+                      child: Opacity(
+                        opacity: opacity,
+                        child: Transform.scale(scale: scale, child: child),
+                      ),
+                    );
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: IspHomeCard(
+                      card: card,
+                      compact: false,
+                      onTap: () => widget.onTapItem(card),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+        if (count > 1) ...[
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: List.generate(count.clamp(0, 8), (i) {
+              final selected = i == (activeIdx % count);
+              return AnimatedContainer(
+                duration: const Duration(milliseconds: 240),
+                margin: const EdgeInsets.symmetric(horizontal: 3),
+                width: selected ? 18 : 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  color: selected ? scheme.primary : scheme.outlineVariant,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              );
+            }),
+          ),
+        ],
       ],
     );
   }

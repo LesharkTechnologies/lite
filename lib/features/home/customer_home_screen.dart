@@ -502,9 +502,7 @@ class _CustomerOverview extends ConsumerWidget {
               final selfId = signedIn
                   ? ref.watch(currentProfileProvider).asData?.value.userId ?? ''
                   : '';
-              var pool = snapshot.cards
-                  .where((c) => c.id != selfId)
-                  .toList(growable: true);
+              var pool = snapshot.cards.toList(growable: true);
               if (county != null && county.isNotEmpty && pool.length < 20) {
                 final allKenya = ref
                     .watch(allIspsProvider(null))
@@ -513,10 +511,15 @@ class _CustomerOverview extends ConsumerWidget {
                     .cards ?? const <IspCard>[];
                 final seen = pool.map((c) => c.id).toSet();
                 for (final item in allKenya) {
-                  if (item.id != selfId && seen.add(item.id)) {
+                  if (seen.add(item.id)) {
                     pool.add(item);
                   }
                 }
+              }
+              // Only hide own ISP when there are plenty of others so small
+              // directories (e.g. 2 ISPs) never collapse to 1 card.
+              if (pool.length > 2 && selfId.isNotEmpty) {
+                pool = pool.where((c) => c.id != selfId).toList(growable: true);
               }
               final others = shuffleHomeItems(pool, seed ^ 17);
               if (others.isEmpty) return const SizedBox.shrink();
@@ -526,28 +529,16 @@ class _CustomerOverview extends ConsumerWidget {
                   ?.value
                   .totalIsps ?? 0;
               final ispCount = summaryIsps > 0 ? summaryIsps : others.length;
-              final screenWidth = MediaQuery.sizeOf(context).width;
-              final ispCardWidth =
-                  ((screenWidth - (AppSpacing.screen * 2) - (AppSpacing.sm * 3)) /
-                          4)
-                      .clamp(86.0, 132.0);
               return Padding(
                 padding: const EdgeInsets.only(top: AppSpacing.xl),
-                child: HomeHorizontalSection<IspCard>(
+                child: HomeIspZoomCarousel(
                   title: 'Internet providers ($ispCount)',
                   subtitle: areaLabel,
-                  items: others,
-                  maxItems: 20,
-                  height: 152,
-                  cardWidth: ispCardWidth,
+                  items: others.take(20).toList(growable: false),
+                  height: 184,
                   onSeeAll: () => context.push('/marketplace?kind=isp'),
                   seeAllLabel: 'See all',
-                  emptyMessage: '',
-                  itemBuilder: (context, card, _) => IspHomeCard(
-                    card: card,
-                    compact: true,
-                    onTap: () => _openIsp(context, card),
-                  ),
+                  onTapItem: (card) => _openIsp(context, card),
                 ),
               );
             },

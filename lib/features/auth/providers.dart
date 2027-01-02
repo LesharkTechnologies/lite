@@ -75,6 +75,14 @@ class AuthContinuationController extends Notifier<String?> {
     state = null;
     return destination;
   }
+
+  /// Returns and clears the remembered post-auth destination, or `null` when
+  /// no explicit continuation was stored (allowing callers to route by role).
+  String? takeOrNull() {
+    final destination = state;
+    state = null;
+    return destination;
+  }
 }
 
 final authContinuationProvider =

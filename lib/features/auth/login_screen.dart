@@ -6,6 +6,8 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../app/app_providers.dart';
+import '../../app/guest_browse_policy.dart';
 import '../../core/i18n/app_strings.dart';
 import '../../core/security/input_validators.dart';
 import '../profile/providers.dart';
@@ -200,66 +202,52 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           .read(authRepositoryProvider)
           .signIn(identifier: normalizedId, password: _password.text);
 
-      if (!mounted) return;
-
-      ref.invalidate(hasSessionProvider);
-      ref.invalidate(sessionRoleProvider);
-      final hasSession = await ref.read(hasSessionProvider.future);
-
-      if (!mounted) return;
+      // Verify the committed token directly from the serialized session
+      // coordinator rather than invalidating FutureProviders mid-redirect.
+      final snapshot = await ref
+          .read(authSessionCoordinatorProvider)
+          .snapshot();
+      final hasSession = snapshot.tokens?.hasAccessToken ?? false;
 
       if (!hasSession) {
-        setState(() {
-          _error = 'Unable to establish your session. Please try again.';
-        });
+        if (mounted) {
+          setState(() {
+            _error = 'Unable to establish your session. Please try again.';
+          });
+        }
         return;
       }
-
-      await ref.read(sessionRoleProvider.future);
-
-      if (!mounted) return;
 
       ref.invalidate(currentProfileProvider);
 
       _failedAttempts = 0;
-      await _clearPersistedLockout();
-      await _persistRememberMe(input);
+      unawaited(_clearPersistedLockout());
+      unawaited(_persistRememberMe(input));
 
-      if (!mounted) return;
-
-      TextInput.finishAutofillContext(shouldSave: true);
+      try {
+        TextInput.finishAutofillContext(shouldSave: true);
+      } catch (_) {}
 
       ref.read(authCredentialsHandoffProvider.notifier).clear();
       ref.read(registerDraftProvider.notifier).clear();
 
-      final next = ref.read(authContinuationProvider.notifier).take();
-
-      final destination = Uri.tryParse(next);
-      final validNext =
-          destination != null &&
-          next.startsWith('/') &&
-          !next.startsWith('//') &&
-          !destination.hasAuthority &&
-          !destination.hasScheme &&
-          !const {
-            '/register',
-            '/sign-in',
-            '/verify-phone',
-            '/forgot-password',
-            '/reset-password',
-          }.contains(destination.path) &&
-          !destination.path.startsWith('/sign-in/');
-
-      context.go(
-        validNext
-            ? next
-            : switch (session.role.toLowerCase()) {
-                'admin' => '/admin',
-                'technician' => '/technician',
-                'isp' => '/isp',
-                _ => '/',
-              },
+      final remembered = safePostAuthDestination(
+        ref.read(authContinuationProvider.notifier).takeOrNull(),
       );
+      final target =
+          remembered ??
+          switch (session.role.toLowerCase()) {
+            'admin' => '/admin',
+            'technician' => '/technician',
+            'isp' => '/isp',
+            _ => '/',
+          };
+
+      if (!mounted) return;
+      final currentPath = GoRouterState.of(context).uri.path;
+      if (isAuthAppPath(currentPath)) {
+        context.go(target);
+      }
     } on AuthFailure catch (failure) {
       if (!mounted) return;
       if (failure.kind == AuthFailureKind.phoneUnverified) {

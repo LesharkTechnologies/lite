@@ -318,6 +318,10 @@ class SocialRepository {
     await _dio.post<Object?>('/social/users/$userId/block');
   }
 
+  Future<void> unblockUser(String userId) async {
+    await _dio.delete<Object?>('/social/users/$userId/block');
+  }
+
   Future<void> addPostComment(
     String postId,
     String body, {
