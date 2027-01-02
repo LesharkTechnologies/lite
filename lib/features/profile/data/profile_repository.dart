@@ -257,6 +257,23 @@ class ProfileRepository {
   final Dio _dio;
   final TokenStore _tokens;
 
+  ProfileUnavailable _profileErrorFrom(DioException e) {
+    final code = e.response?.statusCode ?? 0;
+    final raw = e.response?.data;
+    if (raw is Map) {
+      final msg = (raw['error'] ?? raw['message'] ?? '').toString().trim();
+      if (msg.isNotEmpty) return ProfileUnavailable(msg);
+    } else if (raw is String && raw.trim().isNotEmpty && raw.length < 180) {
+      return ProfileUnavailable(raw.trim());
+    }
+    if (code == 401) {
+      return const ProfileUnavailable(
+        'Your session expired. Please sign in again.',
+      );
+    }
+    return const ProfileUnavailable();
+  }
+
   Future<CurrentProfile> loadCurrentProfile() async {
     try {
       final tokenPair = await _tokens.read();
@@ -268,8 +285,8 @@ class ProfileRepository {
         Map<String, dynamic>.from(data),
         fallbackRole: tokenPair?.role ?? 'customer',
       );
-    } on DioException {
-      throw const ProfileUnavailable();
+    } on DioException catch (e) {
+      throw _profileErrorFrom(e);
     }
   }
 
@@ -280,16 +297,16 @@ class ProfileRepository {
       final data = raw is Map ? raw['data'] : null;
       if (data is! Map) throw const ProfileUnavailable();
       return ProfileCompletionReport.fromJson(Map<String, dynamic>.from(data));
-    } on DioException {
-      throw const ProfileUnavailable();
+    } on DioException catch (e) {
+      throw _profileErrorFrom(e);
     }
   }
 
   Future<void> fillMissingProfile(Map<String, dynamic> fields) async {
     try {
       await _dio.patch<Object?>('/my/profile/fill-missing', data: fields);
-    } on DioException {
-      throw const ProfileUnavailable();
+    } on DioException catch (e) {
+      throw _profileErrorFrom(e);
     }
   }
 
@@ -329,8 +346,8 @@ class ProfileRepository {
     };
     try {
       await _dio.patch<Object?>('/my/profile', data: payload);
-    } on DioException {
-      throw const ProfileUnavailable();
+    } on DioException catch (e) {
+      throw _profileErrorFrom(e);
     }
   }
 
@@ -351,8 +368,8 @@ class ProfileRepository {
           'id_number': idNumber.trim(),
         },
       );
-    } on DioException {
-      throw const ProfileUnavailable();
+    } on DioException catch (e) {
+      throw _profileErrorFrom(e);
     }
   }
 }
