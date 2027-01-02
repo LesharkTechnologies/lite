@@ -37,7 +37,8 @@ dependencies:
   web: ^1.1.2
   app_links: ^7.2.2
 
-  flutter_web_plugins: any
+  flutter_web_plugins:
+    sdk: flutter
   pdf: any
 dev_dependencies:
   flutter_test:
